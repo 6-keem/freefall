@@ -180,3 +180,70 @@ def test_mcp_task_status_has_the_state_reason_and_receipt(tmp_path):
         assert any("unknown: done was not checked" in n for n in s.tasks.notes(t.id))
     finally:
         s.tasks.close()
+
+
+# ----------------------------------------------- receipts_dir from an MCP client
+
+
+def test_a_task_receipts_dir_is_checked_and_created_owner_only(tmp_path):
+    new = tmp_path / "client" / "receipts"
+    assert evidence.task_receipts_dir(str(new)) == str(new.resolve())
+    assert new.is_dir() and oct(new.stat().st_mode & 0o777) == "0o700"
+    assert evidence.task_receipts_dir(str(new)) == str(new.resolve())  # an existing folder is fine
+    (tmp_path / "a-file").write_text("x", encoding="utf-8")
+    for bad, why in [
+        ("receipts", "absolute"),
+        ("/etc/freefall-receipts", "home or temporary"),
+        (str(Path.home()), "home or temporary"),
+        (str(tmp_path / "a-file"), "not a folder"),
+        ("", "invalid"),
+        (7, "invalid"),
+    ]:
+        with pytest.raises(ValueError, match=why):
+            evidence.task_receipts_dir(bad)
+
+
+def test_a_symlink_out_of_home_and_temp_is_refused(tmp_path):
+    link = tmp_path / "out"
+    link.symlink_to("/etc")
+    with pytest.raises(ValueError, match="home or temporary"):
+        evidence.task_receipts_dir(str(link / "receipts"))
+
+
+def test_the_task_receipts_dir_overrides_the_environment_and_is_not_pruned(tmp_path, monkeypatch):
+    from freefall.config import Config
+    from freefall.server.session import Session
+
+    monkeypatch.setenv("FREEFALL_RECEIPTS_DIR", str(tmp_path / "env"))
+    s = Session(Config(provider="fake:demo", decider="fake", data_dir=str(tmp_path / "data")))
+    try:
+        assert s.brain(planning=True).cfg.receipts_dir == str(tmp_path / "env")
+        mine = str(tmp_path / "mine")
+        b = s.brain(planning=True, task_receipts_dir=mine)
+        assert b.cfg.receipts_dir == mine and b.cfg.evidence_retention_days == 0
+    finally:
+        s.tasks.close()
+
+
+def test_run_task_refuses_a_receipts_dir_outside_home_and_temp(tmp_path):
+    from freefall.config import Config
+    from freefall.server.session import Session
+
+    s = Session(Config(provider="fake:demo", decider="fake", data_dir=str(tmp_path / "data")), ws=object())
+    s.modes = {"dry-run", "background"}
+    try:
+        with pytest.raises(ValueError, match="home or temporary"):
+            asyncio.run(s.call("run_task", text="send the form", receipts_dir="/etc/x"))
+        assert s.tasks.list() == []
+        seen = {}
+
+        def brain(*_, **kw):
+            seen.update(kw)
+            raise RuntimeError("stop here")
+
+        s.brain = brain
+        with pytest.raises(RuntimeError):
+            asyncio.run(s.call("run_task", text="send the form", receipts_dir=str(tmp_path / "r")))
+        assert seen["task_receipts_dir"] == str((tmp_path / "r").resolve())
+    finally:
+        s.tasks.close()

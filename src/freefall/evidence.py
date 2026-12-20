@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from io import BytesIO
@@ -157,6 +158,32 @@ class Receipt:
 def receipts_dir(data_dir: str) -> str:
     """Where receipts go: FREEFALL_RECEIPTS_DIR, else <data_dir>/receipts."""
     return os.environ.get("FREEFALL_RECEIPTS_DIR") or str(Path(data_dir).expanduser() / "receipts")
+
+
+def task_receipts_dir(path: object) -> str:
+    """A folder an MCP client names for one task's receipt (`receipts_dir`):
+    an absolute path inside the user's home or temporary folder (not the
+    folder itself), a folder this user owns, created owner-only when missing.
+    The brain uses it in place of FREEFALL_RECEIPTS_DIR, which the app's brain
+    never sees. Raises ValueError otherwise."""
+    if not isinstance(path, str) or not path or len(path) > 1024 or "\0" in path:
+        raise ValueError("invalid receipts_dir")
+    if not Path(path).is_absolute():
+        raise ValueError("receipts_dir must be an absolute path")
+    real = Path(path).resolve()
+    roots = {Path.home().resolve(), Path(tempfile.gettempdir()).resolve()}
+    if os.name == "posix":
+        roots.add(Path("/tmp").resolve())
+    if not any(real != r and real.is_relative_to(r) for r in roots):
+        raise ValueError("receipts_dir must be inside your home or temporary folder")
+    if not real.exists():
+        real.mkdir(mode=0o700, parents=True)
+        real.chmod(0o700)
+    if not real.is_dir():
+        raise ValueError("receipts_dir is not a folder")
+    if hasattr(os, "getuid") and real.stat().st_uid != os.getuid():
+        raise ValueError("receipts_dir is not owned by you")
+    return str(real)
 
 
 def safe_id(task_id: str) -> str:
