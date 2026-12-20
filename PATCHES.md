@@ -27,6 +27,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 15 | allowed_hosts refusals say why | A step refused by allowed_hosts carries its reason (`allowed_hosts: evil.com is not in allowed_hosts`) in the step and its receipt record, so the run's reason names the host too | extends patches 7, 11 | upstream adds both |
 | 16 | freefall_status | MCP tool: `app_attached`, `mode`, `brain_version` and `privacy` (privacy_route, local_only, allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted); no keys, tokens or host patterns | none | upstream adds a status tool |
 | 17 | No app, no simulated done | Without the app attached, MCP `run_task` in any mode but an explicit `dry-run` returns `final_state: "failed"`, reason `app not attached`, and starts nothing (it used to simulate the steps and report done) | none | upstream refuses unattached runs |
+| 18 | local_only_keys | Key combos (a browser extension's shortcut that fills personal fields, say) pressed only when the turn's planner is local: gate 1 routed it local or the run is `local_only`. A hosted turn's press is refused (step ack `refused`, reason `local_only_keys: ...`, run stops); spellings, held modifiers and typed letters under held modifiers count. Hints reach local turns only; a hosted turn reads earlier presses as a placeholder. `freefall_status` adds `local_only_keys_count` | extends patches 3, 6, 11, 16 | upstream adds per-key local-only rules |
 
 ## Settings this branch adds
 
@@ -48,6 +49,7 @@ redact_screen = "on"                   # patch 1-2 (forced on while privacy_rout
 mask_personal_fields = true            # patch 4 (default on)
 local_only = false                     # patch 3: true refuses every hosted model
 allowed_hosts = ["www.example.*.ac.jp"]  # patch 7 ([] = any site)
+local_only_keys = [{ keys = "cmd+shift+y", hint = "fills the personal fields of the web form on screen" }]  # patch 18
 receipts = true                        # patch 11, in <data_dir>/receipts
 evidence_retention_days = 7
 log_redacted = true                    # patch 12
@@ -55,14 +57,17 @@ log_redacted = true                    # patch 12
 
 A `freefall.toml` in the working folder may turn `local_only`,
 `mask_personal_fields`, `log_redacted` and `redact_screen` on, never off, and
-may not set `privacy_route`, `local_networks` or `allowed_hosts`.
+may not set `privacy_route`, `local_networks`, `allowed_hosts` or
+`local_only_keys`.
 
 Flags (`freefall serve` and `freefall run`): `--local-only`,
 `--privacy-route SPEC`, `--allowed-host PATTERN` (repeatable).
 
 MCP `freefall_run_task`: `local_only: true`, `privacy_route: "<local spec>"`,
 `allowed_hosts: ["<pattern>", ...]` (narrows the configured list),
-`receipts_dir: "<absolute folder>"` (patch 14).
+`receipts_dir: "<absolute folder>"` (patch 14),
+`local_only_keys: [{"keys": "cmd+shift+y", "hint": "..."}]` (patch 18, added
+to the configured list).
 `freefall_task_status` adds `final_state`, `reason` and `receipt`.
 
 macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
@@ -83,5 +88,8 @@ Settings > Privacy > Never touch lists apps it must never act in.
 - Gate 2 masks by element bounds from the table; the macOS client also
   masks personal fields in the frame itself. Other clients rely on the brain.
 - A name in `local_networks` is resolved when checked and again when used.
+- local_only_keys knows only the keys the brain sends: a key the planner
+  reaches some other way (a click on an extension's button) is not covered.
+  A hosted turn reads `hold` lines of earlier turns as they were.
 - Typed-text read-back runs in the macOS client only; other clients' steps
   are recorded as unchecked.

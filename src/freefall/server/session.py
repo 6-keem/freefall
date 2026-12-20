@@ -37,7 +37,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..evidence import receipts_dir, task_receipts_dir
 from ..privacy_route import make_router
-from ..safety import egress
+from ..safety import egress, local_keys
 from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
@@ -971,6 +971,7 @@ class Session:
                 privacy_route=getattr(cfg, "privacy_route", "") or "",  # a model spec, "" when off
                 local_only=bool(getattr(cfg, "local_only", False)),
                 allowed_hosts_count=len(getattr(cfg, "allowed_hosts", []) or []),
+                local_only_keys_count=len(getattr(cfg, "local_only_keys", []) or []),
                 mask_personal_fields=bool(getattr(cfg, "mask_personal_fields", True)),
                 redact_screen=getattr(cfg, "redact_screen", "off"),
                 log_redacted=bool(getattr(cfg, "log_redacted", True)),
@@ -1043,6 +1044,7 @@ class Session:
         privacy_route=None,
         allowed_hosts=None,
         task_receipts_dir=None,
+        local_only_keys=None,
     ):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
@@ -1090,6 +1092,10 @@ class Session:
                 mask_personal_fields=cfg.mask_personal_fields,
                 allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
                 task_allowed_hosts=list(allowed_hosts or []),
+                # The user's keys and the task's own (MCP local_only_keys).
+                local_only_keys=local_keys.parse(list(getattr(cfg, "local_only_keys", []) or []))
+                + local_keys.parse(local_only_keys or []),
+                local_only=bool(getattr(cfg, "local_only", False)),
                 receipts_dir=(task_receipts_dir or receipts_dir(cfg.data_dir))
                 if getattr(cfg, "receipts", False) and planning
                 else "",
@@ -1184,6 +1190,7 @@ class Session:
         privacy_route=None,
         allowed_hosts=None,
         receipts_dir=None,
+        local_only_keys=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1232,6 +1239,7 @@ class Session:
                 privacy_route=privacy_route,
                 allowed_hosts=allowed_hosts,
                 task_receipts_dir=receipts_dir,
+                local_only_keys=local_only_keys,
             )
         except Exception:
             self.mode = previous
@@ -1912,6 +1920,8 @@ class Session:
                     args["allowed_hosts"] = [check_pattern(h) for h in hosts]
                 if args.get("receipts_dir") is not None:
                     args["receipts_dir"] = task_receipts_dir(args["receipts_dir"])
+                if args.get("local_only_keys") is not None:
+                    args["local_only_keys"] = local_keys.parse(args["local_only_keys"])
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:
