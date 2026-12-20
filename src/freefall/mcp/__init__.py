@@ -53,6 +53,11 @@ class Decision(BaseModel):
     levels: int | None = Field(None, ge=2, le=10)
 
 
+class LocalOnlyKey(BaseModel):
+    keys: str = Field(max_length=64)  # e.g. "cmd+shift+y"
+    hint: str = Field("", max_length=300)  # what it does, for the local planner
+
+
 class Bridge:
     def __init__(self):
         self.local = None
@@ -152,6 +157,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         privacy_route: str | None = None,
         allowed_hosts: list[str] | None = None,
         receipts_dir: str | None = None,
+        local_only_keys: list[LocalOnlyKey] | None = None,
     ) -> dict:
         """Start a task in `mode`, or in the app's current mode (Background by default). Without the
         app only mode "dry-run" runs; otherwise the result has final_state "failed", reason
@@ -161,7 +167,10 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         privacy_route: a local planner (e.g. ollama:qwen3-vl:8b) for steps whose screen shows personal information.
         allowed_hosts: host patterns the task may act on (* = one label, e.g. www.example.*.ac.jp).
         receipts_dir: absolute folder in your home or temp folder for this task's receipt and thumbnails
-        (created owner-only if missing; nothing in it is pruned)."""
+        (created owner-only if missing; nothing in it is pruned).
+        local_only_keys: key combos (e.g. cmd+shift+y) pressed only when the step's planner runs on this
+        computer (privacy route local, or local_only); a hosted planner's press is refused. Each hint
+        reaches local planner turns only. Added to the configured list."""
         return await bridge.call(
             "run_task",
             text=text,
@@ -172,6 +181,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
             privacy_route=privacy_route,
             allowed_hosts=allowed_hosts,
             receipts_dir=receipts_dir,
+            local_only_keys=[k.model_dump() for k in local_only_keys] if local_only_keys is not None else None,
         )
 
     @m.tool()

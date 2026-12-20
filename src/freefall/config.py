@@ -86,6 +86,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "local_networks",
         "privacy_route",
         "allowed_hosts",
+        "local_only_keys",
         "privacy_route_decider",
         "privacy_check_model",
         "keys",
@@ -254,6 +255,10 @@ class Config:
     # Web sites a task may act on: host patterns where * is one whole label
     # (www.example.*.ac.jp). Empty: any. safety/hosts.py.
     allowed_hosts: list[str] = field(default_factory=list)
+    # Key combos pressed only when the planner runs here (safety/local_keys.py):
+    # [{ keys = "cmd+shift+y", hint = "what it does" }]. The hint reaches
+    # local planner turns only.
+    local_only_keys: list[Any] = field(default_factory=list)
     # A receipt per task in <data_dir>/receipts (evidence.py): request, models
     # per turn, each step's acknowledgement and check, the verified state.
     # Consequential steps keep masked thumbnails, deleted after
@@ -495,6 +500,11 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
                 cfg.base_urls.update(value)
         elif key == "ollama":
             cfg.ollama.update(_checked_ollama(value))
+        elif key == "local_only_keys":
+            from .safety.local_keys import parse
+
+            parse(value)  # entries are tables, not strings: checked here
+            cfg.local_only_keys = list(value)
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
     return applied
@@ -695,6 +705,9 @@ def load_config(
         networks(cfg.local_networks)
         for pattern in cfg.allowed_hosts:
             check_pattern(pattern)
+        from .safety.local_keys import parse
+
+        parse(cfg.local_only_keys)
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
     # public #1220: a planner on this computer keeps the safety check and

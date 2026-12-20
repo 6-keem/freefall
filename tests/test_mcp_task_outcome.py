@@ -160,6 +160,7 @@ def test_freefall_status_reports_the_privacy_settings_and_no_secrets(monkeypatch
         local_only=True,
         allowed_hosts=["www.example.*.ac.jp", "mail.example.com"],
         redact_screen="on",
+        local_only_keys=[{"keys": "cmd+shift+y", "hint": "fills the form"}],
     )
     s = Session(cfg)
     try:
@@ -169,11 +170,12 @@ def test_freefall_status_reports_the_privacy_settings_and_no_secrets(monkeypatch
             privacy_route="ollama:qwen3-vl:8b",
             local_only=True,
             allowed_hosts_count=2,
+            local_only_keys_count=1,
             mask_personal_fields=True,
             redact_screen="on",
             log_redacted=True,
         )
         text = json.dumps(status)
-        assert "sk-or" not in text and "example" not in text
+        assert "sk-or" not in text and "example" not in text and "fills" not in text
     finally:
         s.tasks.close()

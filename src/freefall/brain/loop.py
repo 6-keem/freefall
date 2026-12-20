@@ -245,6 +245,10 @@ class BrainConfig:
     # task's own (MCP allowed_hosts); a line must pass every list that is set.
     allowed_hosts: list[str] = field(default_factory=list)
     task_allowed_hosts: list[str] = field(default_factory=list)
+    # Key combos pressed only on a local planner turn (safety/local_keys.py),
+    # as LocalKey entries; local_only: every turn of the run is local.
+    local_only_keys: list = field(default_factory=list)
+    local_only: bool = False
     # Run receipts with verified outcomes (evidence.py): written to this
     # folder when set; consequential steps keep masked thumbnails there for
     # evidence_retention_days.
@@ -1044,6 +1048,42 @@ class Brain:
                 return why
         return None
 
+    def _local_turn(self) -> bool:
+        """This turn's planner runs here: a local_only run, or gate 1 routed it local."""
+        return self.cfg.local_only or (self.router is not None and self.router.last == "local")
+
+    def _local_key_refusal(self, cmd: Command) -> str | None:
+        from ..safety import local_keys
+
+        held = set(self.executor.held.keys) | set(self.gate.held)
+        return local_keys.refusal(cmd, held, self.cfg.local_only_keys, self._local_turn())
+
+    def _local_keys_view(self):
+        """(hint, scrub) for this turn: a local planner learns the local-only
+        keys; a hosted one reads earlier presses of them as a placeholder."""
+        from ..safety import local_keys
+
+        entries = self.cfg.local_only_keys
+        if not entries or self._local_turn():
+            return local_keys.hint(entries), lambda lines: lines
+        return None, lambda lines: local_keys.scrub(lines, entries)
+
+    async def _refuse_local_key(self, cmd: Command, timing: ActionTiming, assessment, why: str) -> None:
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        await self.gate.finalize(cmd, Verdict("deny", why))
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        timing.extra["refusal"] = f"local_only_keys: {why}"  # the step's reason (receipt)
+        self._refused_turn = True  # the rest of the turn was planned on it
+        self.confirmed.append(f"{cmd.as_written} (refused: {why})")
+        self.feedback.append(f"{cmd.as_written} refused: {why}. The rest of that turn was skipped.")
+        self.print(f"  REFUSED {cmd.raw}: local_only_keys")
+        self._log("local_key_refused", verb=cmd.verb)
+        self._finish_timing(timing)
+        self._stop_on_refused(cmd, f"local_only_keys: {why}")
+
     def _for_models(self, table):
         """The element table as a model may read it: no personal field's
         value, private values as labels. `table` itself is unchanged."""
@@ -1837,6 +1877,9 @@ class Brain:
             self._finish_timing(timing)
             self.killswitch.trigger(f"allowed_hosts: {why}")
             return
+        if self.cfg.local_only_keys and (why := self._local_key_refusal(cmd)) is not None:
+            await self._refuse_local_key(cmd, timing, assessment, why)
+            return
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
@@ -2333,6 +2376,7 @@ class Brain:
         # What models read of the table: private values as labels.
         shown = self._for_models(table)
         label_hint = self.redactor.hint() if self.redactor else None
+        local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -2360,13 +2404,13 @@ class Brain:
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
-            confirmed=self.confirmed,
-            feedback=self.feedback,
+            confirmed=seen(self.confirmed),
+            feedback=seen(self.feedback),
             tasks_summary=self.tasks.summary(),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
             cursor_px=cursor_px,
-            hints=self.hints + [label_hint] if label_hint else self.hints,
+            hints=self.hints + [h for h in (label_hint, local_hint) if h],
             dry_run=self.cfg.dry_run,
             space=self.space,
             elements=shown.lines(self.space) if shown else None,
