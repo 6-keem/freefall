@@ -254,6 +254,12 @@ class Config:
     # Web sites a task may act on: host patterns where * is one whole label
     # (www.example.*.ac.jp). Empty: any. safety/hosts.py.
     allowed_hosts: list[str] = field(default_factory=list)
+    # A receipt per task in <data_dir>/receipts (evidence.py): request, models
+    # per turn, each step's acknowledgement and check, the verified state.
+    # Consequential steps keep masked thumbnails, deleted after
+    # evidence_retention_days.
+    receipts: bool = True
+    evidence_retention_days: float = 7.0
     privacy_route: str = ""
     privacy_route_decider: str = "local"
     # Optional local model asked when the patterns find nothing (slow): a
@@ -547,7 +553,7 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
             value = trusted + [b for b in more if b not in trusted]
         elif name == "redact_screen" and cfg.redact_screen != "off":
             continue
-        elif name in ("local_only", "mask_personal_fields") and getattr(cfg, name):
+        elif name in ("local_only", "mask_personal_fields", "receipts") and getattr(cfg, name):
             continue
         out[key] = value
     return out

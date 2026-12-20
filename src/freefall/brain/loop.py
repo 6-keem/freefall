@@ -13,7 +13,7 @@ import asyncio
 import re
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
 
@@ -194,6 +194,12 @@ class BrainConfig:
     # task's own (MCP allowed_hosts); a line must pass every list that is set.
     allowed_hosts: list[str] = field(default_factory=list)
     task_allowed_hosts: list[str] = field(default_factory=list)
+    # Run receipts with verified outcomes (evidence.py): written to this
+    # folder when set; consequential steps keep masked thumbnails there for
+    # evidence_retention_days.
+    receipts_dir: str = ""
+    evidence_retention_days: float = 7.0
+    receipt_id: str = ""
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -510,6 +516,13 @@ class Brain:
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
         self.timings: list[ActionTiming] = []
+        # Evidence (evidence.py): the run's state and receipt once it ends.
+        self.outcome = None
+        self.receipt_path: str | None = None
+        self._thumbs: dict[str, bytes] = {}
+        self._after_pending: list = []
+        self._turn_records: list[dict] = []
+        self._started_wall = time.time()
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
         # A terminal confirmation is open, and when the last one opened and
@@ -685,6 +698,114 @@ class Brain:
         if switched or turn == 1:
             found = ", ".join(d.kinds) if d.kinds else "nothing private found"
             self.print(f"privacy route: {route.name} {getattr(route.provider, 'name', '')} ({found}, {d.ms:.1f} ms)")
+
+    # ---------------------------------------------------------------- evidence
+    def _evidence(self, cmd: Command, timing: ActionTiming, res: ExecResult, frame: Frame) -> None:
+        """One step record (evidence.py) for a line that ran or was sent."""
+        from .. import evidence
+
+        if self.cfg.dry_run:
+            ack = "simulated"
+        elif res.error is None:
+            ack = "acked"
+        elif res.error == NO_ACKNOWLEDGEMENT:
+            ack = "unknown"
+        else:
+            ack = "failed"
+        verify = res.typed_match if cmd.verb in ("type", "el_type") and res.typed_match else "unchecked"
+        name = ""
+        if self.table is not None:
+            el = self.table.get(cmd.args["el"]) if "el" in cmd.args else None
+            if el is None and "x" in cmd.args and "y" in cmd.args:
+                el = self._hit(cmd.args["x"], cmd.args["y"])
+            name = element_name(el) if el else ""
+        step = evidence.Step(
+            timing.turn,
+            timing.index,
+            evidence.describe(cmd),
+            cmd.verb,
+            ack,
+            verify,
+            evidence.consequential(cmd, name),
+            reason=res.error or "",
+        )
+        timing.extra["evidence"] = step
+        if step.consequential and self.cfg.receipts_dir:
+            from ..privacy_route import mask_frame
+
+            n = len(self._thumbs) // 2 + 1
+            if (thumb := evidence.thumbnail(mask_frame(frame, self.table).jpeg)) is not None:
+                step.before = f"step-{n}-before.jpg"
+                self._thumbs[step.before] = thumb
+                self._after_pending.append((step, f"step-{n}-after.jpg", frame.seq))
+
+    def _take_after(self) -> None:
+        """After-pictures for consequential steps, from the newest (masked)
+        frame once one newer than the step's exists."""
+        from .. import evidence
+        from ..privacy_route import mask_frame
+
+        newest = self.ring.newest()
+        waiting = []
+        for step, name, seq in self._after_pending:
+            if newest is not None and newest.seq > seq:
+                if (thumb := evidence.thumbnail(mask_frame(newest, self.table).jpeg)) is not None:
+                    step.after = name
+                    self._thumbs[name] = thumb
+            else:
+                waiting.append((step, name, seq))
+        self._after_pending = waiting
+
+    def _receipt(self, task: str, result: RunResult) -> None:
+        """Verify the outcome and write the run receipt (evidence.py)."""
+        from .. import evidence
+        from ..screen_redact import ScreenRedactor
+
+        steps = []
+        for t in self.timings:
+            step = t.extra.get("evidence")
+            if step is None and t.extra.get("verdict") == "deny":
+                verb = t.command.split(" ", 1)[0]
+                shown = f"{verb} (refused)" if verb == "type" else t.command
+                step = evidence.Step(t.turn, t.index, shown, verb, "refused", reason=str(t.extra.get("error") or ""))
+            if step is None:
+                continue
+            if step.verify == "unchecked" and step.ack == "acked" and step.verb not in ("type", "el_type"):
+                step.verify = "changed" if t.app_response_t is not None else "no_change"
+            steps.append(step)
+        self._take_after()
+        out = evidence.outcome(
+            result.status,
+            result.summary,
+            result.error,
+            result.verified_p,
+            steps,
+            failed_model=result.failed_model,
+            dry_run=self.cfg.dry_run,
+        )
+        self.outcome = out
+        self._log("outcome", state=out.state, reason=out.reason, status=result.status)
+        if not self.cfg.receipts_dir:
+            return
+        r = evidence.Receipt(
+            task_id=self.cfg.receipt_id or time.strftime("%Y%m%d-%H%M%S-") + f"{id(self) % 100000:05d}",
+            request=(self.redactor or ScreenRedactor()).text(task),
+            started=self._started_wall,
+            finished=time.time(),
+            state=out.state,
+            reason=out.reason,
+            status=result.status,
+            turns=self._turn_records,
+            steps=steps,
+            input_tokens=sum(t.get("input_tokens") or 0 for t in self._turn_records),
+            output_tokens=sum(t.get("output_tokens") or 0 for t in self._turn_records),
+        )
+        try:
+            self.receipt_path = str(
+                evidence.write(self.cfg.receipts_dir, r, self._thumbs, self.cfg.evidence_retention_days)
+            )
+        except OSError as exc:
+            self.print(f"receipt not written: {exc}")
 
     def page(self) -> tuple[str | None, str | None]:
         """(bundle id of the app in front, host of its page) for
@@ -1609,6 +1730,8 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
+        if cmd.verb in MUTATING:
+            self._evidence(cmd, timing, res, frame)
         if res.error is None:
             status = "ok"
         elif res.error == NO_ACKNOWLEDGEMENT:
@@ -1871,6 +1994,8 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        if self._after_pending:
+            self._take_after()
         if self.router is not None:
             await self._route(turn, frame)
         table = self.table
@@ -2118,6 +2243,15 @@ class Brain:
                 except Exception:
                     pass
         pt = getattr(self.provider, "timing", None)
+        self._turn_records.append(
+            dict(
+                turn=turn,
+                route=self.router.last if self.router is not None else "",
+                provider=str(getattr(self.provider, "name", "")),
+                input_tokens=getattr(pt, "input_tokens", None),
+                output_tokens=getattr(pt, "output_tokens", None),
+            )
+        )
         ttft = None
         if pt is not None and pt.first_token_at is not None:
             ttft = (pt.first_token_at - pt.request_start) * 1000
@@ -2472,8 +2606,12 @@ class Brain:
         A run that acts holds the acting lock (safety/acting.py) throughout."""
         with self.acting():
             try:
-                return await self._run(task)
-            except BaseException:
+                result = await self._run(task)
+                self._receipt(task, result)
+                return result
+            except BaseException as exc:
+                with suppress(Exception):
+                    self._receipt(task, RunResult("error", error=f"{type(exc).__name__}"))
                 for w in self._watchers:
                     w.cancel()
                 self._watchers = []

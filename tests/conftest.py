@@ -89,6 +89,13 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
 
 
 @pytest.fixture(autouse=True)
+def _receipts_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """Run receipts (evidence.py) go to a folder of the test's own, never
+    the real data folder."""
+    monkeypatch.setenv("FREEFALL_RECEIPTS_DIR", str(tmp_path_factory.mktemp("receipts")))
+
+
+@pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """A live brain takes the acting lock (safety/acting.py): each test gets
     its own, never the one in the real home folder."""

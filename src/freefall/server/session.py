@@ -35,6 +35,7 @@ from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
+from ..evidence import receipts_dir
 from ..privacy_route import make_router
 from ..safety import egress
 from ..safety.gate import TypedLine
@@ -307,6 +308,7 @@ class Session:
         # Tasks whose last run ended on a question to the user (public #1164):
         # MCP reports them as needing input, not completed.
         self.asked = set()
+        self.outcomes = {}  # task id -> final_state, reason, receipt (evidence.py)
         self.state = {}
         self.state_t = 0.0  # monotonic time of the last client.state
         # When and after which command a line last moved keyboard focus
@@ -941,6 +943,17 @@ class Session:
             origin="user" if t.id in self.user_tasks else "model",
         )
 
+    def record_outcome(self, t, b, result):
+        """The verified state (evidence.py) of a finished run, for MCP
+        freefall_task_status. A run the model called done that did not
+        verify says so in the task's notes: never a silent "done"."""
+        out = getattr(b, "outcome", None)
+        if out is None:
+            return
+        self.outcomes[t.id] = dict(final_state=out.state, reason=out.reason, receipt=b.receipt_path)
+        if result.status == "done" and out.state != "done":
+            self.tasks.note(f"{out.state}: {out.reason}", t.id)
+
     def describe_mcp(self, t):
         """`describe` plus `outcome`, for MCP clients only (the app's
         task.updated schema stays as it is): how a finished task ended.
@@ -949,6 +962,7 @@ class Session:
         not read the task as done. "completed", "stopped", and None while it
         is active or queued. state, notes and task_id are unchanged."""
         d = self.describe(t)
+        d.update(self.outcomes.get(t.id) or {})  # final_state, reason, receipt once a run ended
         if d["state"] == "stopped":
             d["outcome"] = "stopped"
         elif d["state"] == "done":
@@ -1052,6 +1066,8 @@ class Session:
                 mask_personal_fields=cfg.mask_personal_fields,
                 allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
                 task_allowed_hosts=list(allowed_hosts or []),
+                receipts_dir=receipts_dir(cfg.data_dir) if getattr(cfg, "receipts", False) and planning else "",
+                evidence_retention_days=getattr(cfg, "evidence_retention_days", 7.0),
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
@@ -1192,6 +1208,7 @@ class Session:
             self.mode = previous
             raise
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
+        b.cfg.receipt_id = f"task-{t.id}"
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
         if user:
@@ -1305,6 +1322,7 @@ class Session:
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+            self.record_outcome(t, b, result)
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
