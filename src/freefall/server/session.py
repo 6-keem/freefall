@@ -1638,7 +1638,10 @@ class Session:
                 # patch): gate 1 reads the same tables; local_only and
                 # privacy_route also withhold screens it cannot read.
                 strict = bool(getattr(cfg, "local_only", False) or str(getattr(cfg, "privacy_route", "") or "").strip())
-                agent = LiveAgent(self, backend, resolver, decider, speak=speak, elements=elements, strict=strict)
+                known = known_values_parse(getattr(cfg, "known_values", None)) or None
+                agent = LiveAgent(
+                    self, backend, resolver, decider, speak=speak, elements=elements, strict=strict, known=known
+                )
                 await agent.start()
                 break
             except Exception as exc:
