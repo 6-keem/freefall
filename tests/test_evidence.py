@@ -247,3 +247,12 @@ def test_run_task_refuses_a_receipts_dir_outside_home_and_temp(tmp_path):
         assert seen["task_receipts_dir"] == str((tmp_path / "r").resolve())
     finally:
         s.tasks.close()
+
+
+def test_steps_carry_the_time_they_ran_within_the_task(tmp_path):
+    brain, _ = run('type "hello"\npress return\ndone "sent"\n', tmp_path, typed="match")
+    r = receipt(brain)
+    ats = [s["at"] for s in r["steps"]]
+    assert all(isinstance(a, float) for a in ats)
+    assert ats == sorted(ats)
+    assert all(r["started"] <= a <= r["finished"] for a in ats)
