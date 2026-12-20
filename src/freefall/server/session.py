@@ -35,6 +35,7 @@ from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
+from ..privacy_route import make_router
 from ..safety import egress
 from ..safety.gate import TypedLine
 from ..tasks import TaskStore
@@ -994,7 +995,7 @@ class Session:
 
         return get_pointer(cfg.pointer, cfg)
 
-    def brain(self, provider=None, decider=None, planning=False, model=None, local_only=False):
+    def brain(self, provider=None, decider=None, planning=False, model=None, local_only=False, privacy_route=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
         local_only: this task builds nothing that sends data off this computer
@@ -1030,6 +1031,7 @@ class Session:
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
+            router=make_router(privacy_route or getattr(cfg, "privacy_route", ""), cfg) if planning else None,
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
                 max_turns=cfg.turns_for(self.mode),
@@ -1115,7 +1117,9 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, local_only=False):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, local_only=False, privacy_route=None
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
@@ -1155,7 +1159,12 @@ class Session:
         self.mode = mode or self.mode
         try:
             b = self.brain(
-                provider, decider, planning=True, model=NoModel() if routine else None, local_only=local_only
+                provider,
+                decider,
+                planning=True,
+                model=NoModel() if routine else None,
+                local_only=local_only,
+                privacy_route=privacy_route,
             )
         except Exception:
             self.mode = previous
@@ -1799,6 +1808,9 @@ class Session:
                 # configured (public #957): anything else is refused, never
                 # swapped for another backend.
                 args["local_only"] = args.get("local_only") is True
+                route = args.get("privacy_route")
+                if route is not None and (not isinstance(route, str) or len(route) > 256):
+                    raise ValueError("invalid privacy_route")
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:

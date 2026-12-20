@@ -411,6 +411,7 @@ class Brain:
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
+        router=None,
     ):
         self.provider = provider
         # (reason, brain time the hold was reported) while the client holds
@@ -472,6 +473,24 @@ class Brain:
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
         self.redactor = make_redactor(self.cfg.redact_screen)
+        # Privacy routing (privacy_route.py): gate 1 picks the planner per
+        # turn; gate 2 masks whatever goes to the usual (hosted) models.
+        self.router = router
+        if router is not None:
+            from ..privacy_route import MaskingDecider, MaskingProvider, Route
+            from ..screen_redact import ScreenRedactor
+
+            self.redactor = self.redactor or ScreenRedactor()
+            self.cfg = replace(self.cfg, mask_personal_fields=True)
+            table_for = lambda: self.table  # noqa: E731
+            self.cloud = Route(
+                "cloud",
+                MaskingProvider(provider, table_for),
+                MaskingDecider(decider, table_for) if decider is not None else None,
+            )
+            self.provider, self.decider = self.cloud.provider, self.cloud.decider
+            if hasattr(self.gate, "decider"):
+                self.gate.decider = self.decider
         self.print = printer or Printer(clock)
         self.cursor = cursor
         self.ax_chain = ax_chain
@@ -634,6 +653,30 @@ class Brain:
             res.command = cmd
             res.events = [replace(e, text="[private value]") if e.kind == "unicode" else e for e in res.events]
         return res
+
+    async def _route(self, turn: int, frame: Frame) -> None:
+        """Gate 1: this turn's planner and decider. Logged without values."""
+        d = await self.router.detect(self.table, frame)
+        route = self.router.local if d.private else self.cloud
+        self.provider, self.decider = route.provider, route.decider
+        if hasattr(self.gate, "decider"):
+            self.gate.decider = route.decider
+        self.space = coordinate_space(route.provider, self.cfg.coordinate_space)
+        switched = self.router.note(route.name)
+        self._log(
+            "privacy_route",
+            turn=turn,
+            route=route.name,
+            provider=getattr(route.provider, "name", ""),
+            kinds=d.kinds,
+            reason=d.reason,
+            gate1_ms=round(d.ms, 3),
+            cached=d.cached,
+            switched=switched,
+        )
+        if switched or turn == 1:
+            found = ", ".join(d.kinds) if d.kinds else "nothing private found"
+            self.print(f"privacy route: {route.name} {getattr(route.provider, 'name', '')} ({found}, {d.ms:.1f} ms)")
 
     def _for_models(self, table):
         """The element table as a model may read it: no personal field's
@@ -1680,6 +1723,11 @@ class Brain:
             return
         box = (left, top, right, bottom)
         try:
+            if self.router is not None:
+                # Gate 2: a zoom may go to a hosted model on the next turn.
+                from ..privacy_route import mask_frame
+
+                frame = mask_frame(frame, self.table)
             img = Image.open(BytesIO(frame.jpeg))
             crop = img.crop(box)
             scale = min(4.0, 640 / max(crop.width, crop.height, 1))
@@ -1771,6 +1819,8 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        if self.router is not None:
+            await self._route(turn, frame)
         table = self.table
         # What models read of the table: private values as labels.
         shown = self._for_models(table)

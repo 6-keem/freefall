@@ -84,6 +84,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
     {
         "base_urls",
         "local_networks",
+        "privacy_route",
+        "privacy_route_decider",
+        "privacy_check_model",
         "keys",
         "key_envs",
         "decider",
@@ -242,6 +245,16 @@ class Config:
     # reached over plain http (safety/lan.py). Every address a name resolves
     # to must be in one. Default: loopback, RFC 1918, link-local, IPv6 ULA.
     local_networks: list[str] = field(default_factory=_default_networks)
+    # Privacy routing (privacy_route.py): a planner on this computer or its
+    # network, e.g. "ollama:qwen3-vl:8b". Each step whose screen shows
+    # personal information (gate 1) is planned by it and checked by
+    # privacy_route_decider; every other step by `provider`, with personal
+    # fields and private values masked out of what it gets (gate 2). "" = off.
+    privacy_route: str = ""
+    privacy_route_decider: str = "local"
+    # Optional local model asked when the patterns find nothing (slow): a
+    # decider spec such as "structured:ollama:qwen3-vl:8b". "" = off.
+    privacy_check_model: str = ""
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 

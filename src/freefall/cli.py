@@ -99,6 +99,7 @@ def _config_from_args(args) -> Config:
         "pointer": getattr(args, "pointer", None),
         # Only ever turns it on: without the flag the config decides.
         "local_only": True if getattr(args, "local_only", False) else None,
+        "privacy_route": getattr(args, "privacy_route", None),
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
@@ -989,6 +990,8 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
+    from .privacy_route import make_router
+
     brain = Brain(
         provider=provider,
         decider=decider,
@@ -1005,6 +1008,9 @@ async def _run_async(args, cfg: Config) -> int:
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
+        # Without an element table (the terminal run reads none) gate 1
+        # cannot check a screen, so every step goes to the local route.
+        router=make_router(cfg.privacy_route, cfg),
         config=BrainConfig(
             max_turns=cfg.turns_for("drive" if live else "dry-run"),
             max_seconds=cfg.max_seconds,
@@ -1448,6 +1454,12 @@ class _ExactArgs(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
 
+PRIVACY_ROUTE_HELP = (
+    "a planner on this computer or its network (e.g. ollama:qwen3-vl:8b) for each step whose screen shows "
+    "personal information; other steps use --provider with personal fields masked out"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog="freefall",
@@ -1504,6 +1516,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="nothing leaves this computer: refuse a hosted planner, safety check, pointer, grounder, "
         "speech-to-text or Live model with an error instead of using it",
     )
+    r.add_argument("--privacy-route", metavar="SPEC", help=PRIVACY_ROUTE_HELP)
     r.set_defaults(func=cmd_run)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
@@ -1580,6 +1593,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="nothing leaves this computer: refuse a hosted planner, safety check, pointer, grounder, "
         "speech-to-text or Live model with an error instead of using it",
     )
+    serve.add_argument("--privacy-route", metavar="SPEC", help=PRIVACY_ROUTE_HELP)
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
     speech.add_argument("action", choices=["install", "status", "remove"])
