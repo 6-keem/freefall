@@ -918,7 +918,7 @@ async def _run_async(args, cfg: Config) -> int:
     live = bool(args.live)
     clock = SessionClock()
     out = Printer(clock)
-    tele = Telemetry(cfg.runs_dir, clock)
+    tele = Telemetry(cfg.runs_dir, clock, redacted=cfg.log_redacted)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 

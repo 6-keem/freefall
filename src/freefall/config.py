@@ -345,7 +345,11 @@ class Config:
 
     # storage
     runs_dir: str = "runs"
-    log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
+    log_sessions: bool = False
+    # Run logs without typed text, prompts, replies or accessibility text
+    # (telemetry.scrub). Off writes them as is. A working-folder config may
+    # turn it on, never off.
+    log_redacted: bool = True  # serve: write one JSONL timing log per app session to runs_dir
     data_dir: str = str(Path.home() / ".freefall")
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
     # model only for the app they are written for. False: never sent. A
@@ -553,7 +557,7 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
             value = trusted + [b for b in more if b not in trusted]
         elif name == "redact_screen" and cfg.redact_screen != "off":
             continue
-        elif name in ("local_only", "mask_personal_fields", "receipts") and getattr(cfg, name):
+        elif name in ("local_only", "mask_personal_fields", "log_redacted", "receipts") and getattr(cfg, name):
             continue
         out[key] = value
     return out

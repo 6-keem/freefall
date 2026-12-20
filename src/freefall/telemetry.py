@@ -4,14 +4,20 @@ One file per session under `runs/`. Each line is a JSON object with `t`
 (session seconds), `type` and fields. Frames are not stored, only their
 sizes and timestamps. Typed text is never stored: every string goes through
 typed_text.scrub, which keeps only its length and a kind
-(`[typed 12 chars: password]`). The logs still hold what you asked, what the
-model said and the names of what it acted on, so they stay owner-only.
+(`[typed 12 chars: password]`). With `redacted` (log_redacted, on by default)
+no model prompt or reply, transcript or accessibility text is written either:
+such fields keep only their length, quoted text in command lines becomes its
+length, and emails, phone numbers, postal codes, dates of birth, cards, IBANs
+and keys in any other string become their kind. Without it the logs still hold
+what you asked, what the model said and the names of what it acted on, so
+treat runs/ as private.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from codecs import BOM_UTF8
@@ -20,12 +26,61 @@ from pathlib import Path
 from typing import Any
 
 from .clock import SessionClock
-from .typed_text import scrub, scrub_obj
+from .typed_text import scrub as scrub_typed
+from .typed_text import scrub_obj as scrub_typed_obj
+
+
+# Fields that hold free text: the prompt context, the model's reply and
+# prose, transcripts, typed or read values. Logged as their length only.
+RAW_TEXT_KEYS = frozenset(
+    {"context", "text", "prose", "raw", "utterance", "transcript", "partial", "said", "value", "answer"}
+)
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _length(v: Any) -> Any:
+    if isinstance(v, str):
+        return f"[{len(v)} chars]"
+    if isinstance(v, list):
+        return [_length(x) for x in v]
+    return v
+
+
+def _scrub_str(s: str) -> str:
+    from .screen_redact import find
+
+    s = _QUOTED.sub(lambda m: f'"[{len(m.group(0)) - 2} chars]"', s)
+    out, at = [], 0
+    for kind, start, end in find(s):
+        out += [s[at:start], f"[{kind}]"]
+        at = end
+    return "".join(out) + s[at:]
+
+
+def scrub(value: Any, key: str = "") -> Any:
+    """`value` as a redacted log keeps it (see the module docstring)."""
+    if key in RAW_TEXT_KEYS:
+        return _length(value)
+    if isinstance(value, str):
+        return _scrub_str(value)
+    if isinstance(value, dict):
+        return {k: scrub(v, str(k)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [scrub(v) for v in value]
+    return value
 
 
 class Telemetry:
-    def __init__(self, runs_dir: str | Path, clock: SessionClock, session_id: str | None = None, enabled: bool = True):
+    def __init__(
+        self,
+        runs_dir: str | Path,
+        clock: SessionClock,
+        session_id: str | None = None,
+        enabled: bool = True,
+        redacted: bool = False,
+    ):
         self.clock = clock
+        self.redacted = redacted
         self.session_id = session_id or time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         self.enabled = enabled
         self.path: Path | None = None
@@ -42,9 +97,11 @@ class Telemetry:
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:
             return
-        rec = {"t": round(self.clock.now(), 4), "type": type_, **scrub_obj(fields)}
+        if self.redacted:
+            fields = {k: scrub(v, k) for k, v in fields.items()}
+        rec = {"t": round(self.clock.now(), 4), "type": type_, **scrub_typed_obj(fields)}
         # default: an object (a parsed line) is written as its scrubbed str().
-        self._fh.write(json.dumps(rec, default=lambda o: scrub(str(o))) + "\n")
+        self._fh.write(json.dumps(rec, default=lambda o: scrub_typed(str(o))) + "\n")
         self._fh.flush()
 
     def close(self) -> None:
