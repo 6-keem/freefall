@@ -21,6 +21,13 @@ decider's app state are built:
   passport), student (学籍番号, 학번, student ID) and business numbers (사업자).
 - ACCOUNT: 7 to 16 digits after 口座, 銀行, 계좌, 은행 or account number,
   never an amount (1234567円, ₩1234567).
+- ADDRESS: Japanese and Korean street addresses without a label: a
+  prefecture (東京都, 大阪府 ...) or Korean province or city (서울특별시, 경기도,
+  서울 ...), then a municipality (市区町村, 시군구), then a house number (1-2-3,
+  一丁目2番3号, 10번지, 테헤란로 152). Without a prefecture only with 丁目. A
+  prefecture or city alone, or one with no number after it, is not one.
+- KNOWN: the user's own names, addresses and numbers, given as salted
+  hashes (known_values.py); never typed back.
 
 A cue is in the 24 characters before the value or anywhere in the element's
 other text (a field labelled 生年月日 holds only the date). The label map
@@ -28,9 +35,10 @@ stays in this process. When the planner writes `type "[EMAIL_1]"`, the value
 is put back just before the line goes to the executor, so the model can
 enter an address it never read; IDs, accounts, cards, IBANs and keys never.
 
-Only text is covered. The screenshot still shows every value. Names, street
-addresses, one-time codes and free text are not detected (a name or address
-is only caught as a field by its label: personal_fields), and neither is a
+Only text is covered. The screenshot still shows every value. Names (other
+than known_values), addresses in other countries' forms, one-time codes and
+free text are not detected (a name is otherwise only caught as a field by its
+label: personal_fields), and neither is a
 key with no known prefix and too few digits to look random (the AWS secret
 key shape). What the user says or types in the task is sent as is. This
 reduces what leaves the computer; it does not guarantee anything.
@@ -44,12 +52,13 @@ from dataclasses import replace
 from . import redact as _keys
 from .commands import Command, quote
 from .elements import TEXT_KEYS, ElementTable
+from .known_values import KnownValues
 
 # What `type "[X_1]"` may put back without the user: contact details. An ID
 # or account number, card number, IBAN or key typed on the model's say-so is
 # how a page that fooled the model would move one, so those are always refused.
 RESTORABLE = ("EMAIL", "PHONE", "POSTAL", "DOB")
-LABEL = re.compile(r"\[(EMAIL|PHONE|POSTAL|DOB|ID|ACCOUNT|CARD|IBAN|KEY)_(\d+)\]")
+LABEL = re.compile(r"\[(EMAIL|PHONE|POSTAL|DOB|ID|ACCOUNT|CARD|IBAN|KEY|ADDRESS|KNOWN)_(\d+)\]")
 
 _EMAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9][A-Za-z0-9\-]*(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
 _CARD = re.compile(r"(?<![\w.\-])\d(?:[ \-]?\d){12,18}(?![\w\-]|\.\d)")
@@ -130,6 +139,38 @@ _E164 = re.compile(r"(?<![\w+])\+[1-9]\d{7,14}(?!\w)")
 _BARE_PHONE = re.compile(r"(?<![\w+\-.,])\d{10,11}(?![\w\-]|[.,]\d)")
 # 12345 or 12345-6789 (Korean postal code, US ZIP): only after a postal cue.
 _POSTAL5 = re.compile(r"(?<![\d\-])\d{5}(?:-\d{4})?(?![\d\-])")
+
+# Street addresses without a label. A prefecture or province alone (東京都,
+# 서울) is not one: a municipality and a house number must follow.
+_JP_PREF = (
+    "北海道|東京都|京都府|大阪府|(?:青森|岩手|宮城|秋田|山形|福島|茨城|栃木|群馬|埼玉|千葉|神奈川|新潟|富山|石川|福井|山梨|長野"
+    "|岐阜|静岡|愛知|三重|滋賀|兵庫|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎"
+    "|鹿児島|沖縄)県"
+)
+_JP_NUM = r"[0-9０-９]+|[一二三四五六七八九十]+"
+_JP_DASH = r"[\-－‐−ー―]"
+# 東京都千代田区千代田1-1, 大阪府大阪市北区梅田一丁目2番3号, 神奈川県横浜市中区山下町 10番地.
+# 北海道札幌市中央区北1条西2丁目. Without a prefecture only with 丁目: 港区六本木六丁目10-1.
+_JP_ADDRESS = re.compile(
+    rf"(?:(?:{_JP_PREF})\s?[^\s\d０-９、。,，()（）「」]{{1,12}}?[市区町村郡]"
+    rf"|[一-龥ヶケ]{{1,6}}[市区町村郡](?=[^\s\d０-９、。,，]{{0,12}}?(?:{_JP_NUM})丁目))"
+    rf"(?:[^\s\d０-９、。,，()（）「」]|[0-9０-９]+条){{0,16}}?\s?"
+    rf"(?:{_JP_NUM})(?:丁目|番地?|号|{_JP_DASH}(?=[0-9０-９]))"
+    rf"(?:\s?(?:{_JP_NUM})(?:丁目|番地?|号|{_JP_DASH}(?=[0-9０-９]))?)*"
+)
+_KR_SIDO = (
+    "서울특별시|서울시|서울|부산광역시|부산시|부산|대구광역시|대구시|대구|인천광역시|인천시|인천|광주광역시|광주시|광주"
+    "|대전광역시|대전시|대전|울산광역시|울산시|울산|세종특별자치시|세종시|세종|경기도|경기|강원특별자치도|강원도|강원"
+    "|충청북도|충북|충청남도|충남|전북특별자치도|전라북도|전북|전라남도|전남|경상북도|경북|경상남도|경남|제주특별자치도|제주도|제주"
+)
+# 서울특별시 강남구 테헤란로 152, 경기도 성남시 분당구 정자동 178-1, 부산 해운대구 우동 1408번지.
+_KR_ADDRESS = re.compile(
+    rf"(?<![가-힣])(?:{_KR_SIDO})\s?(?:[가-힣]{{1,6}}[시군구]\s?){{1,2}}"
+    r"(?:[가-힣0-9]{0,10}[가-힣](?:동|읍|면|리|가|로|길)(?:\s?\d{1,3}(?:번?길|가))?\s?){1,3}"
+    r"(?:산\s?)?\d{1,5}(?:-\d{1,5})?(?:번지|번)?(?![\d\-])"
+)
+_JP_ANCHOR = re.compile(r"[都道府県]|丁目")
+_HANGUL = re.compile(r"[가-힣]")
 
 
 def _cue(cue: re.Pattern[str], text: str, start: int, context: str, near: int = 24) -> bool:
@@ -229,10 +270,11 @@ def _iban_end(m: re.Match[str]) -> int | None:
     return m.start() + end if iban_ok(compact) or sum(c.isdigit() for c in compact) >= 8 else None
 
 
-def find(text: str, context: str = "") -> list[tuple[str, int, int]]:
+def find(text: str, context: str = "", known: KnownValues | None = None) -> list[tuple[str, int, int]]:
     """(kind, start, end) of each private value in `text`, left to right,
     never overlapping. The first detector to claim a span keeps it.
-    `context`: other text of the same element, for cues such as 生年月日."""
+    `context`: other text of the same element, for cues such as 生年月日.
+    `known`: the user's own values as salted hashes (known_values.py)."""
     hits: list[tuple[str, int, int]] = []
 
     def add(kind: str, start: int, end: int) -> None:
@@ -326,6 +368,15 @@ def find(text: str, context: str = "") -> list[tuple[str, int, int]]:
             if 7 <= sum(c.isdigit() for c in m.group(0)) <= 16 and not _DATE.match(m.group(0)):
                 if _cue(_ACCOUNT_CUE, text, m.start(), context):
                     add("ACCOUNT", m.start(), m.end())
+    if _JP_ANCHOR.search(text):
+        for m in _JP_ADDRESS.finditer(text):
+            add("ADDRESS", m.start(), m.end())
+    if _HANGUL.search(text):
+        for m in _KR_ADDRESS.finditer(text):
+            add("ADDRESS", m.start(), m.end())
+    if known:
+        for start, end in known.find(text):
+            add("KNOWN", start, end)
     return sorted(hits, key=lambda h: h[1])
 
 
@@ -368,13 +419,14 @@ class Vault:
 
 
 class ScreenRedactor:
-    def __init__(self) -> None:
+    def __init__(self, known: KnownValues | None = None) -> None:
         self.vault = Vault()
+        self.known = known
 
     def text(self, text: str, context: str = "") -> str:
         """`text` with each private value replaced by its label."""
         out, at = [], 0
-        for kind, start, end in find(text, context):
+        for kind, start, end in find(text, context, self.known):
             out += [text[at:start], self.vault.label(kind, text[start:end])]
             at = end
         return "".join(out) + text[at:]
@@ -400,8 +452,9 @@ class ScreenRedactor:
             return None
         return (
             "Private values in the element list are replaced by labels such as [EMAIL_1]. To enter an email, "
-            'phone number, postal code or date of birth, write its label: type "[EMAIL_1]". ID numbers, account '
-            "numbers, card numbers, IBANs and keys cannot be entered this way: ask the user."
+            'phone number, postal code or date of birth, write its label: type "[EMAIL_1]". Addresses, the '
+            "user's own names and values ([KNOWN_1]), ID numbers, account numbers, card numbers, IBANs and keys "
+            "cannot be entered this way: ask the user."
         )
 
     def restore(self, cmd: Command) -> tuple[Command, str | None]:
@@ -426,6 +479,6 @@ class ScreenRedactor:
         return replace(cmd, args={**cmd.args, "text": text}, raw=raw), None
 
 
-def make(mode: str) -> ScreenRedactor | None:
+def make(mode: str, known: KnownValues | None = None) -> ScreenRedactor | None:
     """The redactor for `redact_screen`: None when off."""
-    return ScreenRedactor() if mode == "on" else None
+    return ScreenRedactor(known) if mode == "on" else None

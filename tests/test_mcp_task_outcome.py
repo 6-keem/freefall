@@ -171,6 +171,7 @@ def test_freefall_status_reports_the_privacy_settings_and_no_secrets(monkeypatch
             local_only=True,
             allowed_hosts_count=2,
             local_only_keys_count=1,
+            known_values_count=0,
             mask_personal_fields=True,
             redact_screen="on",
             log_redacted=True,

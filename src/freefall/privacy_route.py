@@ -7,7 +7,9 @@ Two gates, each on its own:
   a model: the accessibility text and field names of the frame's element
   table are checked for personal information (screen_redact.find: emails,
   phone numbers, postal codes, dates of birth, ID and account numbers, card
-  numbers, IBANs, keys in Japanese, Korean and English forms;
+  numbers, IBANs, keys in Japanese, Korean and English forms; Japanese and
+  Korean street addresses; the user's own values given as salted hashes,
+  known_values.py;
   personal_fields: fields named 氏名, Email, 생년월일, 주민등록번호 ...). It takes about a
   millisecond and is cached per unchanged table. A hit, or no table at all
   (nothing to check: fail closed), sends the step to `privacy_route` (a
@@ -42,6 +44,8 @@ from typing import Any, Callable
 from . import personal_fields
 from .decide.base import Question
 from .elements import TEXT_KEYS, ElementTable
+from .known_values import KnownValues
+from .known_values import parse as parse_known
 from .screen_redact import find
 from .types import Frame
 
@@ -68,8 +72,9 @@ def _key(table: ElementTable) -> tuple:
     return tuple((n, el.get("role"), *(el.get(k) for k in TEXT_KEYS)) for n, el in sorted(table.elements.items()))
 
 
-def scan(table: ElementTable) -> tuple[list[str], list[int]]:
-    """(kinds found, element numbers that hold them)."""
+def scan(table: ElementTable, known: KnownValues | None = None) -> tuple[list[str], list[int]]:
+    """(kinds found, element numbers that hold them). `known`: the user's own
+    values as salted hashes (known_values.py)."""
     kinds: list[str] = []
     hits: list[int] = []
     for n, el in table.elements.items():
@@ -79,7 +84,7 @@ def scan(table: ElementTable) -> tuple[list[str], list[int]]:
         texts = {k: el[k] for k in TEXT_KEYS if isinstance(el.get(k), str)}
         for k, text in texts.items():
             context = " ".join(v for kk, v in texts.items() if kk != k)
-            found += [kind for kind, _, _ in find(text, context)]
+            found += [kind for kind, _, _ in find(text, context, known)]
         if found:
             hits.append(n)
             kinds += [k for k in found if k not in kinds]
@@ -89,8 +94,9 @@ def scan(table: ElementTable) -> tuple[list[str], list[int]]:
 class Gate1:
     """Pattern check of the element table, cached per unchanged table."""
 
-    def __init__(self) -> None:
+    def __init__(self, known: KnownValues | None = None) -> None:
         self._last: tuple[tuple, Detection] | None = None
+        self.known = known
 
     def detect(self, table: ElementTable | None) -> Detection:
         t0 = time.perf_counter()
@@ -100,7 +106,7 @@ class Gate1:
         if self._last and self._last[0] == key:
             d = self._last[1]
             return replace(d, ms=(time.perf_counter() - t0) * 1000, cached=True)
-        kinds, _ = scan(table)
+        kinds, _ = scan(table, self.known)
         d = Detection(
             bool(kinds), kinds, (time.perf_counter() - t0) * 1000, reason="personal information" if kinds else ""
         )
@@ -108,12 +114,14 @@ class Gate1:
         return d
 
 
-def mask_rects(table: ElementTable | None, width: int, height: int) -> list[tuple[int, int, int, int]]:
+def mask_rects(
+    table: ElementTable | None, width: int, height: int, known: KnownValues | None = None
+) -> list[tuple[int, int, int, int]]:
     """Rects in a `width` x `height` frame to black out: personal fields and
     elements whose text holds a private value."""
     if table is None:
         return []
-    _, hits = scan(table)
+    _, hits = scan(table, known)
     sx, sy = width / max(1, table.width), height / max(1, table.height)
     out = []
     for n in hits:
@@ -124,10 +132,10 @@ def mask_rects(table: ElementTable | None, width: int, height: int) -> list[tupl
     return [r for r in out if r[2] > r[0] and r[3] > r[1]]
 
 
-def mask_frame(frame: Frame, table: ElementTable | None) -> Frame:
+def mask_frame(frame: Frame, table: ElementTable | None, known: KnownValues | None = None) -> Frame:
     """`frame` with `mask_rects` painted black (a new Frame; the ring's frame
     is unchanged). Without rects the same frame comes back."""
-    rects = mask_rects(table, frame.width, frame.height)
+    rects = mask_rects(table, frame.width, frame.height, known)
     if not rects:
         return frame
     from PIL import Image, ImageDraw
@@ -149,8 +157,8 @@ class MaskingProvider:
     """Gate 2 for a planner that is not on this computer: every image it gets
     is masked with the current element table first."""
 
-    def __init__(self, inner: Any, table_for: TableFor) -> None:
-        self.inner, self.table_for = inner, table_for
+    def __init__(self, inner: Any, table_for: TableFor, known: KnownValues | None = None) -> None:
+        self.inner, self.table_for, self.known = inner, table_for, known
         self.masked_frames = 0
 
     def __getattr__(self, name: str) -> Any:
@@ -160,7 +168,7 @@ class MaskingProvider:
         table = self.table_for()
         out = []
         for im in images or []:
-            m = mask_frame(im, table) if isinstance(im, Frame) else im
+            m = mask_frame(im, table, self.known) if isinstance(im, Frame) else im
             self.masked_frames += m is not im
             out.append(m)
         return out
@@ -188,9 +196,11 @@ class PrivacyRouter:
     hosted ones in gate 2. `check` is an optional local decider asked when
     the patterns found nothing."""
 
-    def __init__(self, local: Route, check: Any = None, check_threshold: float = 0.5) -> None:
+    def __init__(
+        self, local: Route, check: Any = None, check_threshold: float = 0.5, known: KnownValues | None = None
+    ) -> None:
         self.local, self.check, self.check_threshold = local, check, check_threshold
-        self.gate1 = Gate1()
+        self.gate1 = Gate1(known)
         self._checked: tuple[int, bool] | None = None
         self.last: str | None = None
         self.switches = 0
@@ -222,10 +232,11 @@ class PrivacyRouter:
         return changed
 
 
-def make_router(spec: str, cfg: Any) -> PrivacyRouter | None:
+def make_router(spec: str, cfg: Any, known: KnownValues | None = None) -> PrivacyRouter | None:
     """The router for `privacy_route` = `spec` (a planner on this computer or
     its network), or None when `spec` is empty. Every model it builds must be
-    local: a hosted one is refused (safety/egress.LocalOnlyError)."""
+    local: a hosted one is refused (safety/egress.LocalOnlyError). `known`:
+    the user's own values, else those of `cfg.known_values`."""
     if not spec or not spec.strip():
         return None
     from .decide import get_decider
@@ -239,4 +250,6 @@ def make_router(spec: str, cfg: Any) -> PrivacyRouter | None:
     )
     check_spec = getattr(cfg, "privacy_check_model", "")
     check = get_decider(check_spec, strict) if check_spec else None
-    return PrivacyRouter(local, check=check)
+    if known is None:
+        known = parse_known(getattr(cfg, "known_values", None))
+    return PrivacyRouter(local, check=check, known=known)

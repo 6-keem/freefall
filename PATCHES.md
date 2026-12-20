@@ -28,6 +28,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 16 | freefall_status | MCP tool: `app_attached`, `mode`, `brain_version` and `privacy` (privacy_route, local_only, allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted); no keys, tokens or host patterns | none | upstream adds a status tool |
 | 17 | No app, no simulated done | Without the app attached, MCP `run_task` in any mode but an explicit `dry-run` returns `final_state: "failed"`, reason `app not attached`, and starts nothing (it used to simulate the steps and report done) | none | upstream refuses unattached runs |
 | 18 | local_only_keys | Key combos (a browser extension's shortcut that fills personal fields, say) pressed only when the turn's planner is local: gate 1 routed it local or the run is `local_only`. A hosted turn's press is refused (step ack `refused`, reason `local_only_keys: ...`, run stops); spellings, held modifiers and typed letters under held modifiers count. Hints reach local turns only; a hosted turn reads earlier presses as a placeholder. `freefall_status` adds `local_only_keys_count` | extends patches 3, 6, 11, 16 | upstream adds per-key local-only rules |
+| 19 | Addresses without labels, and known_values | `find` (gate 1, gate 2, redact_screen) adds ADDRESS: Japanese (prefecture, 市区町村, then 1-2-3 / 一丁目2番3号 / 10番地; without a prefecture only with 丁目) and Korean (도, 특별시, 광역시 or 서울 ..., then 시군구, then 동/읍/면/리/로/길 and 152 / 178-1 / 1408번지) street addresses with no field label; a prefecture or city alone does not count. KNOWN: the user's own names, addresses and numbers matched by salted hash (`known_values`, spec below), never by the value. Neither is typed back by label. `freefall_status` adds `known_values_count` | extends patches 1, 2, 6, 13, 16 | upstream detects addresses and the user's own values |
 
 ## Settings this branch adds
 
@@ -50,6 +51,7 @@ mask_personal_fields = true            # patch 4 (default on)
 local_only = false                     # patch 3: true refuses every hosted model
 allowed_hosts = ["www.example.*.ac.jp"]  # patch 7 ([] = any site)
 local_only_keys = [{ keys = "cmd+shift+y", hint = "fills the personal fields of the web form on screen" }]  # patch 18
+known_values = { salt = "<32+ hex>", hashes = ["<64 hex>", ...], lengths = [2, 4, 11] }  # patch 19 (or a list of these)
 receipts = true                        # patch 11, in <data_dir>/receipts
 evidence_retention_days = 7
 log_redacted = true                    # patch 12
@@ -57,8 +59,9 @@ log_redacted = true                    # patch 12
 
 A `freefall.toml` in the working folder may turn `local_only`,
 `mask_personal_fields`, `log_redacted` and `redact_screen` on, never off, and
-may not set `privacy_route`, `local_networks`, `allowed_hosts` or
-`local_only_keys`.
+may not set `privacy_route`, `local_networks`, `allowed_hosts`,
+`local_only_keys` or `known_values`. `known_values` is not read from an
+environment variable.
 
 Flags (`freefall serve` and `freefall run`): `--local-only`,
 `--privacy-route SPEC`, `--allowed-host PATTERN` (repeatable).
@@ -67,18 +70,51 @@ MCP `freefall_run_task`: `local_only: true`, `privacy_route: "<local spec>"`,
 `allowed_hosts: ["<pattern>", ...]` (narrows the configured list),
 `receipts_dir: "<absolute folder>"` (patch 14),
 `local_only_keys: [{"keys": "cmd+shift+y", "hint": "..."}]` (patch 18, added
-to the configured list).
+to the configured list),
+`known_values: [{"salt": "...", "hashes": [...], "lengths": [...]}]` (patch 19,
+added to the configured entries).
 `freefall_task_status` adds `final_state`, `reason` and `receipt`.
 
 macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
 `FREEFALL_MASK_PERSONAL_FIELDS=0`) turns field masking off in the client;
 Settings > Privacy > Never touch lists apps it must never act in.
 
+## known_values: how a caller makes an entry
+
+Freefall never gets the values, only salted hashes, so a client in any
+language must build them exactly so (`src/freefall/known_values.py`,
+`make_entry` is the reference):
+
+1. `normalize(value)`: Unicode NFKC; case fold (Python `str.casefold`);
+   hiragana U+3041..U+3096 to katakana (+0x60); drop every whitespace
+   character and every one of `-‐‑‒–—―−ー・·` (after NFKC, so full-width
+   `－`, `･` and the ideographic space go too). Keep only values of 2 to 64
+   code points after this.
+2. `hash = hex(HMAC-SHA256(key = salt, msg = UTF-8(normalize(value))))`,
+   lower case. The salt is random, 16 bytes or more, sent as lowercase hex.
+3. Entry: `{"salt": hex, "hashes": [hash, ...], "lengths": [len(normalize(value)), ...]}`
+   (at most 2048 hashes, 16 distinct lengths, 8 entries).
+
+Example: `山田　太郎`, `やまだ たろう`, `ﾔﾏﾀﾞ ﾀﾛｳ` normalize to `山田太郎` and
+`ヤマダタロウ`; `090-1234-5678` to `09012345678`; `Ann Lee` to `annlee`. Hash
+each part that may appear alone too (surname, given name, the street part of
+an address), and leave out parts that are common words: every listed part
+is personal information wherever it appears. Screen text is normalized the
+same way and every run of a listed length is hashed (about a microsecond
+a run: 1000 characters with 6 lengths take about 6 ms); a run whose end
+is an ASCII letter or digit must not continue into another (Ann is not in
+Annual). Matches are labelled `[KNOWN_n]` and never typed back. Keep the
+values and the salt in the caller (an OS keychain, say): the entry is all
+freefall sees, keeps in config or logs.
+
 ## Limits
 
-- Names and addresses are found only as fields, by their labels (氏名,
-  주소, Street ...); one written in free text without a label is not. No
-  name or address model is used. Numbers that could be dates, prices or
+- Names are found only as fields, by their labels (氏名, 성명, Name ...),
+  or as known_values; another person's name in free text is not. Addresses
+  without a label are found in Japanese and Korean street forms only (a
+  company's address on a page counts too); other countries' addresses,
+  ones with no house number, and ones split over several elements are not.
+  No name or address model is used. Numbers that could be dates, prices or
   order numbers (13 digits in one run, 0312345678, 94105, 1234567) count
   only next to a cue such as 주민, 電話, ZIP or 口座; a dashed Korean
   registration number (YYMMDD-NNNNNNN) or SSN (NNN-NN-NNNN) always counts.

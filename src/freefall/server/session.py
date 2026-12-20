@@ -37,6 +37,7 @@ from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..evidence import receipts_dir, task_receipts_dir
+from ..known_values import parse as known_values_parse
 from ..privacy_route import make_router
 from ..safety import egress, local_keys
 from ..safety.gate import TypedLine
@@ -977,6 +978,7 @@ class Session:
                 local_only=bool(getattr(cfg, "local_only", False)),
                 allowed_hosts_count=len(getattr(cfg, "allowed_hosts", []) or []),
                 local_only_keys_count=len(getattr(cfg, "local_only_keys", []) or []),
+                known_values_count=len(known_values_parse(getattr(cfg, "known_values", None))),
                 mask_personal_fields=bool(getattr(cfg, "mask_personal_fields", True)),
                 redact_screen=getattr(cfg, "redact_screen", "off"),
                 log_redacted=bool(getattr(cfg, "log_redacted", True)),
@@ -1050,6 +1052,7 @@ class Session:
         allowed_hosts=None,
         task_receipts_dir=None,
         local_only_keys=None,
+        known_values=None,
     ):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
@@ -1071,6 +1074,8 @@ class Session:
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sync_held(sink.held, self.state.get("held", []))
         guide = self.mode == "guide"
+        # The user's own values (config) and the task's (MCP known_values), as salted hashes.
+        known = known_values_parse(getattr(cfg, "known_values", None)) + known_values_parse(known_values)
         b = SessionBrain(
             provider=model or get_provider(provider or cfg.provider, cfg),
             decider=decision,
@@ -1086,7 +1091,7 @@ class Session:
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
-            router=make_router(privacy_route or getattr(cfg, "privacy_route", ""), cfg) if planning else None,
+            router=make_router(privacy_route or getattr(cfg, "privacy_route", ""), cfg, known) if planning else None,
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
                 max_turns=cfg.turns_for(self.mode),
@@ -1101,6 +1106,7 @@ class Session:
                 local_only_keys=local_keys.parse(list(getattr(cfg, "local_only_keys", []) or []))
                 + local_keys.parse(local_only_keys or []),
                 local_only=bool(getattr(cfg, "local_only", False)),
+                known_values=known or None,
                 receipts_dir=(task_receipts_dir or receipts_dir(cfg.data_dir))
                 if getattr(cfg, "receipts", False) and planning
                 else "",
@@ -1196,6 +1202,7 @@ class Session:
         allowed_hosts=None,
         receipts_dir=None,
         local_only_keys=None,
+        known_values=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1248,6 +1255,7 @@ class Session:
                 allowed_hosts=allowed_hosts,
                 task_receipts_dir=receipts_dir,
                 local_only_keys=local_only_keys,
+                known_values=known_values,
             )
         except Exception:
             self.mode = previous
@@ -1934,6 +1942,8 @@ class Session:
                     args["receipts_dir"] = task_receipts_dir(args["receipts_dir"])
                 if args.get("local_only_keys") is not None:
                     args["local_only_keys"] = local_keys.parse(args["local_only_keys"])
+                if args.get("known_values") is not None:
+                    args["known_values"] = known_values_parse(args["known_values"])
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:
