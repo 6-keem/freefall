@@ -28,6 +28,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 16 | freefall_status | MCP tool: `app_attached`, `mode`, `brain_version` and `privacy` (privacy_route, local_only, allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted); no keys, tokens or host patterns | none | upstream adds a status tool |
 | 17 | No app, no simulated done | Without the app attached, MCP `run_task` in any mode but an explicit `dry-run` returns `final_state: "failed"`, reason `app not attached`, and starts nothing (it used to simulate the steps and report done) | none | upstream refuses unattached runs |
 | 18 | local_only_keys | Key combos (a browser extension's shortcut that fills personal fields, say) pressed only when the turn's planner is local: gate 1 routed it local or the run is `local_only`. A hosted turn's press is refused (step ack `refused`, reason `local_only_keys: ...`, run stops); spellings, held modifiers and typed letters under held modifiers count. Hints reach local turns only; a hosted turn reads earlier presses as a placeholder. `freefall_status` adds `local_only_keys_count` | extends patches 3, 6, 11, 16 | upstream adds per-key local-only rules |
+| 19 | Live mode never handles personal information | Live models are hosted, so a frame where gate 1 finds personal information (or, with `local_only` or `privacy_route` set, a frame with no element table to check) is never sent: the model gets one black frame and a note, the user a message, and `act`, `find`, `check` and `draw` are refused with a pointer to `task delegate` (the planner, which is routed). An `act` that types a personal value is refused on any screen. A delegated task's closing note reaches the Live model with labels in place of values. The Live bench summary adds `frames_withheld` | extends patches 3, 6 | upstream adds personal-data protection to Live mode |
 
 ## Settings this branch adds
 
@@ -84,7 +85,11 @@ Settings > Privacy > Never touch lists apps it must never act in.
   registration number (YYMMDD-NNNNNNN) or SSN (NNN-NN-NNNN) always counts.
 - Gate 1 reads the accessibility text: a screen with no element table goes
   to the local route (fail closed); text drawn only as pixels is not seen.
-  Live mode is not routed.
+  Live mode is not routed: a screen gate 1 flags is withheld from the Live
+  model instead (patch 19). Without `local_only` or `privacy_route`, a Live
+  frame with no element table (no target app) cannot be checked and is sent,
+  with only the client's own field masks; the user's voice always goes to
+  the Live model as spoken.
 - Gate 2 masks by element bounds from the table; the macOS client also
   masks personal fields in the frame itself. Other clients rely on the brain.
 - A name in `local_networks` is resolved when checked and again when used.

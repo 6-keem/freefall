@@ -1614,7 +1614,11 @@ class Session:
                 decider = get_decider(cfg.decider, cfg)
                 elements = self.elements if self.target_app and not self.local else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
-                agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                # Personal information never goes to the Live model (fork
+                # patch): gate 1 reads the same tables; local_only and
+                # privacy_route also withhold screens it cannot read.
+                strict = bool(getattr(cfg, "local_only", False) or str(getattr(cfg, "privacy_route", "") or "").strip())
+                agent = LiveAgent(self, backend, resolver, decider, speak=speak, elements=elements, strict=strict)
                 await agent.start()
                 break
             except Exception as exc:
