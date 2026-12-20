@@ -446,6 +446,13 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
             for mode in ("background", "drive"):
                 with pytest.raises(ValueError):
                     await bridge.call("set_mode", mode=mode)
+            # No app: a task in any mode but dry-run fails and says why,
+            # instead of simulating its steps and reporting done.
+            for mode in (None, "background", "drive", "guide"):
+                out = await bridge.call("run_task", text="send the form", mode=mode)
+                assert (out["final_state"], out["reason"], out["task_id"]) == ("failed", "app not attached", None)
+            assert bridge.local.tasks.list() == []
+            assert (await bridge.call("run_task", text="send the form", mode="dry-run"))["task_id"] is not None
             status = await bridge.call("status")
             assert status["app_attached"] is False and status["mode"] == "dry-run"
         finally:

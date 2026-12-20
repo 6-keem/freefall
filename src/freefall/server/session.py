@@ -1836,8 +1836,22 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
-        if self.local and op == "run_task":
-            self.validate_mode(args.get("mode") or self.mode)
+        if self.local and op == "run_task" and args.get("mode") != "dry-run":
+            # No app attached (the MCP server's own session): only an explicit
+            # dry-run may run. Anything else would only simulate its steps and
+            # report "done", so it fails and says why.
+            text = args.get("text")
+            return dict(
+                task_id=None,
+                title=text[:120] if isinstance(text, str) else "",
+                state="failed",
+                notes=[],
+                origin="model",
+                final_state="failed",
+                reason="app not attached",
+                receipt=None,
+                outcome=None,
+            )
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer
