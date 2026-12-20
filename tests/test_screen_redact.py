@@ -20,7 +20,7 @@ from freefall.elements import ElementStore, parse_table
 from freefall.providers.fake import FakeProvider
 from freefall.safety.gate import SafetyGate
 from freefall.safety.killswitch import KillSwitch
-from freefall.screen_redact import ScreenRedactor, find, iban_ok, luhn
+from freefall.screen_redact import ScreenRedactor, find, iban_ok, luhn, mynumber_ok
 from freefall.types import Frame
 
 EMAIL = "marta.okafor@example.com"
@@ -79,6 +79,123 @@ def test_finds_japanese_forms(text, want):
 @pytest.mark.parametrize("text", ["選考日 2026/12/16", "2026年12月16日 面接", "社員数 0120-123-456", "0312345678"])
 def test_japanese_dates_and_numbers_without_a_cue_are_left_alone(text):
     assert kinds(text) == []
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("주민등록번호 900101-1234567", [("ID", "900101-1234567")]),
+        ("외국인등록번호: 900101 - 5234567", [("ID", "900101 - 5234567")]),
+        ("주민번호 9001011234567", [("ID", "9001011234567")]),
+        ("900101-1******", [("ID", "900101-1******")]),
+        ("휴대폰 010-1234-5678", [("PHONE", "010-1234-5678")]),
+        ("01012345678", [("PHONE", "01012345678")]),
+        ("02-123-4567", [("PHONE", "02-123-4567")]),
+        ("031-123-4567", [("PHONE", "031-123-4567")]),
+        ("연락처 0212345678", [("PHONE", "0212345678")]),
+        ("+82 10-1234-5678", [("PHONE", "+82 10-1234-5678")]),
+        ("+821012345678", [("PHONE", "+821012345678")]),
+        ("우편번호 06236", [("POSTAL", "06236")]),
+        ("여권번호 M12345678", [("ID", "M12345678")]),
+        ("여권 M123A4567", [("ID", "M123A4567")]),
+        ("운전면허번호 11-23-456789-01", [("ID", "11-23-456789-01")]),
+        ("계좌번호 110-123-456789", [("ACCOUNT", "110-123-456789")]),
+        ("국민은행 123456-01-234567", [("ACCOUNT", "123456-01-234567")]),
+        ("사업자등록번호 123-45-67890", [("ID", "123-45-67890")]),
+        ("학번 2021123456", [("ID", "2021123456")]),
+    ],
+)
+def test_finds_korean_forms(text, want):
+    assert kinds(text) == want
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("SSN 123-45-6789", [("ID", "123-45-6789")]),
+        ("Social Security number: 123 45 6789", [("ID", "123 45 6789")]),
+        ("(202) 555-0143", [("PHONE", "(202) 555-0143")]),
+        ("202-555-0143", [("PHONE", "202-555-0143")]),
+        ("+1 202 555 0143", [("PHONE", "+1 202 555 0143")]),
+        ("+447911123456", [("PHONE", "+447911123456")]),
+        ("Phone 2025550143", [("PHONE", "2025550143")]),
+        ("ZIP 94105", [("POSTAL", "94105")]),
+        ("Zip code: 94105-1234", [("POSTAL", "94105-1234")]),
+        ("Passport No. 123456789", [("ID", "123456789")]),
+        ("Driver's license D1234567", [("ID", "D1234567")]),
+        ("Student ID 20231234", [("ID", "20231234")]),
+        ("Account number 000123456789", [("ACCOUNT", "000123456789")]),
+        ("Date of birth: 01/02/1990", [("DOB", "01/02/1990")]),
+        ("DOB 12-31-1990", [("DOB", "12-31-1990")]),
+        ("Born January 2, 1990", [("DOB", "January 2, 1990")]),
+        ("Birthday: 2 Jan 1990", [("DOB", "2 Jan 1990")]),
+    ],
+)
+def test_finds_english_forms(text, want):
+    assert kinds(text) == want
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("マイナンバー 1234 5678 9018", [("ID", "1234 5678 9018")]),
+        ("個人番号：123456789010", [("ID", "123456789010")]),  # wrong check digit, after a cue
+        ("1234-5678-9018", [("ID", "1234-5678-9018")]),  # 4-4-4 and a valid check digit
+        ("運転免許証番号 123456789012", [("ID", "123456789012")]),
+        ("パスポート番号 TK1234567", [("ID", "TK1234567")]),
+        ("学籍番号 B21K1234", [("ID", "B21K1234")]),
+        ("口座番号 1234567", [("ACCOUNT", "1234567")]),
+        ("三菱UFJ銀行 普通 1234567", [("ACCOUNT", "1234567")]),
+        ("携帯電話 090-1234-5678", [("PHONE", "090-1234-5678")]),
+        ("自宅電話 03-1234-5678", [("PHONE", "03-1234-5678")]),
+    ],
+)
+def test_finds_more_japanese_forms(text, want):
+    assert kinds(text) == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Prices, years, calendar dates, order and reference numbers: no cue.
+        "총 1,250,000원",
+        "₩1250000",
+        "2026년 12월 16일 면접",
+        "결제금액 15,000원 2026.12.16",
+        "예약번호 240115-123",
+        "item 9001011234567",  # 13 digits like a registration number, no cue
+        "12/16/2026 10:00",
+        "Meeting Jan 5, 2026",
+        "Order #1234567890",
+        "Total $1,234.56",
+        "Invoice 2026-0001",
+        "Price 12345",
+        "zip file 12345 bytes",
+        "ticket 123-45-678",
+        "ISBN 978-4-12-345678-9",
+        "Q3 revenue 123,456,789",
+        "Passport expires 2030-01-01",
+        "注文番号 123456789012",
+        "受付番号 1234-5678-9012",  # 4-4-4, check digit fails
+        "銀行振込 合計 1234567円",
+        "選考日 2026/12/16 10:00",
+    ],
+)
+def test_numbers_without_a_cue_are_left_alone(text):
+    assert kinds(text) == []
+
+
+def test_ids_and_accounts_are_never_typed_back():
+    r = ScreenRedactor()
+    assert r.text("주민등록번호 900101-1234567 계좌 110-123-456789") == "주민등록번호 [ID_1] 계좌 [ACCOUNT_1]"
+    for label in ("[ID_1]", "[ACCOUNT_1]"):
+        assert "may not be typed" in r.restore(type_line(label))[1]
+    # The same number written another way is the same value.
+    assert r.text("주민 9001011234567") == "주민 [ID_1]"
+
+
+def test_checksums_of_ids():
+    assert mynumber_ok("123456789018") and not mynumber_ok("123456789010")
 
 
 def test_a_cue_in_another_field_of_the_element_counts():

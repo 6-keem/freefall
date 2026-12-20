@@ -6,8 +6,9 @@ Two gates, each on its own:
 - Gate 1 (detect) runs before every planner turn, on this computer, without
   a model: the accessibility text and field names of the frame's element
   table are checked for personal information (screen_redact.find: emails,
-  phone numbers, 〒 postal codes, card numbers, IBANs, keys, dates of birth;
-  personal_fields: fields named 氏名, Email, 생년월일 ...). It takes about a
+  phone numbers, postal codes, dates of birth, ID and account numbers, card
+  numbers, IBANs, keys in Japanese, Korean and English forms;
+  personal_fields: fields named 氏名, Email, 생년월일, 주민등록번호 ...). It takes about a
   millisecond and is cached per unchanged table. A hit, or no table at all
   (nothing to check: fail closed), sends the step to `privacy_route` (a
   local planner) and its safety checks to the local decider. An optional

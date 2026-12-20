@@ -55,6 +55,13 @@ import Testing
                      "Email address", "user_phone", "Date of birth", "ZIP", "이름", "생년월일"] {
             #expect(ElementContext.isPersonal(role: "AXTextField", subrole: "", names: [name]), "\(name)")
         }
+        for name in ["주민등록번호", "휴대폰", "성", "계좌번호", "학번", "マイナンバー", "フリガナ（セイ）", "名", "口座番号",
+                     "緊急連絡先", "DOB", "City", "SSN", "Passport number", "Driver's license"] {
+            #expect(ElementContext.isPersonal(role: "AXTextField", subrole: "", names: [name]), "\(name)")
+        }
+        for name in ["Adobe ID", "Capacity", "Statement", "완성도", "メインテーマ", "会社名"] {
+            #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "", names: [name]), "\(name)")
+        }
         #expect(ElementContext.isPersonal(role: "AXTextArea", subrole: "", names: ["", "", "住所"]))
         #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "", names: ["Subject", "志望動機"]))
         #expect(!ElementContext.isPersonal(role: "AXButton", subrole: "", names: ["Email"]))

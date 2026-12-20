@@ -22,6 +22,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 10 | Never-touch apps | Ported as is (macOS app setting) | PR #266 (draft), issue #150 | upstream merges #266 |
 | 11 | Verified outcomes and run receipts | Step acknowledgements, typed-text read-back, states done / needs_human / unknown / failed, a JSON receipt per task with masked thumbnails for consequential steps | idea of issue #144; related #1297, #96 | upstream adds receipts and verified states |
 | 12 | log_redacted | Run logs without typed text, prompts, replies or screen text (on by default) | none | upstream redacts run logs |
+| 13 | Personal information in Korean, English and Japanese | Values: Korean registration numbers, phones (010, 02, +82), 우편번호, 여권, 운전면허, 계좌; US SSN, phones, ZIP, passport, DOB formats; My Number, 運転免許, パスポート, 口座, 学籍番号; E.164. New labels `[ID_n]`, `[ACCOUNT_n]` (never typed back). Field labels: 성명, 주민등록번호, 계좌 ..., DOB, SSN, city ..., マイナンバー, 性別, セイ ... (short ones as whole words). Ambiguous numbers need a cue | extends patches 2, 4 and 6 | upstream detects these |
 
 ## Settings this branch adds
 
@@ -65,6 +66,12 @@ Settings > Privacy > Never touch lists apps it must never act in.
 
 ## Limits
 
+- Names and addresses are found only as fields, by their labels (氏名,
+  주소, Street ...); one written in free text without a label is not. No
+  name or address model is used. Numbers that could be dates, prices or
+  order numbers (13 digits in one run, 0312345678, 94105, 1234567) count
+  only next to a cue such as 주민, 電話, ZIP or 口座; a dashed Korean
+  registration number (YYMMDD-NNNNNNN) or SSN (NNN-NN-NNNN) always counts.
 - Gate 1 reads the accessibility text: a screen with no element table goes
   to the local route (fail closed); text drawn only as pixels is not seen.
   Live mode is not routed.
