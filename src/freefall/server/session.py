@@ -1872,6 +1872,36 @@ class Session:
                 receipt=None,
                 outcome=None,
             )
+        if op == "run_task":
+            # Checked before the screen capture starts: a refused call starts nothing.
+            args.pop("user", None)
+            # The caller names where frames go only within what the user
+            # configured (public #957): anything else is refused, never
+            # swapped for another backend.
+            args["local_only"] = args.get("local_only") is True
+            route = args.get("privacy_route")
+            if route is not None and (not isinstance(route, str) or len(route) > 256):
+                raise ValueError("invalid privacy_route")
+            hosts = args.get("allowed_hosts")
+            if hosts is not None:
+                from ..safety.hosts import check_pattern
+
+                if not isinstance(hosts, list) or len(hosts) > 64:
+                    raise ValueError("invalid allowed_hosts")
+                args["allowed_hosts"] = [check_pattern(h) for h in hosts]
+            if args.get("receipts_dir") is not None:
+                args["receipts_dir"] = task_receipts_dir(args["receipts_dir"])
+            if args.get("local_only_keys") is not None:
+                args["local_only_keys"] = local_keys.parse(args["local_only_keys"])
+            if args.get("known_values") is not None:
+                args["known_values"] = known_values_parse(args["known_values"])
+            for kind in ("provider", "decider"):
+                if args.get(kind) is not None:
+                    try:
+                        args[kind] = egress.check(kind, args[kind], self.cfg)
+                    except ValueError as exc:
+                        log(f"refused run_task: {exc}")
+                        raise
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer
@@ -1927,34 +1957,6 @@ class Session:
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
-                args.pop("user", None)
-                # The caller names where frames go only within what the user
-                # configured (public #957): anything else is refused, never
-                # swapped for another backend.
-                args["local_only"] = args.get("local_only") is True
-                route = args.get("privacy_route")
-                if route is not None and (not isinstance(route, str) or len(route) > 256):
-                    raise ValueError("invalid privacy_route")
-                hosts = args.get("allowed_hosts")
-                if hosts is not None:
-                    from ..safety.hosts import check_pattern
-
-                    if not isinstance(hosts, list) or len(hosts) > 64:
-                        raise ValueError("invalid allowed_hosts")
-                    args["allowed_hosts"] = [check_pattern(h) for h in hosts]
-                if args.get("receipts_dir") is not None:
-                    args["receipts_dir"] = task_receipts_dir(args["receipts_dir"])
-                if args.get("local_only_keys") is not None:
-                    args["local_only_keys"] = local_keys.parse(args["local_only_keys"])
-                if args.get("known_values") is not None:
-                    args["known_values"] = known_values_parse(args["known_values"])
-                for kind in ("provider", "decider"):
-                    if args.get(kind) is not None:
-                        try:
-                            args[kind] = egress.check(kind, args[kind], self.cfg)
-                        except ValueError as exc:
-                            log(f"refused run_task: {exc}")
-                            raise
                 return await self.start(**args, user=False)  # an MCP client, not the user
             case "act":
                 self.idle()
