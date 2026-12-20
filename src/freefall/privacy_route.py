@@ -31,7 +31,8 @@ logged with the kinds found, never the values.
 Limits: frames with no element table cannot be checked by gate 1 (they go
 local) and cannot be masked by gate 2 beyond the client's own masks; text
 drawn as pixels only (an image of a form, a PDF without a text layer) is not
-seen by either; Live mode is not routed.
+seen by either. Live mode is not routed: its models are hosted, so a screen
+gate 1 flags is never sent to them at all (live/agent.py).
 """
 
 from __future__ import annotations

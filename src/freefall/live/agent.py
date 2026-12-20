@@ -29,6 +29,8 @@ from .. import draw
 from ..audio.utterance import is_stop
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
+from ..privacy_route import Gate1
+from ..screen_redact import ScreenRedactor, find
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
@@ -52,6 +54,8 @@ Tools:
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
+You never handle personal information (names, addresses, phone numbers, emails, dates of birth, ID or account numbers). While the screen shows any, you get a black frame instead and act, find, check and draw are refused; typing a personal value is refused too. Hand such work to the planner with task(op "delegate", text): it handles personal information under this computer's privacy rules.
+
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
 ACT_LINE_LIMIT = 12
@@ -62,6 +66,18 @@ PLAYBACK_SLACK_S = 1.0
 NOT_PLAYING = float("-inf")
 BARGED_IN = "stopped: the user started talking over you"
 HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
+# Live models are hosted: personal information on screen never goes to them
+# (fork patch, see PATCHES.md). These tools read or act on the screen.
+SCREEN_TOOLS = frozenset({"act", "find", "check", "draw"})
+PRIVATE_REFUSED = (
+    "refused: Live mode never handles personal information ({kinds}). "
+    'Hand this job to the planner with task(op "delegate", text) instead.'
+)
+PRIVATE_PAUSED_NOTE = (
+    "Screen hidden: it shows personal information, which Live mode never handles. "
+    'Act, find, check and draw are refused until it is gone; use task(op "delegate") for this work.'
+)
+PRIVATE_PAUSED_SAY = "Live hides this screen: it shows personal information. Live hands such work to the planner."
 
 TOOLS = [
     ToolSpec(
@@ -133,6 +149,7 @@ class LiveMetrics:
     started_t: float = 0.0
     frames_sent: int = 0
     frames_skipped: int = 0
+    frames_withheld: int = 0  # private screens never sent (black frame instead)
     crops_sent: int = 0
     audio_s: float = 0.0
     tool_calls: list[dict] = field(default_factory=list)
@@ -154,6 +171,14 @@ def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
     if not a:
         return False
     return math.sqrt(sum(x * x for x in a[::4]) / len(a[::4])) / 32768 > threshold
+
+
+def blank(f: Frame) -> Frame:
+    """A black frame the size of `f`: what the Live model sees in place of a
+    screen with personal information."""
+    buf = BytesIO()
+    Image.new("RGB", (max(1, f.width), max(1, f.height))).save(buf, "JPEG", quality=50)
+    return Frame(buf.getvalue(), f.width, f.height, f.t, seq=f.seq, meta={"withheld": True})
 
 
 def diff_box(
@@ -264,6 +289,8 @@ class LiveAgent:
         busy_hold_s: float = 4.0,
         burst_s: float = 2.0,
         speak: bool = False,
+        elements=None,
+        strict: bool = False,
     ):
         self.s = session
         self.backend = backend
@@ -313,6 +340,16 @@ class LiveAgent:
         # Set by a spoken "stop" until the user speaks again: the agent's
         # voice is dropped and its tool calls (duplex ones come late) refused.
         self.heard_stop = False
+        # Personal information (fork patch): gate 1 of privacy routing reads
+        # each frame's element table (`elements`, an ElementStore). A private
+        # screen is never sent: the backend gets one black frame and the
+        # screen tools are refused. `strict` (local_only or privacy_route
+        # set) also withholds frames with no table to check (fail closed);
+        # otherwise such frames go as before (the client masks its fields).
+        self.elements = elements
+        self.strict = strict
+        self.gate1 = Gate1()
+        self.private: list[str] = []  # kinds on the last checked screen; non-empty while paused
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -394,7 +431,8 @@ class LiveAgent:
                 # never resend it as if it were the screen now.
                 held = getattr(self.s, "frames_held", None) is not None or (f is not None and self.frame_held(f))
                 if f is not None and prev is not None and idle > self.keepalive_s and not held:
-                    await self.backend.send_frame(f)  # keeps the 120 s idle timer away
+                    # keeps the 120 s idle timer away; a private screen stays black
+                    await self.backend.send_frame(blank(f) if self.private else f)
                 continue
             # Wait out the gap, but wake early when the user starts talking.
             while (wait := self.frame_gap() - (time.monotonic() - last_sent)) > 0:
@@ -404,6 +442,16 @@ class LiveAgent:
             if self.frame_held(f):
                 self.metrics.frames_skipped += 1
                 continue
+            if kinds := await self.private_kinds(f):
+                self.metrics.frames_withheld += 1
+                if not self.private:
+                    self.private = kinds
+                    await self._pause(f)
+                    with Image.open(BytesIO(blank(f).jpeg)) as im:
+                        prev = im.convert("RGB")  # the next clean screen goes whole
+                    last_sent = time.monotonic()
+                continue
+            self.private = []
             try:
                 with Image.open(BytesIO(f.jpeg)) as im:
                     img = im.convert("RGB")
@@ -421,6 +469,43 @@ class LiveAgent:
                 self.metrics.frames_sent += 1
                 last_sent = time.monotonic()
                 prev = img
+
+    async def private_kinds(self, f: Frame | None) -> list[str]:
+        """What gate 1 finds on frame `f` (EMAIL, FIELD ... never a value);
+        empty when it may go to the Live model. No table: NO_TEXT when
+        strict, else nothing (it cannot be checked)."""
+        if f is None:
+            return []
+        table = await self.elements.wait_for(f.seq, f.width, f.height) if self.elements is not None else None
+        if table is None or not table.elements:
+            return ["NO_TEXT"] if self.strict else []
+        d = self.gate1.detect(table)
+        return d.kinds if d.private else []
+
+    async def _pause(self, f: Frame) -> None:
+        """A private screen: the model gets a black frame and a note, the user
+        a message, so neither reads the last clean frame as the screen now."""
+        self.trace.append({"t": round(self.s.clock.now(), 3), "private_screen": list(self.private)})
+        await self.backend.send_frame(blank(f), PRIVATE_PAUSED_NOTE)
+        await self.s.emit("say", text=PRIVATE_PAUSED_SAY)
+
+    async def _private_refusal(self, ev: LiveEvent) -> dict | None:
+        """The refusal for a screen tool while personal information is on
+        screen, or for an act that types a personal value; None otherwise."""
+        if ev.name not in SCREEN_TOOLS:
+            return None
+        kinds = await self.private_kinds(self.s.ring.newest())
+        if not kinds and ev.name == "act":
+            lines = ev.args.get("lines") if isinstance(ev.args, dict) else None
+            lines = lines.splitlines() if isinstance(lines, str) else lines or []
+            for line in lines:
+                m = _VERB.match(line) if isinstance(line, str) else None
+                if m and VERB_ALIASES.get(m.group(1).lower(), m.group(1).lower()) == "type":
+                    kinds += [k for k, _, _ in find(line) if k not in kinds]
+        if not kinds:
+            return None
+        self.trace.append({"t": round(self.s.clock.now(), 3), "private_refused": ev.name, "kinds": kinds})
+        return {"ok": False, "error": PRIVATE_REFUSED.format(kinds=", ".join(kinds))}
 
     def _crop(self, f: Frame, img: Image.Image, box) -> tuple[Frame, str]:
         x0, y0, x1, y1 = box
@@ -569,7 +654,9 @@ class LiveAgent:
             "draw": self.tool_draw,
         }.get(ev.name)
         try:
-            result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
+            result = await self._private_refusal(ev)
+            if result is None:
+                result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
             if ev.call_id in self._cancelled_calls:
                 self._cancelled_calls.discard(ev.call_id)
@@ -795,7 +882,8 @@ class LiveAgent:
         if job is not None:
             await asyncio.gather(job, return_exceptions=True)
         d = self.s.describe(self.s.tasks.get(task_id))
-        note = (d.get("notes") or [""])[-1]
+        # The planner's note may quote what it typed: labels, never values.
+        note = ScreenRedactor().text((d.get("notes") or [""])[-1])
         await self.backend.send_text(f"[Freefall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
 
     # ----------------------------------------------------------------- report
@@ -807,6 +895,7 @@ class LiveAgent:
             "frames_sent": m.frames_sent,
             "frames_per_min": round(m.frames_sent / mins, 1),
             "crops_sent": m.crops_sent,
+            "frames_withheld": m.frames_withheld,
             "audio_s": round(m.audio_s, 1),
             "tool_calls": len(m.tool_calls),
             "usage": json.loads(json.dumps(m.usage.__dict__)),
