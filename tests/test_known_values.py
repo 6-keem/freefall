@@ -141,6 +141,8 @@ def test_a_session_joins_the_configured_and_the_task_entries(tmp_path):
             asyncio.run(s.call("run_task", text="x", mode="dry-run", known_values=[{"salt": "00"}]))
     finally:
         s.tasks.close()
+        if s.capture:  # run_task starts the screen capture before it checks its arguments
+            s.capture.stop()
 
 
 def test_the_mcp_tool_passes_the_entries_on():
