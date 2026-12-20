@@ -151,3 +151,29 @@ def test_a_zero_random_block_still_starts_ids_at_one(monkeypatch):
     monkeypatch.setattr(server, "_HUB_TASK_BLOCKS", iter([0]))
     hub = Hub(Config())
     assert hub.task_ids() == 1
+
+
+def test_freefall_status_reports_the_privacy_settings_and_no_secrets(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-FAKEfakeFAKEfake0123456789")
+    cfg = Config(
+        privacy_route="ollama:qwen3-vl:8b",
+        local_only=True,
+        allowed_hosts=["www.example.*.ac.jp", "mail.example.com"],
+        redact_screen="on",
+    )
+    s = Session(cfg)
+    try:
+        status = asyncio.run(s.call("status"))
+        assert status["app_attached"] is False and status["mode"] == "dry-run" and status["brain_version"]
+        assert status["privacy"] == dict(
+            privacy_route="ollama:qwen3-vl:8b",
+            local_only=True,
+            allowed_hosts_count=2,
+            mask_personal_fields=True,
+            redact_screen="on",
+            log_redacted=True,
+        )
+        text = json.dumps(status)
+        assert "sk-or" not in text and "example" not in text
+    finally:
+        s.tasks.close()

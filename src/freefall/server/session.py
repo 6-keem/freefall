@@ -956,6 +956,27 @@ class Session:
         if result.status == "done" and out.state != "done":
             self.tasks.note(f"{out.state}: {out.reason}", t.id)
 
+    def mcp_status(self):
+        """MCP freefall_status: is an app attached, the input mode, the
+        brain's version and the privacy settings in force. Never a key, a
+        token, a host pattern or a model server address."""
+        from .. import __version__
+
+        cfg = self.cfg
+        return dict(
+            app_attached=not self.local,
+            mode=self.mode,
+            brain_version=__version__,
+            privacy=dict(
+                privacy_route=getattr(cfg, "privacy_route", "") or "",  # a model spec, "" when off
+                local_only=bool(getattr(cfg, "local_only", False)),
+                allowed_hosts_count=len(getattr(cfg, "allowed_hosts", []) or []),
+                mask_personal_fields=bool(getattr(cfg, "mask_personal_fields", True)),
+                redact_screen=getattr(cfg, "redact_screen", "off"),
+                log_redacted=bool(getattr(cfg, "log_redacted", True)),
+            ),
+        )
+
     def describe_mcp(self, t):
         """`describe` plus `outcome`, for MCP clients only (the app's
         task.updated schema stays as it is): how a finished task ended.
@@ -1839,6 +1860,8 @@ class Session:
                     mode=self.mode,
                     tasks=await self.call("tasks"),
                 )
+            case "status":
+                return self.mcp_status()
             case "tasks":
                 return [self.describe_mcp(t) for t in self.tasks.list()]
             case "task_status":
