@@ -486,6 +486,23 @@ def test_a_refused_run_task_starts_no_screen_capture(monkeypatch, tmp_path, bad)
         s.tasks.close()
 
 
+def test_a_run_task_refused_after_the_capture_started_stops_it(monkeypatch, tmp_path):
+    from freefall.capture.capturer import Capturer
+    from freefall.safety.egress import LocalOnlyError
+
+    stopped = []
+    monkeypatch.setattr(Capturer, "start", lambda self: self)
+    monkeypatch.setattr(Capturer, "stop", lambda self: stopped.append(self))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    s = Session(Config(provider="openai:gpt-5.5", decider="local", data_dir=str(tmp_path / "d")))
+    try:
+        with pytest.raises(LocalOnlyError):
+            asyncio.run(s.call("run_task", text="x", mode="dry-run", local_only=True))
+        assert s.capture is None and len(stopped) == 1
+    finally:
+        s.tasks.close()
+
+
 def test_confirmation_approval_and_task_events(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     # A background task needs a non-scripted planner (fake: runs in dry-run only),
