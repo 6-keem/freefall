@@ -35,7 +35,7 @@ from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
-from ..evidence import receipts_dir
+from ..evidence import receipts_dir, task_receipts_dir
 from ..privacy_route import make_router
 from ..safety import egress
 from ..safety.gate import TypedLine
@@ -1021,6 +1021,7 @@ class Session:
         local_only=False,
         privacy_route=None,
         allowed_hosts=None,
+        task_receipts_dir=None,
     ):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
@@ -1068,8 +1069,11 @@ class Session:
                 mask_personal_fields=cfg.mask_personal_fields,
                 allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
                 task_allowed_hosts=list(allowed_hosts or []),
-                receipts_dir=receipts_dir(cfg.data_dir) if getattr(cfg, "receipts", False) and planning else "",
-                evidence_retention_days=getattr(cfg, "evidence_retention_days", 7.0),
+                receipts_dir=(task_receipts_dir or receipts_dir(cfg.data_dir))
+                if getattr(cfg, "receipts", False) and planning
+                else "",
+                # A folder the MCP client named is its own: nothing in it is pruned.
+                evidence_retention_days=0 if task_receipts_dir else getattr(cfg, "evidence_retention_days", 7.0),
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
@@ -1158,6 +1162,7 @@ class Session:
         local_only=False,
         privacy_route=None,
         allowed_hosts=None,
+        receipts_dir=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1205,6 +1210,7 @@ class Session:
                 local_only=local_only,
                 privacy_route=privacy_route,
                 allowed_hosts=allowed_hosts,
+                task_receipts_dir=receipts_dir,
             )
         except Exception:
             self.mode = previous
@@ -1867,6 +1873,8 @@ class Session:
                     if not isinstance(hosts, list) or len(hosts) > 64:
                         raise ValueError("invalid allowed_hosts")
                     args["allowed_hosts"] = [check_pattern(h) for h in hosts]
+                if args.get("receipts_dir") is not None:
+                    args["receipts_dir"] = task_receipts_dir(args["receipts_dir"])
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:

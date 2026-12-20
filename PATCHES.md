@@ -23,6 +23,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 11 | Verified outcomes and run receipts | Step acknowledgements, typed-text read-back, states done / needs_human / unknown / failed, a JSON receipt per task with masked thumbnails for consequential steps | idea of issue #144; related #1297, #96 | upstream adds receipts and verified states |
 | 12 | log_redacted | Run logs without typed text, prompts, replies or screen text (on by default) | none | upstream redacts run logs |
 | 13 | Personal information in Korean, English and Japanese | Values: Korean registration numbers, phones (010, 02, +82), 우편번호, 여권, 운전면허, 계좌; US SSN, phones, ZIP, passport, DOB formats; My Number, 運転免許, パスポート, 口座, 学籍番号; E.164. New labels `[ID_n]`, `[ACCOUNT_n]` (never typed back). Field labels: 성명, 주민등록번호, 계좌 ..., DOB, SSN, city ..., マイナンバー, 性別, セイ ... (short ones as whole words). Ambiguous numbers need a cue | extends patches 2, 4 and 6 | upstream detects these |
+| 14 | MCP receipts_dir | `freefall_run_task` names the folder for that task's receipt and thumbnails (absolute, inside home or temp, owned by the user, created 0700; never pruned), in place of `FREEFALL_RECEIPTS_DIR`, which the app's brain does not see | none | upstream adds receipts |
 
 ## Settings this branch adds
 
@@ -57,7 +58,8 @@ Flags (`freefall serve` and `freefall run`): `--local-only`,
 `--privacy-route SPEC`, `--allowed-host PATTERN` (repeatable).
 
 MCP `freefall_run_task`: `local_only: true`, `privacy_route: "<local spec>"`,
-`allowed_hosts: ["<pattern>", ...]` (narrows the configured list).
+`allowed_hosts: ["<pattern>", ...]` (narrows the configured list),
+`receipts_dir: "<absolute folder>"` (patch 14).
 `freefall_task_status` adds `final_state`, `reason` and `receipt`.
 
 macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
