@@ -56,6 +56,57 @@ def test_finds_each_kind():
 
 
 @pytest.mark.parametrize(
+    "text, want",
+    [
+        ("携帯 090-1234-5678", [("PHONE", "090-1234-5678")]),
+        ("連絡先 09012345678", [("PHONE", "09012345678")]),
+        ("TEL 03-1234-5678", [("PHONE", "03-1234-5678")]),
+        ("電話番号：0312345678", [("PHONE", "0312345678")]),
+        ("+81 90-1234-5678", [("PHONE", "+81 90-1234-5678")]),
+        ("+81-3-1234-5678", [("PHONE", "+81-3-1234-5678")]),
+        ("〒100-0001 東京都千代田区", [("POSTAL", "100-0001")]),
+        ("郵便番号 1000001", [("POSTAL", "1000001")]),
+        ("生年月日 1999年1月2日", [("DOB", "1999年1月2日")]),
+        ("生年月日：平成11年1月2日", [("DOB", "平成11年1月2日")]),
+        ("Date of birth: 1999/01/02", [("DOB", "1999/01/02")]),
+        ("생년월일 1999년 1월 2일", [("DOB", "1999년 1월 2일")]),
+    ],
+)
+def test_finds_japanese_forms(text, want):
+    assert kinds(text) == want
+
+
+@pytest.mark.parametrize("text", ["選考日 2026/12/16", "2026年12月16日 面接", "社員数 0120-123-456", "0312345678"])
+def test_japanese_dates_and_numbers_without_a_cue_are_left_alone(text):
+    assert kinds(text) == []
+
+
+def test_a_cue_in_another_field_of_the_element_counts():
+    # A form field labelled 生年月日 holds only the date in its value.
+    assert [k for k, _, _ in find("1999/01/02", context="生年月日")] == ["DOB"]
+    field = {
+        "n": 1,
+        "role": "AXTextField",
+        "label": "生年月日",
+        "value": "1999/01/02",
+        "x": 10,
+        "y": 10,
+        "w": 90,
+        "h": 20,
+    }
+    table = parse_table({"table": "t1", "frame_seq": 1, "frame": [1280, 800], "elements": [field]})
+    shown = ScreenRedactor().table(table)
+    assert next(iter(shown.elements.values()))["value"] == "[DOB_1]"
+
+
+def test_postal_code_and_birth_date_can_be_typed_back():
+    r = ScreenRedactor()
+    r.text("〒100-0001 生年月日 1999年1月2日")
+    real, error = r.restore(type_line("[POSTAL_1] [DOB_1]"))
+    assert error is None and real.args["text"] == "100-0001 1999年1月2日"
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "Order ORD-2026-004417 shipped 2026-12-16 at 10:30",
