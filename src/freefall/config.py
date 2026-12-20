@@ -87,6 +87,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "privacy_route",
         "allowed_hosts",
         "local_only_keys",
+        "known_values",
         "privacy_route_decider",
         "privacy_check_model",
         "keys",
@@ -259,6 +260,10 @@ class Config:
     # [{ keys = "cmd+shift+y", hint = "what it does" }]. The hint reaches
     # local planner turns only.
     local_only_keys: list[Any] = field(default_factory=list)
+    # The user's own names, addresses and numbers as salted hashes, never the
+    # values (known_values.py): {salt, hashes, lengths} or a list of them. A
+    # screen holding one counts as personal information. Not read from env.
+    known_values: Any = field(default_factory=dict)
     # A receipt per task in <data_dir>/receipts (evidence.py): request, models
     # per turn, each step's acknowledgement and check, the verified state.
     # Consequential steps keep masked thumbnails, deleted after
@@ -505,6 +510,11 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
 
             parse(value)  # entries are tables, not strings: checked here
             cfg.local_only_keys = list(value)
+        elif key == "known_values":
+            from .known_values import parse as parse_known
+
+            parse_known(value)
+            cfg.known_values = value
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
     return applied
@@ -708,6 +718,9 @@ def load_config(
         from .safety.local_keys import parse
 
         parse(cfg.local_only_keys)
+        from .known_values import parse as parse_known
+
+        parse_known(cfg.known_values)
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
     # public #1220: a planner on this computer keeps the safety check and

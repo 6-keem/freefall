@@ -15,7 +15,7 @@ import sys
 import time
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field, replace
-from typing import Callable, TextIO, Protocol
+from typing import Any, Callable, TextIO, Protocol
 
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
@@ -198,6 +198,9 @@ class BrainConfig:
     # as LocalKey entries; local_only: every turn of the run is local.
     local_only_keys: list = field(default_factory=list)
     local_only: bool = False
+    # The user's own values as salted hashes (known_values.KnownValues):
+    # found in screen text by gate 1, gate 2 and redact_screen. None: none.
+    known_values: Any = None
     # Run receipts with verified outcomes (evidence.py): written to this
     # folder when set; consequential steps keep masked thumbnails there for
     # evidence_retention_days.
@@ -490,7 +493,7 @@ class Brain:
         self.note_task_id: int | None = None  # the CLI shares its database with other processes
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
-        self.redactor = make_redactor(self.cfg.redact_screen)
+        self.redactor = make_redactor(self.cfg.redact_screen, self.cfg.known_values)
         # Privacy routing (privacy_route.py): gate 1 picks the planner per
         # turn; gate 2 masks whatever goes to the usual (hosted) models.
         self.router = router
@@ -498,13 +501,13 @@ class Brain:
             from ..privacy_route import MaskingDecider, MaskingProvider, Route
             from ..screen_redact import ScreenRedactor
 
-            self.redactor = self.redactor or ScreenRedactor()
+            self.redactor = self.redactor or ScreenRedactor(self.cfg.known_values)
             self.cfg = replace(self.cfg, mask_personal_fields=True)
             table_for = lambda: self.table  # noqa: E731
             self.cloud = Route(
                 "cloud",
-                MaskingProvider(provider, table_for),
-                MaskingDecider(decider, table_for) if decider is not None else None,
+                MaskingProvider(provider, table_for, self.cfg.known_values),
+                MaskingDecider(decider, table_for, self.cfg.known_values) if decider is not None else None,
             )
             self.provider, self.decider = self.cloud.provider, self.cloud.decider
             if hasattr(self.gate, "decider"):
@@ -738,7 +741,7 @@ class Brain:
             from ..privacy_route import mask_frame
 
             n = len(self._thumbs) // 2 + 1
-            if (thumb := evidence.thumbnail(mask_frame(frame, self.table).jpeg)) is not None:
+            if (thumb := evidence.thumbnail(mask_frame(frame, self.table, self.cfg.known_values).jpeg)) is not None:
                 step.before = f"step-{n}-before.jpg"
                 self._thumbs[step.before] = thumb
                 self._after_pending.append((step, f"step-{n}-after.jpg", frame.seq))
@@ -753,7 +756,9 @@ class Brain:
         waiting = []
         for step, name, seq in self._after_pending:
             if newest is not None and newest.seq > seq:
-                if (thumb := evidence.thumbnail(mask_frame(newest, self.table).jpeg)) is not None:
+                if (
+                    thumb := evidence.thumbnail(mask_frame(newest, self.table, self.cfg.known_values).jpeg)
+                ) is not None:
                     step.after = name
                     self._thumbs[name] = thumb
             else:
@@ -800,7 +805,7 @@ class Brain:
             return
         r = evidence.Receipt(
             task_id=self.cfg.receipt_id or time.strftime("%Y%m%d-%H%M%S-") + f"{id(self) % 100000:05d}",
-            request=(self.redactor or ScreenRedactor()).text(task),
+            request=(self.redactor or ScreenRedactor(self.cfg.known_values)).text(task),
             started=self._started_wall,
             finished=time.time(),
             state=out.state,
@@ -1953,7 +1958,7 @@ class Brain:
                 # Gate 2: a zoom may go to a hosted model on the next turn.
                 from ..privacy_route import mask_frame
 
-                frame = mask_frame(frame, self.table)
+                frame = mask_frame(frame, self.table, self.cfg.known_values)
             img = Image.open(BytesIO(frame.jpeg))
             crop = img.crop(box)
             scale = min(4.0, 640 / max(crop.width, crop.height, 1))
