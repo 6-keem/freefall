@@ -287,6 +287,7 @@
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app (in Background mode keys go to the app last acted on, which may be behind). The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
+        "frontmost_host": {"type": ["string", "null"], "maxLength": 253, "description": "The host of the page in the app frontmost_bundle names when it is a browser, read from Accessibility (the AXURL of its focused window's web area). The brain's allowed_hosts lets a line act in a browser only while this host is allowed. Absent: unknown."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},

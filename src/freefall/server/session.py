@@ -843,6 +843,7 @@ class Session:
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                self.state.pop("frontmost_host", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -1000,7 +1001,16 @@ class Session:
 
         return get_pointer(cfg.pointer, cfg)
 
-    def brain(self, provider=None, decider=None, planning=False, model=None, local_only=False, privacy_route=None):
+    def brain(
+        self,
+        provider=None,
+        decider=None,
+        planning=False,
+        model=None,
+        local_only=False,
+        privacy_route=None,
+        allowed_hosts=None,
+    ):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
         local_only: this task builds nothing that sends data off this computer
@@ -1045,6 +1055,8 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 redact_screen=cfg.redact_screen,
                 mask_personal_fields=cfg.mask_personal_fields,
+                allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
+                task_allowed_hosts=list(allowed_hosts or []),
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
@@ -1123,7 +1135,16 @@ class Session:
             raise MissingKey(vendor, envs[0], self.platform)
 
     async def start(
-        self, text, mode=None, provider=None, decider=None, key=None, user=False, local_only=False, privacy_route=None
+        self,
+        text,
+        mode=None,
+        provider=None,
+        decider=None,
+        key=None,
+        user=False,
+        local_only=False,
+        privacy_route=None,
+        allowed_hosts=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1173,6 +1194,7 @@ class Session:
                 model=NoModel() if routine else None,
                 local_only=local_only,
                 privacy_route=privacy_route,
+                allowed_hosts=allowed_hosts,
             )
         except Exception:
             self.mode = previous
@@ -1823,6 +1845,13 @@ class Session:
                 route = args.get("privacy_route")
                 if route is not None and (not isinstance(route, str) or len(route) > 256):
                     raise ValueError("invalid privacy_route")
+                hosts = args.get("allowed_hosts")
+                if hosts is not None:
+                    from ..safety.hosts import check_pattern
+
+                    if not isinstance(hosts, list) or len(hosts) > 64:
+                        raise ValueError("invalid allowed_hosts")
+                    args["allowed_hosts"] = [check_pattern(h) for h in hosts]
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:

@@ -438,6 +438,13 @@ class SessionBrain(Brain):
         name = self.executor.s.state.get("frontmost_app")
         return name if isinstance(name, str) else None
 
+    def page(self):
+        """The app in front and its page host, as the client last reported
+        them (client.state frontmost_bundle and frontmost_host)."""
+        st = self.executor.s.state
+        bundle, host = st.get("frontmost_bundle"), st.get("frontmost_host")
+        return (bundle if isinstance(bundle, str) else None, host if isinstance(host, str) else None)
+
     def notes_app(self):
         """The target app when the session has one (input goes only there),
         else the app the client reports in front."""

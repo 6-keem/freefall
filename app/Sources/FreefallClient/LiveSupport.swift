@@ -176,6 +176,35 @@ public enum AXSearch {
     /// its role, name (title, description, placeholder, help, else its
     /// nearest named ancestor) and the dialog around it. Never a value.
     /// Call it off the main thread: an app that hangs answers late.
+    /// The host of the page in a browser's focused window (the AXURL of its
+    /// first web area, a bounded walk), for the brain's allowed_hosts. Nil
+    /// when `a` is not a browser the brain lists or the page cannot be read.
+    /// Call it off the main thread.
+    public static let browserBundles: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
+        "com.microsoft.edgemac", "com.brave.Browser", "org.mozilla.firefox", "company.thebrowser.Browser",
+        "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
+    ]
+
+    public static func pageHost(of a: NSRunningApplication?, maxNodes: Int = 400) -> String? {
+        guard let a, let bundle = a.bundleIdentifier, browserBundles.contains(bundle) else { return nil }
+        let root = AXNode.application(pid: a.processIdentifier)
+        AXUIElementSetMessagingTimeout(root.element, 0.1)
+        guard let window = root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute) else { return nil }
+        var stack = [window]
+        var seen = 0
+        while let n = stack.popLast(), seen < maxNodes {
+            seen += 1
+            if n.role == "AXWebArea" {
+                if let url = n.attr("AXURL") as? URL { return url.host?.lowercased() }
+                if let s = n.string("AXURL") { return URL(string: s)?.host?.lowercased() }
+                return nil
+            }
+            stack.append(contentsOf: n.children.reversed())
+        }
+        return nil
+    }
+
     public static func focus(of a: NSRunningApplication?) -> (role: String, title: String, context: String)? {
         guard let a else { return nil }
         let root = AXNode.application(pid: a.processIdentifier)

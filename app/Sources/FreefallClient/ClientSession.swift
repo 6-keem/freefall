@@ -178,6 +178,7 @@ public final class ClientSession {
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
+    var lastPageHost: String?  // the browser page's host, read with `lastFocus` (allowed_hosts)
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
     var readingFocus = false
@@ -854,7 +855,9 @@ public final class ClientSession {
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = AXSearch.focus(of: app)
+                let host = AXSearch.pageHost(of: app)
                 DispatchQueue.main.async {
+                    self?.lastPageHost = host
                     self?.lastFocus = f
                     self?.lastFocusAfter = after
                     self?.readingFocus = false
@@ -872,6 +875,7 @@ public final class ClientSession {
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+        s.frontmost_host = s.frontmost_bundle == nil ? nil : lastPageHost
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.

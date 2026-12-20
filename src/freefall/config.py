@@ -85,6 +85,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "base_urls",
         "local_networks",
         "privacy_route",
+        "allowed_hosts",
         "privacy_route_decider",
         "privacy_check_model",
         "keys",
@@ -250,6 +251,9 @@ class Config:
     # personal information (gate 1) is planned by it and checked by
     # privacy_route_decider; every other step by `provider`, with personal
     # fields and private values masked out of what it gets (gate 2). "" = off.
+    # Web sites a task may act on: host patterns where * is one whole label
+    # (www.example.*.ac.jp). Empty: any. safety/hosts.py.
+    allowed_hosts: list[str] = field(default_factory=list)
     privacy_route: str = ""
     privacy_route_decider: str = "local"
     # Optional local model asked when the patterns find nothing (slow): a
@@ -675,8 +679,12 @@ def load_config(
     cfg.redact_screen = redact_screen
     from .safety.lan import networks
 
+    from .safety.hosts import check_pattern
+
     try:
         networks(cfg.local_networks)
+        for pattern in cfg.allowed_hosts:
+            check_pattern(pattern)
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
     # public #1220: a planner on this computer keeps the safety check and
