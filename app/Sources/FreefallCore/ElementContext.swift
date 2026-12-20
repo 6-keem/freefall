@@ -71,12 +71,36 @@ public enum ElementContext {
     /// identifier, help) that mark it as personal information: the field is
     /// blacked out of frames and its value is never reported, like a
     /// password field. Japanese, English and Korean. Matched as substrings,
-    /// case-insensitive, so "Email address" and "user_phone" count.
+    /// case-insensitive, so "Email address" and "user_phone" count. The same
+    /// list as personal_fields.PERSONAL_WORDS in the brain.
     public static let personalWords: [String] = [
-        "氏名", "名前", "フリガナ", "ふりがな", "住所", "郵便番号", "電話", "携帯", "メール", "生年月日", "学校", "大学",
-        "name", "address", "phone", "email", "e-mail", "birth", "zip", "postal",
-        "이름", "주소", "전화", "이메일", "생년월일",
+        "氏名", "名前", "フリガナ", "ふりがな", "姓", "住所", "帰省先", "郵便番号", "電話", "携帯", "連絡先", "メール",
+        "生年月日", "性別", "国籍", "学校", "大学", "学籍番号", "マイナンバー", "個人番号", "運転免許", "パスポート", "旅券",
+        "口座",
+        "name", "address", "street", "phone", "mobile", "email", "e-mail", "birth", "gender", "nationality", "zip",
+        "postal", "postcode", "post code", "social security", "passport", "driver", "account number", "account no",
+        "student", "school", "university",
+        "성명", "성함", "이름", "생년월일", "생일", "성별", "주소", "우편번호", "전화", "휴대폰", "핸드폰", "연락처", "이메일",
+        "주민등록", "외국인등록", "여권", "운전면허", "계좌", "학교", "학번", "국적",
     ]
+
+    /// Words too short to match inside others ("dob" in "adobe", "city" in
+    /// "capacity", 성 in 완성, 名 in 会社名, メイ in メイン): whole words only,
+    /// with no letter right before or after them. personal_fields.PERSONAL_TERMS.
+    public static let personalTerms: [String] = ["dob", "sex", "city", "state", "cell", "ssn", "acct", "성", "名", "セイ", "メイ"]
+
+    static func hasTerm(_ text: String) -> Bool {
+        personalTerms.contains { term in
+            var from = text.startIndex
+            while let r = text.range(of: term, options: .literal, range: from..<text.endIndex) {
+                let before = r.lowerBound > text.startIndex && text[text.index(before: r.lowerBound)].isLetter
+                let after = r.upperBound < text.endIndex && text[r.upperBound].isLetter
+                if !before && !after { return true }
+                from = text.index(after: r.lowerBound)
+            }
+            return false
+        }
+    }
 
     /// Roles whose value is typed text.
     public static let personalRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
@@ -90,12 +114,13 @@ public enum ElementContext {
         return !["0", "off", "false", "no"].contains(env ?? "")
     }()
 
-    /// A text field for personal information (`personalWords` in its names).
+    /// A text field for personal information (`personalWords` or
+    /// `personalTerms` in its names).
     /// A search field never is: what is searched for is not stored data.
     public static func isPersonal(role: String, subrole: String, names: [String]) -> Bool {
         guard maskPersonalFields, personalRoles.contains(role), subrole != "AXSearchField" else { return false }
         let text = names.joined(separator: " ").lowercased()
-        return !text.isEmpty && personalWords.contains { text.contains($0) }
+        return !text.isEmpty && (personalWords.contains { text.contains($0) } || hasTerm(text))
     }
 
     /// A password field: never read, and nothing under it either.

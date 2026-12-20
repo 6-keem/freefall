@@ -1,16 +1,36 @@
 """Labels for private values in the accessibility text a model gets (off by default).
 
-With `redact_screen = "on"`, emails, phone numbers (Japanese ones too),
-Japanese postal codes (〒), dates of birth next to 生年月日 / date of birth /
-생년월일, card numbers, IBANs and key shapes in the element table are
-replaced by labels such as `[EMAIL_1]`
-before the planner prompt and the decider's app state are built. The label
-map stays in this process. When the planner writes `type "[EMAIL_1]"`, the
-value is put back just before the line goes to the executor, so the model can
-enter an address it never read.
+With `redact_screen = "on"`, private values in the element table are
+replaced by labels such as `[EMAIL_1]` before the planner prompt and the
+decider's app state are built:
+
+- EMAIL, CARD (Luhn), IBAN (mod 97) and KEY shapes, in any language.
+- PHONE: international (+CC, E.164), US ((202) 555-0143), Japanese (090,
+  03, +81) and Korean (010, 02, 031, +82) numbers. Numbers that could be
+  anything else (0312345678, 2025550143) only after a phone cue.
+- POSTAL: 〒100-0001 always; 1000001, Korean 06236 and US 94105(-1234) only
+  after 郵便番号, 우편번호, zip or postal code.
+- DOB: dates (1999年1月2日, 1999/01/02, 01/02/1999, January 2, 1999, 平成11年1月2日)
+  after 生年月日, 생년월일, date of birth, DOB or born.
+- ID: Korean registration numbers (900101-1234567, any check digit, since
+  numbers issued from 2020 have none; 13 digits in one run only after
+  주민/외국인/등록번호), US SSNs (123-45-6789 outside the unused ranges; 9
+  digits in one run after SSN), My Number (12 digits after マイナンバー or
+  個人番号, or 4-4-4 with a valid check digit), Korean driving licences
+  (11-23-456789-01) and, after their cue, licence, passport (여권, パスポート,
+  passport), student (学籍番号, 학번, student ID) and business numbers (사업자).
+- ACCOUNT: 7 to 16 digits after 口座, 銀行, 계좌, 은행 or account number,
+  never an amount (1234567円, ₩1234567).
+
+A cue is in the 24 characters before the value or anywhere in the element's
+other text (a field labelled 生年月日 holds only the date). The label map
+stays in this process. When the planner writes `type "[EMAIL_1]"`, the value
+is put back just before the line goes to the executor, so the model can
+enter an address it never read; IDs, accounts, cards, IBANs and keys never.
 
 Only text is covered. The screenshot still shows every value. Names, street
-addresses, one-time codes and free text are not detected, and neither is a
+addresses, one-time codes and free text are not detected (a name or address
+is only caught as a field by its label: personal_fields), and neither is a
 key with no known prefix and too few digits to look random (the AWS secret
 key shape). What the user says or types in the task is sent as is. This
 reduces what leaves the computer; it does not guarantee anything.
@@ -25,11 +45,11 @@ from . import redact as _keys
 from .commands import Command, quote
 from .elements import TEXT_KEYS, ElementTable
 
-# What `type "[X_1]"` may put back without the user: contact details. A card
-# number, IBAN or key typed on the model's say-so is how a page that fooled
-# the model would move one, so those are always refused.
+# What `type "[X_1]"` may put back without the user: contact details. An ID
+# or account number, card number, IBAN or key typed on the model's say-so is
+# how a page that fooled the model would move one, so those are always refused.
 RESTORABLE = ("EMAIL", "PHONE", "POSTAL", "DOB")
-LABEL = re.compile(r"\[(EMAIL|PHONE|POSTAL|DOB|CARD|IBAN|KEY)_(\d+)\]")
+LABEL = re.compile(r"\[(EMAIL|PHONE|POSTAL|DOB|ID|ACCOUNT|CARD|IBAN|KEY)_(\d+)\]")
 
 _EMAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9][A-Za-z0-9\-]*(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
 _CARD = re.compile(r"(?<![\w.\-])\d(?:[ \-]?\d){12,18}(?![\w\-]|\.\d)")
@@ -47,9 +67,26 @@ _DATE = re.compile(r"^\d{4}[.\-]\d{2}[.\-]\d{2}$|^\d{2}[.\-]\d{2}[.\-]\d{4}$")
 _PHONE_WORD = re.compile(r"\b(?:tel|phone|mobile|cell|call|fax|whatsapp|dial)\b[^\n]{0,24}$", re.I)
 # Japanese, Korean and English cues for the forms a job application asks for.
 # \b does not work next to CJK text, so these are plain substrings.
-_PHONE_CUE = re.compile(r"電話|携帯|連絡先|TEL|Tel|ＴＥＬ|전화|휴대폰|연락처")
-_POSTAL_CUE = re.compile(r"郵便番号|〒|우편번호|(?i:zip|postal|postcode)")
-_BIRTH_CUE = re.compile(r"生年月日|誕生日|생년월일|생일|(?i:date of birth|birth ?date|birthday|\bdob\b)")
+_PHONE_CUE = re.compile(r"電話|携帯|連絡先|TEL|Tel|ＴＥＬ|전화|휴대폰|핸드폰|연락처")
+_POSTAL_CUE = re.compile(r"郵便番号|〒|우편번호|(?i:zip(?! ?(?:file|archive))|postal|postcode|post code)")
+_BIRTH_CUE = re.compile(r"生年月日|誕生日|생년월일|생일|출생|(?i:date of birth|birth ?date|birthday|\bdob\b|\bborn\b)")
+_RRN_CUE = re.compile(r"주민|외국인|등록번호")
+_SSN_CUE = re.compile(r"(?i:\bssn\b|social security)")
+_MYNUMBER_CUE = re.compile(r"マイナンバー|個人番号|(?i:my ?number)")
+_LICENSE_CUE = re.compile(r"운전면허|면허번호|運転免許|免許証|(?i:driver'?s? ?licen[cs]e|licen[cs]e (?:no|number|#))")
+# Passport, student and Korean business numbers: letters and digits after a cue.
+_DOC_CUE = re.compile(r"여권|学籍番号|학번|사업자|パスポート|旅券|(?i:passport|student (?:id|no|number))")
+_ACCOUNT_CUE = re.compile(r"계좌|은행|口座|銀行|(?i:account (?:no|number|#)|bank account)")
+# Every word some cue above needs, lower case: a text (with its context)
+# holding none of them skips the detectors that need a cue. A plain list of
+# words is much faster to search than the cues themselves.
+_ANY_CUE = re.compile("|".join(map(re.escape, (
+    "電話", "携帯", "連絡先", "tel", "ｔｅｌ", "전화", "휴대폰", "핸드폰", "연락처", "phone", "mobile", "cell", "call", "fax",
+    "whatsapp", "dial", "郵便番号", "〒", "우편번호", "zip", "postal", "postcode", "post code", "生年月日", "誕生日",
+    "생년월일", "생일", "출생", "birth", "dob", "born", "ssn", "social security", "운전면허", "면허번호", "運転免許", "免許証",
+    "driver", "licen", "여권", "学籍番号", "학번", "사업자", "パスポート", "旅券", "passport", "student", "계좌", "은행", "口座",
+    "銀行", "account",
+))))  # fmt: skip
 _DASH = r"[\-－‐]"
 # 〒100-0001 always; 100-0001 or 1000001 only after a postal cue.
 _POSTAL_MARK = re.compile(rf"(?<=〒)\s?\d{{3}}{_DASH}?\d{{4}}(?!\d)")
@@ -60,18 +97,57 @@ _JP_PHONE = re.compile(
     rf"(?<![\w+\-])(?:\+81[ \-]?(?:\(0\))?\d{{1,4}}|0\d{{1,4}})(?:{_DASH}|[ ()（）])?\d{{1,4}}(?:{_DASH}| )?\d{{4}}(?![\w\-])"
 )
 _JP_MOBILE = re.compile(r"^0[5-9]0")
-# A date: 1999/01/02, 1999-1-2, 1999年1月2日, 1999년 1월 2일, 平成11年1月2日, H11.1.2.
+_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+# A date: 1999/01/02, 1999-1-2, 1999年1月2日, 1999년 1월 2일, 平成11年1月2日, H11.1.2,
+# 01/02/1999 (either order), January 2, 1999, 2 Jan 1999.
 _BIRTH_DATE = re.compile(
     r"(?<!\d)(?:\d{4}\s?[年년/.\-]\s?\d{1,2}\s?[月월/.\-]\s?\d{1,2}(?:\s?[日일])?"
     r"|(?:昭和|平成|令和|[SHR])\s?\d{1,2}\s?[年.]\s?\d{1,2}\s?[月.]\s?\d{1,2}(?:\s?日)?"
-    r"|\d{1,2}[/.]\d{1,2}[/.]\d{4})(?!\d)"
+    r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}"
+    rf"|(?i:\b{_MONTH}\s\d{{1,2}}(?:st|nd|rd|th)?,?\s\d{{4}}|\d{{1,2}}(?:st|nd|rd|th)?\s{_MONTH},?\s\d{{4}}))(?!\d)"
 )
+# Korean resident or foreigner registration number: YYMMDD-SNNNNNN (S is
+# 1-8), also with a space, no separator or the last six digits starred.
+_RRN = re.compile(
+    rf"(?<![\d\-])\d{{2}}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(\s?{_DASH}\s?|\s)?[1-8](?:\d{{6}}|\*{{6}})(?![\d*])"
+)
+# US social security number. No area 000, 666 or 9xx, group 00, serial 0000.
+_SSN = re.compile(r"(?<![\d\-])(?!000|666|9\d\d)\d{3}([\- ]?)(?!00)\d{2}\1(?!0000)\d{4}(?![\d\-])")
+# Japanese My Number: 12 digits, as 4-4-4 or in one run.
+_MYNUMBER = re.compile(r"(?<![\d\-])(?<!\d )\d{4}([ \-]?)\d{4}\1\d{4}(?![\d\-]| \d)")
+# Korean driving licence 11-22-333333-44 (region 11-28); 12 digits after a cue.
+_LICENSE = re.compile(r"(?<![\d\-])\d{2}(-?)\d{2}\1\d{6}\1\d{2}(?![\d\-])")
+_KR_LICENSE = re.compile(r"^(?:1[1-9]|2[0-8])-")
+_DOC_NO = re.compile(r"(?<![A-Za-z0-9\-])(?=[A-Za-z0-9\-]*\d{4})[A-Z0-9][A-Z0-9\-]{4,17}(?![A-Za-z0-9\-])")
+_ACCOUNT = re.compile(r"(?<![\w\-.,¥$€₩£])\d[\d\-]{5,22}\d(?![\w\-]|[.,]\d|\s?(?:円|원|ドル|달러|(?i:yen|won)\b))")
+# Korean phones: mobile 010/011/016-019, Seoul 02, regions 0XX, 070.
+_KR_PHONE = re.compile(
+    rf"(?<![\w+\-])(?:\+82[ \-]?(?:\(0\))?|0)(1[016-9]|2|[3-6][1-5]|70)(?:{_DASH}|[ )])?\d{{3,4}}(?:{_DASH}| )?\d{{4}}(?![\w\-])"
+)
+# +CC and 7 to 14 digits in one run (E.164): always a phone number.
+_E164 = re.compile(r"(?<![\w+])\+[1-9]\d{7,14}(?!\w)")
+# 10 or 11 digits in one run: a phone number only after a phone cue.
+_BARE_PHONE = re.compile(r"(?<![\w+\-.,])\d{10,11}(?![\w\-]|[.,]\d)")
+# 12345 or 12345-6789 (Korean postal code, US ZIP): only after a postal cue.
+_POSTAL5 = re.compile(r"(?<![\d\-])\d{5}(?:-\d{4})?(?![\d\-])")
 
 
 def _cue(cue: re.Pattern[str], text: str, start: int, context: str, near: int = 24) -> bool:
     """`cue` in the `near` characters before `start`, or anywhere in `context`
     (the element's other text: a field labelled 生年月日 holds only the date)."""
     return bool(cue.search(text[max(0, start - near) : start]) or (context and cue.search(context)))
+
+
+def _kr_phone(text: str, m: re.Match[str], context: str) -> bool:
+    s = m.group(0)
+    digits = re.sub(r"\D", "", s)
+    if s.startswith("+82"):
+        return 10 <= len(digits) <= 12
+    if not 9 <= len(digits) <= 11 or _DATE.match(s):
+        return False
+    if m.group(1)[0] == "1" and len(digits) >= 10:
+        return True  # mobile, with or without dashes
+    return bool(re.search(rf"{_DASH}|[ )]", s)) or _cue(_PHONE_CUE, text, m.start(), context)
 
 
 def _jp_phone(text: str, m: re.Match[str], context: str) -> bool:
@@ -103,6 +179,13 @@ def luhn(digits: str) -> bool:
             d = d * 2 - 9 if d > 4 else d * 2
         total, alt = total + d, not alt
     return total % 10 == 0
+
+
+def mynumber_ok(digits: str) -> bool:
+    """Check digit of a Japanese My Number (個人番号)."""
+    body = [int(d) for d in reversed(digits[:11])]
+    r = sum(p * (n + 1 if n <= 6 else n - 5) for n, p in enumerate(body, 1)) % 11
+    return int(digits[11]) == (0 if r <= 1 else 11 - r)
 
 
 def iban_ok(compact: str) -> bool:
@@ -171,6 +254,12 @@ def find(text: str, context: str = "") -> list[tuple[str, int, int]]:
     for m in _IBAN.finditer(text):
         if (end := _iban_end(m)) is not None:
             add("IBAN", m.start(), end)
+    # A registration number before cards: 13 digits can pass the Luhn check.
+    for m in _RRN.finditer(text):
+        # No check digit test: numbers issued since October 2020 have none.
+        # 13 digits in one run (an order number?) count only after a cue.
+        if m.group(1) or "*" in m.group(0) or _cue(_RRN_CUE, text, m.start(), context):
+            add("ID", m.start(), m.end())
     for m in _CARD.finditer(text):
         digits = re.sub(r"\D", "", m.group(0))
         if 13 <= len(digits) <= 19 and luhn(digits):
@@ -178,20 +267,65 @@ def find(text: str, context: str = "") -> list[tuple[str, int, int]]:
     for m in _keys._KEYISH_RUN.finditer(text):
         if _keys._scrub_keyish(m) != m.group(0):
             add("KEY", m.start(), m.end())
-    for m in _POSTAL_MARK.finditer(text):
-        add("POSTAL", m.start() + (m.group(0)[:1].isspace()), m.end())
-    for m in _POSTAL.finditer(text):
-        if _cue(_POSTAL_CUE, text, m.start(), context, near=12):
-            add("POSTAL", m.start(), m.end())
-    for m in _BIRTH_DATE.finditer(text):
-        if _cue(_BIRTH_CUE, text, m.start(), context):
-            add("DOB", m.start(), m.end())
-    for m in _JP_PHONE.finditer(text):
-        if _jp_phone(text, m, context):
+    # Gate 1 runs this on every text of the screen: skip what cannot match.
+    # Every value below has 3 digits or more (H1.1.1), most of them 7.
+    digits = sum(c.isdigit() for c in text)
+    cued = digits >= 3 and bool(_ANY_CUE.search(f"{text}\n{context}".lower()))
+    if digits >= 7:
+        # Identity numbers before phones and dates: 123-45-6789 is not a phone.
+        for m in _SSN.finditer(text):
+            if m.group(1) == "-" or _cue(_SSN_CUE, text, m.start(), context):
+                add("ID", m.start(), m.end())
+        for m in _MYNUMBER.finditer(text):
+            if _cue(_MYNUMBER_CUE, text, m.start(), context) or (
+                m.group(1) and mynumber_ok(re.sub(r"\D", "", m.group(0)))
+            ):
+                add("ID", m.start(), m.end())
+        for m in _LICENSE.finditer(text):
+            if _KR_LICENSE.match(m.group(0)) or _cue(_LICENSE_CUE, text, m.start(), context):
+                add("ID", m.start(), m.end())
+    if cued and digits >= 4:
+        for m in _DOC_NO.finditer(text):
+            if not _DATE.match(m.group(0)) and (
+                _cue(_DOC_CUE, text, m.start(), context) or _cue(_LICENSE_CUE, text, m.start(), context)
+            ):
+                add("ID", m.start(), m.end())
+    if digits >= 7:
+        for m in _POSTAL_MARK.finditer(text):
+            add("POSTAL", m.start() + (m.group(0)[:1].isspace()), m.end())
+    if cued:
+        for m in _POSTAL.finditer(text):
+            if _cue(_POSTAL_CUE, text, m.start(), context, near=12):
+                add("POSTAL", m.start(), m.end())
+        for m in _POSTAL5.finditer(text):
+            if _cue(_POSTAL_CUE, text, m.start(), context, near=12):
+                add("POSTAL", m.start(), m.end())
+        for m in _BIRTH_DATE.finditer(text):
+            if _cue(_BIRTH_CUE, text, m.start(), context):
+                add("DOB", m.start(), m.end())
+    if digits >= 7:
+        for m in _E164.finditer(text):
             add("PHONE", m.start(), m.end())
-    for m in _PHONE.finditer(text):
-        if _phone(text, m):
-            add("PHONE", m.start(), m.end())
+        for m in _JP_PHONE.finditer(text):
+            if _jp_phone(text, m, context):
+                add("PHONE", m.start(), m.end())
+        for m in _KR_PHONE.finditer(text):
+            if _kr_phone(text, m, context):
+                add("PHONE", m.start(), m.end())
+        for m in _PHONE.finditer(text):
+            if _phone(text, m):
+                add("PHONE", m.start(), m.end())
+    if cued and digits >= 7:
+        for m in _BARE_PHONE.finditer(text):
+            if _cue(_PHONE_CUE, text, m.start(), context) or _PHONE_WORD.search(
+                text[max(0, m.start() - 32) : m.start()]
+            ):
+                add("PHONE", m.start(), m.end())
+        # Bank accounts last: a phone number next to 銀行 stays a phone number.
+        for m in _ACCOUNT.finditer(text):
+            if 7 <= sum(c.isdigit() for c in m.group(0)) <= 16 and not _DATE.match(m.group(0)):
+                if _cue(_ACCOUNT_CUE, text, m.start(), context):
+                    add("ACCOUNT", m.start(), m.end())
     return sorted(hits, key=lambda h: h[1])
 
 
@@ -199,8 +333,10 @@ def _same(kind: str, value: str) -> str:
     """What makes two readings the same value: digits for a card or phone
     ("4242 4242 ..." is "4242-4242-..."), no spaces and no case for an IBAN or
     an email. A near match is another value (jan@ is not jon@)."""
-    if kind in ("CARD", "PHONE", "POSTAL", "DOB"):
+    if kind in ("CARD", "PHONE", "POSTAL", "DOB", "ACCOUNT"):
         return kind + ":" + re.sub(r"\D", "", value)
+    if kind == "ID":
+        return kind + ":" + re.sub(r"[\s\-－‐]", "", value).upper()
     if kind in ("IBAN", "EMAIL"):
         return kind + ":" + re.sub(r"\s", "", value).casefold()
     return kind + ":" + value
@@ -264,8 +400,8 @@ class ScreenRedactor:
             return None
         return (
             "Private values in the element list are replaced by labels such as [EMAIL_1]. To enter an email, "
-            'phone number, postal code or date of birth, write its label: type "[EMAIL_1]". Card numbers, IBANs '
-            "and keys cannot be entered this way: ask the user."
+            'phone number, postal code or date of birth, write its label: type "[EMAIL_1]". ID numbers, account '
+            "numbers, card numbers, IBANs and keys cannot be entered this way: ask the user."
         )
 
     def restore(self, cmd: Command) -> tuple[Command, str | None]:
