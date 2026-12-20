@@ -48,6 +48,9 @@ def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     mod = LIVE_VENDORS.get(vendor)
     if mod is None:
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
+    from ..safety.egress import require_local
+
+    require_local("live provider", spec or DEFAULT_LIVE, config)
     module = importlib.import_module(f"{__name__}.{mod}")
     return module.create(model, config, **kw)
 

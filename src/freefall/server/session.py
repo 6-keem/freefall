@@ -257,6 +257,18 @@ LIVE_TOOL_STOP_WAIT_S = 2.0
 MAX_TALK_S = 120
 
 
+def local_decider(provider: str, cfg) -> str | None:
+    """No decider named for a task and a planner on this computer: the offline
+    'local' checker, not cfg.decider (public #1220, PR #1247), unless the user
+    named a hosted one and local_only is off. None: use cfg.decider."""
+    local_only = getattr(cfg, "local_only", False)
+    if "decider" in getattr(cfg, "named", ()) and not local_only:
+        return None
+    if egress.is_local("decider", cfg.decider, cfg) or not egress.is_local("provider", provider, cfg):
+        return None
+    return "local"
+
+
 class Session:
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
@@ -971,20 +983,28 @@ class Session:
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
-    def pointer(self):
+    def pointer(self, cfg=None):
         """The pointer lane, only for a remote client capturing one target app
         (Private mode). Screen capture and local sessions never get one.
         """
-        if not self.cfg.pointer or not self.private_capture:
+        cfg = cfg or self.cfg
+        if not cfg.pointer or not self.private_capture:
             return None
         from ..point import get_pointer
 
-        return get_pointer(self.cfg.pointer, self.cfg)
+        return get_pointer(cfg.pointer, cfg)
 
-    def brain(self, provider=None, decider=None, planning=False, model=None):
+    def brain(self, provider=None, decider=None, planning=False, model=None, local_only=False):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
-        model: a provider object to use instead of building one (instant commands)."""
-        cfg = self.cfg
+        model: a provider object to use instead of building one (instant commands).
+        local_only: this task builds nothing that sends data off this computer
+        (MCP `local_only`); the session's own `local_only` applies anyway."""
+        cfg = (
+            replace(self.cfg, local_only=True)
+            if local_only and not getattr(self.cfg, "local_only", False)
+            else self.cfg
+        )
+        decider = decider or local_decider(provider or cfg.provider, cfg)
         if model is None:
             decision = get_decider(decider or cfg.decider, cfg)
         else:
@@ -1004,7 +1024,7 @@ class Session:
             tasks=self.tasks,
             gate=WireGate(self, decision),
             printer=lambda _: None,
-            pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
+            pointer=None if guide else self.pointer(cfg),  # the pointer lane clicks: never in Guide
             elements=self.elements if self.target_app and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
@@ -1094,7 +1114,7 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, local_only=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
@@ -1121,7 +1141,10 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user)
+                return self.start_instant(text, intent, mode, decider, user=user, local_only=local_only)
+        if local_only or getattr(self.cfg, "local_only", False):
+            # Before the key check: "no key" would hide the real reason.
+            egress.require_local("provider", provider or self.cfg.provider, replace(self.cfg, local_only=True))
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1130,7 +1153,9 @@ class Session:
         previous = self.mode
         self.mode = mode or self.mode
         try:
-            b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
+            b = self.brain(
+                provider, decider, planning=True, model=NoModel() if routine else None, local_only=local_only
+            )
         except Exception:
             self.mode = previous
             raise
@@ -1326,7 +1351,7 @@ class Session:
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, local_only=False):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
@@ -1337,7 +1362,7 @@ class Session:
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
-        self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        self.job = asyncio.create_task(self.run_instant(t, intent, decider, local_only))
         return self.describe(t)
 
     def pointer_px(self, frame):
@@ -1347,7 +1372,7 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
-    async def run_instant(self, t, intent, decider=None):
+    async def run_instant(self, t, intent, decider=None, local_only=False):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
         b = None
@@ -1355,7 +1380,7 @@ class Session:
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
-                b = self.brain(decider=decider, model=NoModel())
+                b = self.brain(decider=decider, model=NoModel(), local_only=local_only)
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
@@ -1772,6 +1797,7 @@ class Session:
                 # The caller names where frames go only within what the user
                 # configured (public #957): anything else is refused, never
                 # swapped for another backend.
+                args["local_only"] = args.get("local_only") is True
                 for kind in ("provider", "decider"):
                     if args.get(kind) is not None:
                         try:

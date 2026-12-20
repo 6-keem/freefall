@@ -97,6 +97,8 @@ def _config_from_args(args) -> Config:
         "stt_language": getattr(args, "stt_language", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
+        # Only ever turns it on: without the flag the config decides.
+        "local_only": True if getattr(args, "local_only", False) else None,
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
@@ -1495,6 +1497,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
     )
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
+    r.add_argument(
+        "--local-only",
+        action="store_true",
+        help="nothing leaves this computer: refuse a hosted planner, safety check, pointer, grounder, "
+        "speech-to-text or Live model with an error instead of using it",
+    )
     r.set_defaults(func=cmd_run)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
@@ -1564,6 +1572,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="use a hosted safety checker or speech-to-text only when you named it (config file, "
         "FREEFALL_DECIDER / FREEFALL_STT or --decider / --stt), never just because its key is set",
+    )
+    serve.add_argument(
+        "--local-only",
+        action="store_true",
+        help="nothing leaves this computer: refuse a hosted planner, safety check, pointer, grounder, "
+        "speech-to-text or Live model with an error instead of using it",
     )
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")

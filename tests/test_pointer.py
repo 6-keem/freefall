@@ -406,7 +406,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
     from freefall.server.session import HEADER
 
     pointer = ScriptedPointer(["move 150 100", "click 200 150"])
-    monkeypatch.setattr(Session, "pointer", lambda self: pointer if self.target_app else None)
+    monkeypatch.setattr(Session, "pointer", lambda self, cfg=None: pointer if self.target_app else None)
 
     async def send(ws, kind, **data):
         await ws.send(json.dumps(dict(type=kind, data=data)))

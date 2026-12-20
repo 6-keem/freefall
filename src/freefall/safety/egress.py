@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from ..config import Config, _is_loopback, split_spec
+from ..config import Config, ConfigError, _is_loopback, split_spec
 
 # Deciders that never call out: the offline keyword check and the test fake.
 OFFLINE_DECIDERS = frozenset({"local", "heuristic", "none", "fake"})
@@ -75,6 +75,39 @@ def stt_is_local(spec: str, cfg: Config) -> bool:
         # whisper-local only ever talks to a loopback server (stt.loopback_url).
         return True
     return vendor == "openai-compatible" and _loopback_server(cfg, vendor)
+
+
+class LocalOnlyError(ConfigError):
+    """`local_only` is on and a job would send data to another computer."""
+
+
+def require_local(kind: str, spec: str, cfg: Config | None) -> None:
+    """With `cfg.local_only`, refuse a `kind` (provider, decider, live
+    provider, stt, pointer) that would send anything off this computer.
+    Called where each one is built, so no path builds a hosted one."""
+    if cfg is None or not getattr(cfg, "local_only", False):
+        return
+    if kind == "stt":
+        ok = stt_is_local(spec, cfg)
+    elif kind == "pointer":
+        ok = _pointer_is_local(spec, cfg)
+    else:
+        ok = is_local("decider" if kind == "decider" else "provider", spec, cfg)
+    if not ok:
+        raise LocalOnlyError(
+            f"local_only is on: the {kind} {spec!r} would send data off this computer. "
+            "Pick one that runs here (ollama, lmstudio, vllm or openai-compatible at a loopback address; "
+            "decider local; stt whisper-local, parakeet or off)"
+        )
+
+
+def _pointer_is_local(spec: str, cfg: Config) -> bool:
+    from ..point import pointer_url
+
+    try:
+        return _is_loopback(urlsplit(pointer_url(spec, cfg)).hostname)
+    except Exception:
+        return False
 
 
 def keep_local(cfg: Config) -> list[str]:
