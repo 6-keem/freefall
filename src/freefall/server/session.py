@@ -1905,6 +1905,7 @@ class Session:
                     except ValueError as exc:
                         log(f"refused run_task: {exc}")
                         raise
+        fresh_capture = not self.capture
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer
@@ -1960,7 +1961,14 @@ class Session:
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
-                return await self.start(**args, user=False)  # an MCP client, not the user
+                try:
+                    return await self.start(**args, user=False)  # an MCP client, not the user
+                except Exception:
+                    # Refused after the capture started (local_only, a missing key): stop the capture it started.
+                    if fresh_capture and self.capture:
+                        self.capture.stop()
+                        self.capture = None
+                    raise
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)
