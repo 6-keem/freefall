@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import FreefallCore
 
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
@@ -170,12 +171,19 @@ public struct AXNode: CustomStringConvertible {
     /// subrole AXSecureTextField). Its value is never read back or reported.
     public var isSecure: Bool { AXSearch.isSecure(role: role, subrole: subrole) }
 
+    /// A text field named for personal information: its value is never
+    /// reported, like a password field's (ElementContext.isPersonal).
+    public var isPersonal: Bool {
+        ElementContext.isPersonal(role: role, subrole: subrole,
+                                  names: [title, label, identifier, string("AXPlaceholderValue") ?? ""])
+    }
+
     public var summary: [String: String] {
         var d = ["role": role]
         if !title.isEmpty { d["title"] = title }
         if !identifier.isEmpty { d["id"] = identifier }
         if !label.isEmpty { d["label"] = label }
-        if !isSecure, let v = value, !v.isEmpty { d["value"] = String(v.prefix(200)) }
+        if !isSecure, !isPersonal, let v = value, !v.isEmpty { d["value"] = String(v.prefix(200)) }
         return d
     }
 

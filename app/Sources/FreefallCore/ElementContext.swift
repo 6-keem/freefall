@@ -67,6 +67,37 @@ public enum ElementContext {
         pressable && !(help.isEmpty && ancestor.isEmpty)
     }
 
+    /// Words in a text field's name (title, description, placeholder,
+    /// identifier, help) that mark it as personal information: the field is
+    /// blacked out of frames and its value is never reported, like a
+    /// password field. Japanese, English and Korean. Matched as substrings,
+    /// case-insensitive, so "Email address" and "user_phone" count.
+    public static let personalWords: [String] = [
+        "氏名", "名前", "フリガナ", "ふりがな", "住所", "郵便番号", "電話", "携帯", "メール", "生年月日", "学校", "大学",
+        "name", "address", "phone", "email", "e-mail", "birth", "zip", "postal",
+        "이름", "주소", "전화", "이메일", "생년월일",
+    ]
+
+    /// Roles whose value is typed text.
+    public static let personalRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+
+    /// `mask_personal_fields`: on unless the app's defaults
+    /// (`defaults write <bundle id> MaskPersonalFields -bool NO`) or
+    /// FREEFALL_MASK_PERSONAL_FIELDS=0 turn it off.
+    nonisolated(unsafe) public static var maskPersonalFields: Bool = {
+        if let v = UserDefaults.standard.object(forKey: "MaskPersonalFields") as? Bool { return v }
+        let env = ProcessInfo.processInfo.environment["FREEFALL_MASK_PERSONAL_FIELDS"]?.lowercased()
+        return !["0", "off", "false", "no"].contains(env ?? "")
+    }()
+
+    /// A text field for personal information (`personalWords` in its names).
+    /// A search field never is: what is searched for is not stored data.
+    public static func isPersonal(role: String, subrole: String, names: [String]) -> Bool {
+        guard maskPersonalFields, personalRoles.contains(role), subrole != "AXSearchField" else { return false }
+        let text = names.joined(separator: " ").lowercased()
+        return !text.isEmpty && personalWords.contains { text.contains($0) }
+    }
+
     /// A password field: never read, and nothing under it either.
     public static func isSecure(role: String, subrole: String) -> Bool {
         role == "AXSecureTextField" || subrole == "AXSecureTextField"

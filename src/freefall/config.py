@@ -218,6 +218,11 @@ class Config:
     # never swapped for another. A working-directory config may turn it on,
     # never off.
     local_only: bool = False
+    # Text fields named for personal information (氏名, Email, 생년월일...):
+    # their values never reach a model (personal_fields.py); the macOS app
+    # blacks them out of frames. A working-directory config may turn it on,
+    # never off.
+    mask_personal_fields: bool = True
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
@@ -506,7 +511,7 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
             value = trusted + [b for b in more if b not in trusted]
         elif name == "redact_screen" and cfg.redact_screen != "off":
             continue
-        elif name == "local_only" and cfg.local_only:
+        elif name in ("local_only", "mask_personal_fields") and getattr(cfg, name):
             continue
         out[key] = value
     return out
