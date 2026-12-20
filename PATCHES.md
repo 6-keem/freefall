@@ -1,0 +1,75 @@
+# Patches carried on top of upstream
+
+This branch (`privacy`) is upstream `main` plus the commits below, one per
+patch, in this order. `main` in this fork mirrors upstream and is never
+committed to. Each week: `git fetch upstream && git rebase upstream/main`
+on this branch, run the checks, push.
+
+When upstream merges the work a patch ports or overlaps, drop that commit
+in the rebase (`git rebase -i`, or `git rebase --onto`).
+
+| # | Commit subject | Why | Upstream | Drop when |
+|---|---|---|---|---|
+| 1 | Labels for private values in the accessibility text | Emails, phones, cards, IBANs, keys reach models as `[EMAIL_1]` labels (`redact_screen`) | PR #2119 (open), ported as is | upstream merges #2119 |
+| 2 | redact_screen: Japanese phone numbers, 〒 postal codes and dates of birth | Japanese mobile, landline, +81 numbers; 〒 postal codes; dates next to 生年月日, date of birth, 생년월일; POSTAL and DOB may be typed back | builds on #2119 | upstream covers these formats (rebase onto it otherwise) |
+| 3 | local_only | A task, session or config option under which every hosted planner, decider, pointer, grounder, STT or Live model is refused with an error. A local planner with no decider named gets the offline checker | idea of PR #1247 / issue #1220 | upstream adds an equivalent strict mode |
+| 4 | mask_personal_fields | Text fields named 氏名, 住所, 電話, メール, 生年月日, name, email, phone, 이름, 주소 ... are blacked out of frames like password fields and their values never reported (on by default) | extends SecureFieldMask; Windows side is #1457 | upstream masks fields by name |
+| 5 | local_networks | A model server on your own network (RFC 1918, link-local, IPv6 ULA) counts as local and may use plain http, with a one-time note; names must resolve only to such addresses; no redirects | none | upstream treats LAN servers as local |
+| 6 | Privacy routing | Gate 1: steps whose screen shows personal information go to `privacy_route` (a local planner). Gate 2: everything sent to the usual planner and decider is masked, whatever gate 1 said | none | upstream adds per-step routing |
+| 7 | allowed_hosts | Act only on web sites matching host patterns (`*` = one label); the macOS client reports the browser page's host | none | upstream adds a site allow list |
+| 8 | Unacknowledged action is unknown | Ported as is | PR #1539 (open) | upstream merges #1539 |
+| 9 | Check the target before a consequential line | Ported as is | PR #1418 (open), issue #131 | upstream merges #1418 |
+| 10 | Never-touch apps | Ported as is (macOS app setting) | PR #266 (draft), issue #150 | upstream merges #266 |
+| 11 | Verified outcomes and run receipts | Step acknowledgements, typed-text read-back, states done / needs_human / unknown / failed, a JSON receipt per task with masked thumbnails for consequential steps | idea of issue #144; related #1297, #96 | upstream adds receipts and verified states |
+| 12 | log_redacted | Run logs without typed text, prompts, replies or screen text (on by default) | none | upstream redacts run logs |
+
+## Settings this branch adds
+
+Config file `~/.config/freefall/config.toml` (or `FREEFALL_<NAME>` variables):
+
+```toml
+# The model on another computer of your network (patch 5)
+[base_urls]
+ollama = "http://192.168.0.20:11434/v1"
+
+local_networks = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
+                  "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"]  # the default
+
+privacy_route = "ollama:qwen3-vl:8b"   # patch 6: local planner for private steps ("" = off)
+privacy_route_decider = "local"        # its safety checker (must be local)
+privacy_check_model = ""               # optional local model check, slow, off
+
+redact_screen = "on"                   # patch 1-2 (forced on while privacy_route is set)
+mask_personal_fields = true            # patch 4 (default on)
+local_only = false                     # patch 3: true refuses every hosted model
+allowed_hosts = ["www.example.*.ac.jp"]  # patch 7 ([] = any site)
+receipts = true                        # patch 11, in <data_dir>/receipts
+evidence_retention_days = 7
+log_redacted = true                    # patch 12
+```
+
+A `freefall.toml` in the working folder may turn `local_only`,
+`mask_personal_fields`, `log_redacted` and `redact_screen` on, never off, and
+may not set `privacy_route`, `local_networks` or `allowed_hosts`.
+
+Flags (`freefall serve` and `freefall run`): `--local-only`,
+`--privacy-route SPEC`, `--allowed-host PATTERN` (repeatable).
+
+MCP `freefall_run_task`: `local_only: true`, `privacy_route: "<local spec>"`,
+`allowed_hosts: ["<pattern>", ...]` (narrows the configured list).
+`freefall_task_status` adds `final_state`, `reason` and `receipt`.
+
+macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
+`FREEFALL_MASK_PERSONAL_FIELDS=0`) turns field masking off in the client;
+Settings > Privacy > Never touch lists apps it must never act in.
+
+## Limits
+
+- Gate 1 reads the accessibility text: a screen with no element table goes
+  to the local route (fail closed); text drawn only as pixels is not seen.
+  Live mode is not routed.
+- Gate 2 masks by element bounds from the table; the macOS client also
+  masks personal fields in the frame itself. Other clients rely on the brain.
+- A name in `local_networks` is resolved when checked and again when used.
+- Typed-text read-back runs in the macOS client only; other clients' steps
+  are recorded as unchecked.
