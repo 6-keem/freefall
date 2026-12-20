@@ -173,6 +173,13 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         )
 
     @m.tool()
+    async def freefall_status() -> dict:
+        """Whether the Freefall app is attached, its input mode (dry-run, background, drive, guide),
+        the brain version and the privacy settings in force: privacy_route, local_only,
+        allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted. No keys or tokens."""
+        return await bridge.call("status")
+
+    @m.tool()
     async def freefall_task_status(id: int) -> dict:
         """Look up one task by the numeric task_id freefall_run_task returned, as `id`: its state,
         notes and outcome ("needs_input" when it ended on a question for the user,

@@ -355,7 +355,9 @@ def test_sdk_tools():
             create_connected_server_and_client_session(build(s)) as c,
         ):
             tools = (await c.list_tools()).tools
-            assert len(tools) == 9 and all(t.description and t.inputSchema for t in tools)
+            assert len(tools) == 10 and all(t.description and t.inputSchema for t in tools)
+            status = json.loads((await c.call_tool("freefall_status", {})).content[0].text)
+            assert status["app_attached"] is True and status["mode"] in ("dry-run", "background", "drive", "guide")
             assert (await c.call_tool("freefall_observe", {})).content[1].mimeType == "image/jpeg"
             assert (await c.call_tool("freefall_set_mode", {"mode": "drive"})).isError
             q = dict(name="ok", kind="predicate", instructions="Ready?")
@@ -444,6 +446,8 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
             for mode in ("background", "drive"):
                 with pytest.raises(ValueError):
                     await bridge.call("set_mode", mode=mode)
+            status = await bridge.call("status")
+            assert status["app_attached"] is False and status["mode"] == "dry-run"
         finally:
             await bridge.close()
 
