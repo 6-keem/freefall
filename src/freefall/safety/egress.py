@@ -15,7 +15,8 @@ the user's own configuration instead of taking the caller's word:
   out of the check);
 - local ones that send nothing off this computer: the offline deciders, the
   scripted `fake` provider, and self-hosted servers (Ollama, LM Studio,
-  vLLM, OpenAI-compatible, Nemotron) whose configured address is loopback.
+  vLLM, OpenAI-compatible, Nemotron) whose configured address is loopback or
+  on the user's own network (`local_networks`, safety/lan.py).
 
 Anything else is refused with a ValueError that says what is allowed. It is
 never replaced by another backend.
@@ -25,7 +26,8 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from ..config import Config, ConfigError, _is_loopback, split_spec
+from ..config import Config, ConfigError, split_spec
+from .lan import host_is_local
 
 # Deciders that never call out: the offline keyword check and the test fake.
 OFFLINE_DECIDERS = frozenset({"local", "heuristic", "none", "fake"})
@@ -43,7 +45,7 @@ def _loopback_server(cfg: Config, vendor: str) -> bool:
         return False
     if not url and vendor == "nemotron":
         url = "http://127.0.0.1:8000/v1"  # decide/nemotron.py's default
-    return _is_loopback(urlsplit(url).hostname)
+    return host_is_local(urlsplit(url).hostname, cfg.local_networks)
 
 
 def is_local(kind: str, spec: str, cfg: Config) -> bool:
@@ -105,7 +107,7 @@ def _pointer_is_local(spec: str, cfg: Config) -> bool:
     from ..point import pointer_url
 
     try:
-        return _is_loopback(urlsplit(pointer_url(spec, cfg)).hostname)
+        return host_is_local(urlsplit(pointer_url(spec, cfg)).hostname, cfg.local_networks)
     except Exception:
         return False
 
