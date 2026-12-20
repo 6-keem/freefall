@@ -58,6 +58,12 @@ class LocalOnlyKey(BaseModel):
     hint: str = Field("", max_length=300)  # what it does, for the local planner
 
 
+class KnownValuesEntry(BaseModel):
+    salt: str = Field(max_length=128)  # hex, at least 16 bytes
+    hashes: list[str] = Field(max_length=2048)  # hex HMAC-SHA256 of normalized values
+    lengths: list[int] = Field(max_length=16)  # normalized lengths of those values
+
+
 class Bridge:
     def __init__(self):
         self.local = None
@@ -158,6 +164,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         allowed_hosts: list[str] | None = None,
         receipts_dir: str | None = None,
         local_only_keys: list[LocalOnlyKey] | None = None,
+        known_values: list[KnownValuesEntry] | None = None,
     ) -> dict:
         """Start a task in `mode`, or in the app's current mode (Background by default). Without the
         app only mode "dry-run" runs; otherwise the result has final_state "failed", reason
@@ -170,7 +177,10 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         (created owner-only if missing; nothing in it is pruned).
         local_only_keys: key combos (e.g. cmd+shift+y) pressed only when the step's planner runs on this
         computer (privacy route local, or local_only); a hosted planner's press is refused. Each hint
-        reaches local planner turns only. Added to the configured list."""
+        reaches local planner turns only. Added to the configured list.
+        known_values: the user's own names, addresses and numbers as salted hashes, never the values
+        ({salt, hashes, lengths}; normalization and hashing in freefall/known_values.py). A screen
+        holding one counts as personal information. Added to the configured entries."""
         return await bridge.call(
             "run_task",
             text=text,
@@ -182,13 +192,15 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
             allowed_hosts=allowed_hosts,
             receipts_dir=receipts_dir,
             local_only_keys=[k.model_dump() for k in local_only_keys] if local_only_keys is not None else None,
+            known_values=[k.model_dump() for k in known_values] if known_values is not None else None,
         )
 
     @m.tool()
     async def freefall_status() -> dict:
         """Whether the Freefall app is attached, its input mode (dry-run, background, drive, guide),
         the brain version and the privacy settings in force: privacy_route, local_only,
-        allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted. No keys or tokens."""
+        allowed_hosts_count, local_only_keys_count, known_values_count, mask_personal_fields,
+        redact_screen, log_redacted. No keys, tokens or hashes."""
         return await bridge.call("status")
 
     @m.tool()

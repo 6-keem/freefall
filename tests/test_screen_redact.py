@@ -408,3 +408,62 @@ def test_a_refused_label_types_nothing_and_says_why(label, why):
     # reads the same reason in its feedback.
     assert result.status == "stopped" and why in result.summary and AWS_ID not in result.summary
     assert why in brain.feedback[0]
+
+
+# ------------------------------------------------------------------ street addresses without a label
+
+
+@pytest.mark.parametrize(
+    "text, address",
+    [
+        ("東京都千代田区千代田1-1", "東京都千代田区千代田1-1"),
+        ("〒100-0001 東京都千代田区千代田1-1-1 皇居ビル", "東京都千代田区千代田1-1-1"),
+        ("大阪府大阪市北区梅田一丁目2番3号", "大阪府大阪市北区梅田一丁目2番3号"),
+        ("神奈川県横浜市中区山下町 10番地", "神奈川県横浜市中区山下町 10番地"),
+        ("北海道札幌市中央区北1条西2丁目", "北海道札幌市中央区北1条西2丁目"),
+        ("京都府京都市左京区吉田本町３６－１", "京都府京都市左京区吉田本町３６－１"),
+        ("お届け先 港区六本木六丁目10-1", "港区六本木六丁目10-1"),
+        ("서울특별시 강남구 테헤란로 152", "서울특별시 강남구 테헤란로 152"),
+        ("경기도 성남시 분당구 정자동 178-1", "경기도 성남시 분당구 정자동 178-1"),
+        ("부산 해운대구 우동 1408번지", "부산 해운대구 우동 1408번지"),
+        ("배송지: 서울 강남구 테헤란로4길 5 (역삼동)", "서울 강남구 테헤란로4길 5"),
+        ("제주특별자치도 제주시 첨단로 242", "제주특별자치도 제주시 첨단로 242"),
+    ],
+)
+def test_street_addresses_without_a_label(text, address):
+    assert ("ADDRESS", address) in kinds(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "東京都",
+        "東京都の求人",
+        "勤務地：東京都千代田区",
+        "東京都内 3件",
+        "大阪府大阪市で開催",
+        "全国47都道府県",
+        "京都府立大学 1年",
+        "市区町村を選択",
+        "第1区画",
+        "締切 3月10日",
+        "北海道 3条件",
+        "서울",
+        "서울 강남구",
+        "서울 지역 3명",
+        "경기도 성남시 채용 2명",
+        "부산 해운대구 맛집 10곳",
+        "서울시 공고 2024-1",
+        "지역구 3개",
+    ],
+)
+def test_place_names_alone_are_not_addresses(text):
+    assert not any(k == "ADDRESS" for k, _ in kinds(text))
+
+
+def test_an_address_is_labelled_and_never_typed_back():
+    r = ScreenRedactor()
+    out = r.text("東京都千代田区千代田1-1")
+    assert out == "[ADDRESS_1]"
+    _, error = r.restore(type_line("[ADDRESS_1]"))
+    assert error and "ask the user" in error
