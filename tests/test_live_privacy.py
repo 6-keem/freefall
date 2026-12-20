@@ -18,6 +18,7 @@ from PIL import Image
 
 from freefall.config import Config
 from freefall.elements import ElementStore, ElementTable
+from freefall.known_values import make_entry, parse
 from freefall.live.agent import LiveAgent
 from freefall.live.base import LiveEvent
 from freefall.live.fake import FakeLiveBackend
@@ -47,7 +48,7 @@ class Done(Exception):
     pass
 
 
-def run_frames(monkeypatch, screens, *, strict=False, with_tables=True):
+def run_frames(monkeypatch, screens, *, strict=False, with_tables=True, known=None):
     """Run LiveAgent._frames on a simulated clock, one new frame per second;
     `screens[i]` is frame i+1's table contents (None: no table). Returns the
     frames the backend got, with their notes, and the agent."""
@@ -85,7 +86,7 @@ def run_frames(monkeypatch, screens, *, strict=False, with_tables=True):
         return True
 
     backend.send_frame = send_frame
-    agent = LiveAgent(session, backend, None, None, idle_gap_s=0.5, elements=store, strict=strict)
+    agent = LiveAgent(session, backend, None, None, idle_gap_s=0.5, elements=store, strict=strict, known=known)
     monkeypatch.setattr("freefall.live.agent.asyncio", SimpleNamespace(sleep=sleep))
     monkeypatch.setattr("freefall.live.agent.time", SimpleNamespace(monotonic=lambda: now[0]))
 
@@ -141,7 +142,7 @@ def test_strict_withholds_screens_it_cannot_check(monkeypatch, with_tables):
     assert agent.metrics.frames_withheld == 2 + (not with_tables)
 
 
-def tool_agent(contents, *, strict=False):
+def tool_agent(contents, *, strict=False, known=None):
     store = ElementStore()
     if contents is not None:
         store.put(table(1, **contents))
@@ -150,7 +151,7 @@ def tool_agent(contents, *, strict=False):
     session.ring.newest = lambda: Frame(screen(1), W, H, 0.0, seq=1)
     session.emit = AsyncMock()
     backend = FakeLiveBackend()
-    agent = LiveAgent(session, backend, None, None, elements=store, strict=strict)
+    agent = LiveAgent(session, backend, None, None, elements=store, strict=strict, known=known)
     agent.tool_act = AsyncMock(return_value={"ok": True, "done": ["ran"]})
     agent.tool_find = AsyncMock(return_value={"ok": True, "found": True})
     agent.tool_say = AsyncMock(return_value={"ok": True})
@@ -219,3 +220,46 @@ def test_a_delegated_task_note_reaches_the_live_model_without_values():
     asyncio.run(agent._watch_delegate(1))
     text = backend.send_text.await_args.args[0]
     assert "hanako@example.com" not in text and "[EMAIL_1]" in text
+
+
+# The user's own values (config known_values, salted hashes): an unlabeled name
+# or address the patterns miss.
+MINE = make_entry(["山田太郎", "山田", "東京都港区芝公園4丁目2番8号"], salt=bytes(range(16)))
+OWN_NAME = {"title": "ようこそ 山田 太郎 さん"}
+
+
+@pytest.mark.parametrize("known", [None, parse(MINE)])
+def test_a_screen_with_the_users_own_name_is_withheld_only_with_known_values(monkeypatch, known):
+    sent, agent, _ = run_frames(monkeypatch, [CLEAN, OWN_NAME, CLEAN], known=known)
+    real = [f.seq for f, _ in sent if not black(f)]
+    if known:
+        assert real == [1, 3] and agent.metrics.frames_withheld == 1
+    else:
+        assert real == [1, 2, 3] and agent.metrics.frames_withheld == 0
+
+
+@pytest.mark.parametrize("known", [None, parse(MINE)])
+def test_typing_a_known_value_is_refused_only_with_known_values(known):
+    agent, _ = tool_agent(CLEAN, known=known)
+    result = call(agent, "act", lines=['click @"name field"', 'type "山田 太郎"'])
+    if known:
+        assert not result["ok"] and "KNOWN" in result["error"]
+        assert "山田" not in result["error"]
+        agent.tool_act.assert_not_awaited()
+    else:
+        assert result["ok"]
+
+
+def test_session_passes_config_known_values_to_live():
+    async def run(cfg):
+        s = Session(cfg)
+        s.ring.push(Frame(screen(1), W, H, s.clock.now(), seq=1))
+        await s.live_start()
+        agent = s.live
+        await s.live_stop()
+        return agent.known
+
+    base = dict(provider="fake:scripted", decider="local", grounder="", live_provider="fake:fixture")
+    assert asyncio.run(run(Config(**base))) is None
+    known = asyncio.run(run(Config(**base, known_values=MINE)))
+    assert known and known.find("山田太郎") == [(0, 4)]

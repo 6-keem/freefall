@@ -291,6 +291,7 @@ class LiveAgent:
         speak: bool = False,
         elements=None,
         strict: bool = False,
+        known=None,
     ):
         self.s = session
         self.backend = backend
@@ -346,9 +347,12 @@ class LiveAgent:
         # screen tools are refused. `strict` (local_only or privacy_route
         # set) also withholds frames with no table to check (fail closed);
         # otherwise such frames go as before (the client masks its fields).
+        # `known` (config known_values, a KnownValues) adds the user's own
+        # names and addresses to both the frame check and the typed-value check.
         self.elements = elements
         self.strict = strict
-        self.gate1 = Gate1()
+        self.known = known
+        self.gate1 = Gate1(known)
         self.private: list[str] = []  # kinds on the last checked screen; non-empty while paused
 
     # ---------------------------------------------------------------- lifecycle
@@ -501,7 +505,7 @@ class LiveAgent:
             for line in lines:
                 m = _VERB.match(line) if isinstance(line, str) else None
                 if m and VERB_ALIASES.get(m.group(1).lower(), m.group(1).lower()) == "type":
-                    kinds += [k for k, _, _ in find(line) if k not in kinds]
+                    kinds += [k for k, _, _ in find(line, known=self.known) if k not in kinds]
         if not kinds:
             return None
         self.trace.append({"t": round(self.s.clock.now(), 3), "private_refused": ev.name, "kinds": kinds})
