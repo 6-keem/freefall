@@ -212,6 +212,12 @@ class Config:
     # (screen_redact.py). Frames are not covered. A working-directory config
     # may turn it on, never off.
     redact_screen: str = "off"
+    # True: nothing leaves this computer. The planner, the safety check, the
+    # pointer lane, the grounder, speech-to-text and Live must each run here
+    # (safety/egress.require_local); a hosted one is refused with an error,
+    # never swapped for another. A working-directory config may turn it on,
+    # never off.
+    local_only: bool = False
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
@@ -499,6 +505,8 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
             more = _checked("exclude_bundle_ids", trusted, value)
             value = trusted + [b for b in more if b not in trusted]
         elif name == "redact_screen" and cfg.redact_screen != "off":
+            continue
+        elif name == "local_only" and cfg.local_only:
             continue
         out[key] = value
     return out

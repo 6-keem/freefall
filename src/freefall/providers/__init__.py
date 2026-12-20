@@ -71,6 +71,9 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
         raise ConfigError(why)
     vendor, model = split_spec(spec)
     mod_name = VENDORS[vendor]
+    from ..safety.egress import require_local
+
+    require_local("provider", spec, config)
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:

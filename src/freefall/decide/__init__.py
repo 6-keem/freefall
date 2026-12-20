@@ -49,6 +49,9 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
     mod_name = DECIDERS.get(kind)
     if mod_name is None:
         raise ConfigError(f"unknown decider {kind!r}; known: {', '.join(sorted(DECIDERS))}")
+    from ..safety.egress import require_local
+
+    require_local("decider", spec, config)
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:

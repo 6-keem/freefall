@@ -67,7 +67,9 @@ def get_pointer(spec: str, cfg: Config) -> Pointer | None:
     if not spec or spec.strip().lower() in ("off", "none"):
         return None
     from .. import __version__
+    from ..safety.egress import require_local
 
+    require_local("pointer", spec, cfg)
     return DexterPointer(
         pointer_url(spec, cfg),
         key=cfg.api_key("dexter"),
