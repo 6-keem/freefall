@@ -153,8 +153,10 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         allowed_hosts: list[str] | None = None,
         receipts_dir: str | None = None,
     ) -> dict:
-        """Start a task in `mode`, or in the app's current mode (Background by default; dry-run
-        without the app). Poll freefall_task_status with task_id. Drive needs explicit app consent.
+        """Start a task in `mode`, or in the app's current mode (Background by default). Without the
+        app only mode "dry-run" runs; otherwise the result has final_state "failed", reason
+        "app not attached" and no task_id. Poll freefall_task_status with task_id. Drive needs
+        explicit app consent.
         local_only: true refuses the task unless every model it uses runs on this computer.
         privacy_route: a local planner (e.g. ollama:qwen3-vl:8b) for steps whose screen shows personal information.
         allowed_hosts: host patterns the task may act on (* = one label, e.g. www.example.*.ac.jp).

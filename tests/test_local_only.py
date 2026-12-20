@@ -132,7 +132,9 @@ def test_mcp_run_task_with_local_only_fails_with_a_clear_error(tmp_path, monkeyp
         try:
             await s.create({"modes": ["dry-run"], "mode": "dry-run"})
             with pytest.raises(LocalOnlyError, match="local_only is on"):
-                await s.call("run_task", text="write a summary of the quarterly report", local_only=True)
+                await s.call(
+                    "run_task", text="write a summary of the quarterly report", mode="dry-run", local_only=True
+                )
         finally:
             s.tasks.close()
 

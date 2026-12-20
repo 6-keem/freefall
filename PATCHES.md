@@ -26,6 +26,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 14 | MCP receipts_dir | `freefall_run_task` names the folder for that task's receipt and thumbnails (absolute, inside home or temp, owned by the user, created 0700; never pruned), in place of `FREEFALL_RECEIPTS_DIR`, which the app's brain does not see | none | upstream adds receipts |
 | 15 | allowed_hosts refusals say why | A step refused by allowed_hosts carries its reason (`allowed_hosts: evil.com is not in allowed_hosts`) in the step and its receipt record, so the run's reason names the host too | extends patches 7, 11 | upstream adds both |
 | 16 | freefall_status | MCP tool: `app_attached`, `mode`, `brain_version` and `privacy` (privacy_route, local_only, allowed_hosts_count, mask_personal_fields, redact_screen, log_redacted); no keys, tokens or host patterns | none | upstream adds a status tool |
+| 17 | No app, no simulated done | Without the app attached, MCP `run_task` in any mode but an explicit `dry-run` returns `final_state: "failed"`, reason `app not attached`, and starts nothing (it used to simulate the steps and report done) | none | upstream refuses unattached runs |
 
 ## Settings this branch adds
 
