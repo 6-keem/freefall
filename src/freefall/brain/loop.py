@@ -948,6 +948,7 @@ class Brain:
             verify,
             evidence.consequential(cmd, name),
             reason=res.error or "",
+            at=self._step_wall(timing),
         )
         timing.extra["evidence"] = step
         if step.consequential and self.cfg.receipts_dir:
@@ -958,6 +959,12 @@ class Brain:
                 step.before = f"step-{n}-before.jpg"
                 self._thumbs[step.before] = thumb
                 self._after_pending.append((step, f"step-{n}-after.jpg", frame.seq))
+
+    def _step_wall(self, timing: ActionTiming) -> float | None:
+        """Epoch time the step's event was posted, never before the receipt's start."""
+        if timing.dispatched_t is None:
+            return None
+        return round(max(self.clock.wall(timing.dispatched_t), self._started_wall), 3)
 
     def _take_after(self) -> None:
         """After-pictures for consequential steps, from the newest (masked)

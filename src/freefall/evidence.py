@@ -28,7 +28,10 @@ are deleted after `evidence_retention_days`.
 
 The receipt is one JSON file per task in `<data_dir>/receipts/`: the request
 (private values as labels), the models used per turn and each privacy
-switch, the steps, the state and reason, and token counts. No screenshots
+switch, the steps, the state and reason, and token counts. Each step has
+`at`: epoch seconds when its event was posted to the OS (the moment a key
+was pressed), on the same clock as `started` and `finished`; absent or null
+when unknown. No screenshots
 beyond those thumbnails, no typed values, no accessibility text.
 """
 
@@ -67,6 +70,7 @@ class Step:
     reason: str = ""
     before: str | None = None  # thumbnail file name, next to the receipt
     after: str | None = None
+    at: float | None = None  # epoch seconds (same clock as the receipt's started/finished) the OS event was posted
 
 
 @dataclass
