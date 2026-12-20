@@ -461,6 +461,31 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"privacy_route": 5},
+        {"allowed_hosts": "example.com"},
+        {"receipts_dir": "relative"},
+        {"local_only_keys": [{"keys": "cmd+nokey"}]},
+        {"known_values": [{"salt": "00"}]},
+        {"provider": "openrouter:google/gemini-3.1-flash-lite"},
+    ],
+)
+def test_a_refused_run_task_starts_no_screen_capture(monkeypatch, tmp_path, bad):
+    from freefall.capture.capturer import Capturer
+
+    started = []
+    monkeypatch.setattr(Capturer, "start", lambda self: started.append(self) or self)
+    s = Session(Config(provider="fake:demo", decider="fake", data_dir=str(tmp_path / "d")))
+    try:
+        with pytest.raises(ValueError):
+            asyncio.run(s.call("run_task", text="x", mode="dry-run", **bad))
+        assert s.capture is None and started == []
+    finally:
+        s.tasks.close()
+
+
 def test_confirmation_approval_and_task_events(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     # A background task needs a non-scripted planner (fake: runs in dry-run only),
