@@ -100,6 +100,7 @@ def _config_from_args(args) -> Config:
         # Only ever turns it on: without the flag the config decides.
         "local_only": True if getattr(args, "local_only", False) else None,
         "privacy_route": getattr(args, "privacy_route", None),
+        "allowed_hosts": getattr(args, "allowed_host", None) or None,
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
@@ -1018,6 +1019,7 @@ async def _run_async(args, cfg: Config) -> int:
             frames_per_turn=cfg.frames_per_turn,
             redact_screen=cfg.redact_screen,
             mask_personal_fields=cfg.mask_personal_fields,
+            allowed_hosts=list(cfg.allowed_hosts),
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
@@ -1460,6 +1462,11 @@ PRIVACY_ROUTE_HELP = (
 )
 
 
+ALLOWED_HOST_HELP = (
+    "act only on web sites whose host matches; * is one whole label (www.example.*.ac.jp). Repeat for more"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog="freefall",
@@ -1517,6 +1524,7 @@ def build_parser() -> argparse.ArgumentParser:
         "speech-to-text or Live model with an error instead of using it",
     )
     r.add_argument("--privacy-route", metavar="SPEC", help=PRIVACY_ROUTE_HELP)
+    r.add_argument("--allowed-host", action="append", metavar="PATTERN", help=ALLOWED_HOST_HELP)
     r.set_defaults(func=cmd_run)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
@@ -1594,6 +1602,7 @@ def build_parser() -> argparse.ArgumentParser:
         "speech-to-text or Live model with an error instead of using it",
     )
     serve.add_argument("--privacy-route", metavar="SPEC", help=PRIVACY_ROUTE_HELP)
+    serve.add_argument("--allowed-host", action="append", metavar="PATTERN", help=ALLOWED_HOST_HELP)
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
     speech.add_argument("action", choices=["install", "status", "remove"])

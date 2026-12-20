@@ -58,7 +58,7 @@ public struct AXNode: CustomStringConvertible {
         return arr.map(AXNode.init)
     }
 
-    func node(_ name: String) -> AXNode? {
+    public func node(_ name: String) -> AXNode? {
         guard let v = attr(name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return AXNode(v as! AXUIElement)
     }

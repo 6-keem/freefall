@@ -186,6 +186,10 @@ class BrainConfig:
     # Values of text fields named for personal information (氏名, Email,
     # 생년월일...) never reach a model (personal_fields.py).
     mask_personal_fields: bool = True
+    # Web sites lines may act on (safety/hosts.py): the user's list and the
+    # task's own (MCP allowed_hosts); a line must pass every list that is set.
+    allowed_hosts: list[str] = field(default_factory=list)
+    task_allowed_hosts: list[str] = field(default_factory=list)
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -677,6 +681,23 @@ class Brain:
         if switched or turn == 1:
             found = ", ".join(d.kinds) if d.kinds else "nothing private found"
             self.print(f"privacy route: {route.name} {getattr(route.provider, 'name', '')} ({found}, {d.ms:.1f} ms)")
+
+    def page(self) -> tuple[str | None, str | None]:
+        """(bundle id of the app in front, host of its page) for
+        allowed_hosts; None when unknown. The terminal run cannot tell."""
+        return None, None
+
+    def _host_refusal(self, cmd: Command) -> str | None:
+        from ..safety.hosts import refusal
+
+        lists = [h for h in (self.cfg.allowed_hosts, self.cfg.task_allowed_hosts) if h]
+        if not lists:
+            return None
+        bundle, host = (None, None) if cmd.verb == "open" else self.page()
+        for patterns in lists:
+            if (why := refusal(cmd.verb, cmd.args.get("text"), bundle, host, patterns)) is not None:
+                return why
+        return None
 
     def _for_models(self, table):
         """The element table as a model may read it: no personal field's
@@ -1409,6 +1430,21 @@ class Brain:
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
+            return
+        if cmd.verb in MUTATING and (why := self._host_refusal(cmd)) is not None:
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", why))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            timing.extra["host_refused"] = True
+            self.confirmed.append(f"{cmd.as_written} (refused: {why})")
+            self.feedback.append(f"{cmd.as_written} refused: {why}.")
+            self.print(f"  REFUSED {cmd.as_written}: {why}")
+            self._log("host_refused", verb=cmd.verb, reason=why)
+            self._finish_timing(timing)
+            self.killswitch.trigger(f"allowed_hosts: {why}")
             return
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
             return

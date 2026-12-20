@@ -170,6 +170,9 @@ pub struct ClientState {
     /// The bundle id of the app `frontmost_app` names (macOS), same rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontmost_bundle: Option<String>,
+    /// The host of the page in that app when it is a browser (allowed_hosts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontmost_host: Option<String>,
     pub pointer: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
