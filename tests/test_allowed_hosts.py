@@ -99,7 +99,7 @@ def test_a_line_on_a_page_outside_allowed_hosts_stops_the_task(tmp_path):
         s.tasks.close()
 
 
-def test_the_refusal_runs_nothing_and_says_why():
+def _refused_run(config=None):
     from freefall.act.executor import Executor
     from freefall.act.quartz import DryRunBackend
     from freefall.brain import Brain
@@ -124,9 +124,35 @@ def test_the_refusal_runs_nothing_and_says_why():
         gate=SafetyGate(decider),
         clock=clock,
         killswitch=ks,
-        config=BrainConfig(max_turns=1, verify_done=False, early_done_threshold=None, allowed_hosts=[PATTERN]),
+        config=config
+        or BrainConfig(max_turns=1, verify_done=False, early_done_threshold=None, allowed_hosts=[PATTERN]),
         printer=lambda _: None,
     )
     result = asyncio.run(brain.run("open the entry page"))
     assert backend.posted == [] and result.status != "done"
     assert "evil.com is not in allowed_hosts" in brain.confirmed[0]
+    return brain
+
+
+def test_the_refusal_runs_nothing_and_says_why():
+    _refused_run()
+
+
+def test_the_refused_step_names_the_host_in_the_step_and_the_receipt(tmp_path):
+    import json
+
+    brain = _refused_run(
+        config=BrainConfig(
+            max_turns=1,
+            verify_done=False,
+            early_done_threshold=None,
+            allowed_hosts=[PATTERN],
+            receipts_dir=str(tmp_path / "receipts"),
+            receipt_id="task-3",
+        )
+    )
+    refused = [t for t in brain.timings if t.extra.get("host_refused")]
+    assert refused and "evil.com" in refused[0].extra["refusal"]
+    step = json.loads(open(brain.receipt_path, encoding="utf-8").read())["steps"][0]
+    assert step["ack"] == "refused" and "evil.com is not in allowed_hosts" in step["reason"]
+    assert "evil.com" in brain.outcome.reason

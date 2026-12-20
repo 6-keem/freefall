@@ -767,7 +767,14 @@ class Brain:
             if step is None and t.extra.get("verdict") == "deny":
                 verb = t.command.split(" ", 1)[0]
                 shown = f"{verb} (refused)" if verb == "type" else t.command
-                step = evidence.Step(t.turn, t.index, shown, verb, "refused", reason=str(t.extra.get("error") or ""))
+                step = evidence.Step(
+                    t.turn,
+                    t.index,
+                    shown,
+                    verb,
+                    "refused",
+                    reason=str(t.extra.get("error") or t.extra.get("refusal") or ""),
+                )
             if step is None:
                 continue
             if step.verify == "unchecked" and step.ack == "acked" and step.verb not in ("type", "el_type"):
@@ -1564,6 +1571,7 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             timing.extra["verdict"] = "deny"
             timing.extra["host_refused"] = True
+            timing.extra["refusal"] = f"allowed_hosts: {why}"  # the step's reason (receipt)
             self.confirmed.append(f"{cmd.as_written} (refused: {why})")
             self.feedback.append(f"{cmd.as_written} refused: {why}.")
             self.print(f"  REFUSED {cmd.as_written}: {why}")

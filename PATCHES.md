@@ -24,6 +24,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 12 | log_redacted | Run logs without typed text, prompts, replies or screen text (on by default) | none | upstream redacts run logs |
 | 13 | Personal information in Korean, English and Japanese | Values: Korean registration numbers, phones (010, 02, +82), 우편번호, 여권, 운전면허, 계좌; US SSN, phones, ZIP, passport, DOB formats; My Number, 運転免許, パスポート, 口座, 学籍番号; E.164. New labels `[ID_n]`, `[ACCOUNT_n]` (never typed back). Field labels: 성명, 주민등록번호, 계좌 ..., DOB, SSN, city ..., マイナンバー, 性別, セイ ... (short ones as whole words). Ambiguous numbers need a cue | extends patches 2, 4 and 6 | upstream detects these |
 | 14 | MCP receipts_dir | `freefall_run_task` names the folder for that task's receipt and thumbnails (absolute, inside home or temp, owned by the user, created 0700; never pruned), in place of `FREEFALL_RECEIPTS_DIR`, which the app's brain does not see | none | upstream adds receipts |
+| 15 | allowed_hosts refusals say why | A step refused by allowed_hosts carries its reason (`allowed_hosts: evil.com is not in allowed_hosts`) in the step and its receipt record, so the run's reason names the host too | extends patches 7, 11 | upstream adds both |
 
 ## Settings this branch adds
 
