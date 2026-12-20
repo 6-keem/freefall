@@ -402,9 +402,50 @@ public final class Executor {
     /// the confirmation pill.
     var injected = InjectedInput.shared
 
+    /// Runs `cmd`, then checks typed text: the focused field is read back and
+    /// `observed.typed_match` says "match" or "mismatch", never the value.
+    /// Nothing is added when the field cannot be read (a password field, no
+    /// focus, no Accessibility): the brain records the step as unchecked.
+    ///
     /// `confirmed`: the user said yes to this line (`WireCommand.confirmed`).
     /// Without it, typing into a password field is refused (`secure_field`).
     public func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
+        var out = executeUnchecked(cmd, mapping: mapping, confirmed: confirmed)
+        guard out.ok, mode != .dryRun, mode != .guide, case .type(let text) = cmd,
+              out.observed["typed_match"] == nil else { return out }
+        if let m = readBack(text) { out.observed["typed_match"] = m }
+        return out
+    }
+
+    /// "match" once the focused text field holds `text` (polled up to the
+    /// settle timeout, keys take a moment), "mismatch" when it is readable
+    /// and never does, nil when it cannot be read.
+    /// The focused text field's value in the app keys went to. Replaceable in tests.
+    lazy var readFocusedValue: () -> String? = { [unowned self] in
+        guard let pid = self.targetPID(at: nil) ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
+        else { return nil }
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.1)
+        guard let f = app.focused, f.isText, !f.isSecure else { return nil }
+        return f.value
+    }
+
+    func readBack(_ text: String) -> String? {
+        let want = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !want.isEmpty else { return nil }
+        var readable = false
+        let maxPolls = max(1, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
+        for attempt in 0...maxPolls {
+            if let v = readFocusedValue() {
+                readable = true
+                if v.contains(want) { return "match" }
+            }
+            if attempt < maxPolls { axTypeSleep(10_000) }
+        }
+        return readable ? "mismatch" : nil
+    }
+
+    func executeUnchecked(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -668,6 +709,8 @@ public final class Executor {
     /// Testable seam for `axType`: wraps the AX attributes of one focused text field.
     struct AXTextField {
         var isSecure: Bool
+        /// Named for personal information: its value never goes in `observed`.
+        var isPersonal = false
         var readValue: () -> String?
         var isSettable: (String) -> Bool
         var set: (String, String) -> Bool
@@ -677,6 +720,7 @@ public final class Executor {
 
         init(_ node: AXNode) {
             isSecure = node.isSecure
+            isPersonal = node.isPersonal
             readValue = { node.value }
             isSettable = { node.isSettable($0) }
             set = { node.set($0, $1 as CFString) }
@@ -817,7 +861,8 @@ public final class Executor {
             }
             if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
                 var obs = field.summary()
-                obs["value"] = after
+                if !field.isPersonal { obs["value"] = after }
+                obs["typed_match"] = "match"
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
             }
         }
@@ -831,7 +876,8 @@ public final class Executor {
             }
             if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) {
                 var obs = field.summary()
-                obs["value"] = after
+                if !field.isPersonal { obs["value"] = after }
+                obs["typed_match"] = "match"
                 return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
             }
         }

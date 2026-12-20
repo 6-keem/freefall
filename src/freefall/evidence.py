@@ -1,0 +1,204 @@
+"""Verified outcomes and run receipts: no silent failure, no silent mistake.
+
+Every line that acts gets a step record: the command (typed text replaced by
+its length), whether the app acknowledged it, and how its effect was
+checked:
+
+- ack: `acked` (the app answered ok), `unknown` (sent, no answer: it may
+  have run), `failed` (an error), `refused` (the gate, allowed_hosts or a
+  mode refused it; nothing ran), `simulated` (dry-run).
+- verify: `match` / `mismatch` (typed text read back from the field by the
+  client, which reports only whether it matched, never the value),
+  `changed` (the screen changed after the line), `no_change`, `unchecked`.
+
+A task ends in one of four states, with a reason:
+
+- `done`: the model said done, the final check (step_done) passed, and no
+  step was unknown, mismatched or refused after the last success.
+- `needs_human`: a typed value did not read back, the run ended on a
+  question, or a refused line was the last thing it tried.
+- `unknown`: an action was never acknowledged, or done was not verified.
+- `failed`: an error, a stop, a timeout or the turn limit; a model or
+  provider error is named.
+
+Consequential steps (send, submit, Return in a field, opening a link) keep a
+small before and after picture taken from the masked frame (gate 2,
+privacy_route.mask_frame), next to the receipt on this computer only. They
+are deleted after `evidence_retention_days`.
+
+The receipt is one JSON file per task in `<data_dir>/receipts/`: the request
+(private values as labels), the models used per turn and each privacy
+switch, the steps, the state and reason, and token counts. No screenshots
+beyond those thumbnails, no typed values, no accessibility text.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from .commands import Command
+
+STATES = ("done", "needs_human", "unknown", "failed")
+# Labels on elements that send, submit or apply (English, Japanese, Korean).
+SUBMIT_WORDS = re.compile(
+    r"send|submit|apply|confirm|purchase|pay|post|register|sign up|送信|応募|確定|登録|提出|購入|申し込|申込|エントリー|"
+    r"전송|제출|확인|지원|등록|구매",
+    re.I,
+)
+
+
+@dataclass
+class Step:
+    turn: int
+    index: int
+    command: str  # as written, typed text replaced by its length
+    verb: str
+    ack: str = "unchecked"
+    verify: str = "unchecked"
+    consequential: bool = False
+    reason: str = ""
+    before: str | None = None  # thumbnail file name, next to the receipt
+    after: str | None = None
+
+
+@dataclass
+class Outcome:
+    state: str
+    reason: str
+
+
+def describe(cmd: Command) -> str:
+    """The command as a receipt shows it: no typed value."""
+    if cmd.verb in ("type", "el_type"):
+        n = len(cmd.args.get("text", ""))
+        target = f" #{cmd.args['el']}" if cmd.verb == "el_type" and "el" in cmd.args else ""
+        return f"type{target} ({n} characters)"
+    return cmd.as_written
+
+
+def consequential(cmd: Command, name: str = "") -> bool:
+    """A line whose effect is hard to take back: a submit or send, Return,
+    or opening a link."""
+    if cmd.verb == "open":
+        return "://" in cmd.args.get("text", "")
+    if cmd.verb == "press":
+        keys = [str(k).lower() for k in cmd.args.get("keys", [])]
+        return any(k in ("return", "enter") for k in keys)
+    if cmd.verb in ("click", "double", "el_click", "el_press"):
+        return bool(name and SUBMIT_WORDS.search(name))
+    return False
+
+
+def outcome(status: str, summary: str, error: str | None, verified_p: float | None, steps: list[Step], *,
+            failed_model: str = "", dry_run: bool = False) -> Outcome:  # fmt: skip
+    """The task's state from the run's status and its steps."""
+    if any(s.verify == "mismatch" for s in steps):
+        return Outcome("needs_human", "a typed value did not read back from its field")
+    unknown = [s for s in steps if s.ack == "unknown"]
+    if status == "error":
+        model = f" ({failed_model})" if failed_model else ""
+        return Outcome("failed", f"model or provider error{model}: {error or summary or 'unknown error'}")
+    if status == "asked":
+        return Outcome("needs_human", summary or "the run ended on a question for the user")
+    if unknown:
+        return Outcome("unknown", f"{unknown[-1].command}: sent, the app did not acknowledge it (it may have run)")
+    if status != "done":
+        return Outcome("failed", f"{status}: {summary or error or 'not finished'}")
+    acting = [s for s in steps if s.ack != "simulated" or dry_run]
+    if acting and acting[-1].ack in ("refused", "failed"):
+        return Outcome(
+            "needs_human", f"the last action was {acting[-1].ack}: {acting[-1].reason or acting[-1].command}"
+        )
+    if verified_p is None:
+        return Outcome("unknown", "done was not checked against the screen")
+    return Outcome("done", summary or "done, verified")
+
+
+def thumbnail(jpeg: bytes, edge: int = 320) -> bytes | None:
+    try:
+        from PIL import Image
+
+        img = Image.open(BytesIO(jpeg)).convert("RGB")
+        img.thumbnail((edge, edge))
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=70)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+@dataclass
+class Receipt:
+    task_id: str
+    request: str
+    started: float = field(default_factory=time.time)
+    finished: float | None = None
+    state: str = "unknown"
+    reason: str = ""
+    status: str = ""
+    turns: list[dict[str, Any]] = field(default_factory=list)  # turn, route, provider, tokens
+    steps: list[Step] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["version"] = 1
+        return d
+
+
+def receipts_dir(data_dir: str) -> str:
+    """Where receipts go: FREEFALL_RECEIPTS_DIR, else <data_dir>/receipts."""
+    return os.environ.get("FREEFALL_RECEIPTS_DIR") or str(Path(data_dir).expanduser() / "receipts")
+
+
+def safe_id(task_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", task_id)[:80] or "task"
+
+
+def write(directory: str | Path, receipt: Receipt, thumbs: dict[str, bytes], retention_days: float = 7) -> Path:
+    """Write the receipt and its thumbnails (owner-only), then delete
+    evidence older than `retention_days`. Returns the receipt's path."""
+    d = Path(directory)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = safe_id(receipt.task_id)
+    if thumbs:
+        folder = d / name
+        folder.mkdir(mode=0o700, exist_ok=True)
+        for fname, data in thumbs.items():
+            _write_private(folder / fname, data)
+    path = d / f"{name}.json"
+    _write_private(path, json.dumps(receipt.to_dict(), ensure_ascii=False, indent=1).encode("utf-8"))
+    prune(d, retention_days)
+    return path
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
+
+def prune(directory: Path, retention_days: float, now: float | None = None) -> int:
+    """Delete thumbnails and receipts older than `retention_days`."""
+    if retention_days <= 0:
+        return 0
+    cutoff = (now or time.time()) - retention_days * 86400
+    n = 0
+    for p in sorted(directory.glob("**/*"), reverse=True):
+        try:
+            if p.is_file() and p.suffix in (".jpg", ".json") and p.stat().st_mtime < cutoff:
+                p.unlink()
+                n += 1
+            elif p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+        except OSError:
+            continue
+    return n

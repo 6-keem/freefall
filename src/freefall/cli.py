@@ -991,6 +991,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
+    from .evidence import receipts_dir
     from .privacy_route import make_router
 
     brain = Brain(
@@ -1020,6 +1021,8 @@ async def _run_async(args, cfg: Config) -> int:
             redact_screen=cfg.redact_screen,
             mask_personal_fields=cfg.mask_personal_fields,
             allowed_hosts=list(cfg.allowed_hosts),
+            receipts_dir=receipts_dir(cfg.data_dir) if cfg.receipts else "",
+            evidence_retention_days=cfg.evidence_retention_days,
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
