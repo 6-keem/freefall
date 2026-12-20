@@ -13,16 +13,17 @@ import Testing
     /// Renders `u` and returns (frames, sample rate, peak 0...1).
     static func render(_ u: AVSpeechUtterance, to path: String?) async -> (frames: Int, rate: Double, peak: Float) {
         let synth = AVSpeechSynthesizer()
+        let end = End()
+        synth.delegate = end
         var frames = 0, rate = 0.0
         var peak: Float = 0
         var file: AVAudioFile?
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            var finished = false
+            end.done = done
             synth.write(u) { buffer in
-                guard !finished else { return }
+                guard !end.finished else { return }
                 guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
-                    finished = true  // an empty buffer marks the end
-                    done.resume()
+                    end.finish()  // an empty buffer marks the end
                     return
                 }
                 frames += Int(pcm.frameLength)
@@ -41,7 +42,23 @@ import Testing
                 }
             }
         }
+        withExtendedLifetime(synth) {}
         return (frames, rate, peak)
+    }
+
+    /// Resumes once, on whichever end comes first: the empty buffer, or the
+    /// delegate's finish or cancel. Some macOS versions never send the empty
+    /// buffer, only the delegate call. All of it arrives on the main thread.
+    final class End: NSObject, AVSpeechSynthesizerDelegate {
+        var done: CheckedContinuation<Void, Never>?
+        private(set) var finished = false
+        func finish() {
+            guard !finished else { return }
+            finished = true
+            done?.resume()
+        }
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { finish() }
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { finish() }
     }
 
     @Test func onDeviceVoiceRendersTheReply() async throws {
