@@ -1037,6 +1037,7 @@ class Session:
                 max_tokens=cfg.max_tokens,
                 frames_per_turn=cfg.frames_per_turn,
                 redact_screen=cfg.redact_screen,
+                mask_personal_fields=cfg.mask_personal_fields,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,

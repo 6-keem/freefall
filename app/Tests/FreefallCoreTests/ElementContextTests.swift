@@ -47,4 +47,20 @@ import Testing
         let bare = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "OK"), focusContext: " ")
         #expect(bare.ax_focus?.context == nil)
     }
+    @Test func personalInformationFieldsByTheirNames() {
+        let was = ElementContext.maskPersonalFields
+        defer { ElementContext.maskPersonalFields = was }
+        ElementContext.maskPersonalFields = true
+        for name in ["氏名", "フリガナ（姓）", "郵便番号", "携帯電話番号", "メールアドレス", "生年月日", "大学名",
+                     "Email address", "user_phone", "Date of birth", "ZIP", "이름", "생년월일"] {
+            #expect(ElementContext.isPersonal(role: "AXTextField", subrole: "", names: [name]), "\(name)")
+        }
+        #expect(ElementContext.isPersonal(role: "AXTextArea", subrole: "", names: ["", "", "住所"]))
+        #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "", names: ["Subject", "志望動機"]))
+        #expect(!ElementContext.isPersonal(role: "AXButton", subrole: "", names: ["Email"]))
+        #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "AXSearchField", names: ["Search by name"]))
+        #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "", names: []))
+        ElementContext.maskPersonalFields = false
+        #expect(!ElementContext.isPersonal(role: "AXTextField", subrole: "", names: ["氏名"]))
+    }
 }

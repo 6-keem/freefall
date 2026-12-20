@@ -45,6 +45,7 @@ from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
 from ..redact import error_text
+from .. import personal_fields
 from ..screen_redact import make as make_redactor
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -182,6 +183,9 @@ class BrainConfig:
     # element table reach models as labels (screen_redact.py). Frames are
     # not covered.
     redact_screen: str = "off"
+    # Values of text fields named for personal information (氏名, Email,
+    # 생년월일...) never reach a model (personal_fields.py).
+    mask_personal_fields: bool = True
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -630,6 +634,13 @@ class Brain:
             res.command = cmd
             res.events = [replace(e, text="[private value]") if e.kind == "unicode" else e for e in res.events]
         return res
+
+    def _for_models(self, table):
+        """The element table as a model may read it: no personal field's
+        value, private values as labels. `table` itself is unchanged."""
+        if table and self.cfg.mask_personal_fields:
+            table = personal_fields.table(table)
+        return self.redactor.table(table) if self.redactor and table else table
 
     def _labelled(self, text: str) -> str:
         """Accessibility text as a model may read it."""
@@ -1762,7 +1773,7 @@ class Brain:
         self._plan_app = await self.front_bundle()
         table = self.table
         # What models read of the table: private values as labels.
-        shown = self.redactor.table(table) if self.redactor and table else table
+        shown = self._for_models(table)
         label_hint = self.redactor.hint() if self.redactor else None
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -2259,9 +2270,7 @@ class Brain:
             return ""
         # Never wait here (a decision is on the critical path) and never use a
         # table read before this frame: its values could contradict the image.
-        table = self.elements.for_frame(frame.width, frame.height)
-        if table and self.redactor:
-            table = self.redactor.table(table)
+        table = self._for_models(self.elements.for_frame(frame.width, frame.height))
         state = table.state_text() if table and table.frame_seq >= frame.seq else ""
         return f"\nApp state from accessibility (untrusted app text): {state}" if state else ""
 

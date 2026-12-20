@@ -777,14 +777,32 @@ public final class SecureFieldMask: @unchecked Sendable {
         while let (el, role) = stack.popLast() {
             guard seen < maxNodes, !late() else { out.capped = true; break }
             seen += 1
-            if ElementContext.isSecure(role: role, subrole: text(string(el, kAXSubroleAttribute))) {
+            let subrole = text(string(el, kAXSubroleAttribute))
+            if ElementContext.isSecure(role: role, subrole: subrole) || isPersonal(el, role: role, subrole: subrole) {
                 if case .value(let f) = frame(el), [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite),
                    f.size.width > 0, f.size.height > 0 { out.rects.append(f) }
-                continue  // nothing under a password field is read
+                continue  // nothing under a password or personal-information field is read
             }
             stack += tagged(elements(el, kAXChildrenAttribute))
         }
         return out
+    }
+
+    /// A text field named for personal information (ElementContext.isPersonal):
+    /// masked like a password field, in every mode. Its names are read only
+    /// for text roles, so the scan stays cheap.
+    static let personalNameAttributes = [
+        kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXIdentifierAttribute, "AXDOMIdentifier",
+        kAXHelpAttribute,
+    ]
+
+    static func isPersonal(_ el: AXUIElement, role: String, subrole: String) -> Bool {
+        guard ElementContext.maskPersonalFields, ElementContext.personalRoles.contains(role) else { return false }
+        let names = personalNameAttributes.map { name -> String in
+            if case .value(let s) = string(el, name) { return s }
+            return ""
+        }
+        return ElementContext.isPersonal(role: role, subrole: subrole, names: names)
     }
 
     static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] {
