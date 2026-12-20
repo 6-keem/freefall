@@ -83,6 +83,7 @@ CONFIG_PATHS = [
 CWD_CONFIG_UNTRUSTED = frozenset(
     {
         "base_urls",
+        "local_networks",
         "keys",
         "key_envs",
         "decider",
@@ -151,7 +152,13 @@ def ws_proxy(url: str) -> bool | None:
     return None if _is_loopback(urlsplit(url).hostname) else True
 
 
-def check_base_url(vendor: str, url: str) -> None:
+def _default_networks() -> list[str]:
+    from .safety.lan import DEFAULT_LOCAL_NETWORKS
+
+    return list(DEFAULT_LOCAL_NETWORKS)
+
+
+def check_base_url(vendor: str, url: str, local_networks: list[str] | None = None) -> None:
     """Raise ValueError for a provider URL that would leak keys or screenshots.
 
     Keys and frames go to this URL. Credentials in the URL end up in logs, and
@@ -170,6 +177,13 @@ def check_base_url(vendor: str, url: str) -> None:
         raise ValueError(f"base URL for {vendor!r} must be an http:// or https:// URL")
     cleartext_ok = os.environ.get("FREEFALL_ALLOW_CLEARTEXT_BASE_URL") == "1"
     if parts.scheme == "http" and not _is_loopback(host) and not cleartext_ok:
+        from .safety.lan import host_is_local, note_cleartext
+
+        # A server on the user's own network (local_networks): their choice,
+        # said once.
+        if host_is_local(host, local_networks):
+            note_cleartext(host)
+            return
         raise ValueError(
             f"base URL for {vendor!r} uses cleartext http:// to {host!r}, which would send keys and screenshots "
             "unencrypted; use https://, an SSH tunnel to a local port, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1"
@@ -223,6 +237,11 @@ class Config:
     # blacks them out of frames. A working-directory config may turn it on,
     # never off.
     mask_personal_fields: bool = True
+    # Address ranges that count as this computer's own network: a model
+    # server there is "local" for local_only and keep_local, and may be
+    # reached over plain http (safety/lan.py). Every address a name resolves
+    # to must be in one. Default: loopback, RFC 1918, link-local, IPv6 ULA.
+    local_networks: list[str] = field(default_factory=_default_networks)
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
@@ -341,7 +360,7 @@ class Config:
     def base_url(self, vendor: str) -> str:
         url = self.base_url_unchecked(vendor)
         if url:
-            check_base_url(vendor, url)
+            check_base_url(vendor, url, self.local_networks)
         return url
 
     def base_url_unchecked(self, vendor: str) -> str:
@@ -641,6 +660,12 @@ def load_config(
             "(check FREEFALL_REDACT_SCREEN or the config file)"
         )
     cfg.redact_screen = redact_screen
+    from .safety.lan import networks
+
+    try:
+        networks(cfg.local_networks)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
     # public #1220: a planner on this computer keeps the safety check and
     # speech-to-text on it too, unless the user named a hosted one.
     from .safety.egress import keep_local

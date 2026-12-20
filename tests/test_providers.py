@@ -343,7 +343,8 @@ def test_base_urls_refuse_credentials_and_remote_cleartext(monkeypatch):
     with pytest.raises(ValueError) as e:
         cfg.base_url("x")
     assert "s3cret" not in str(e.value)
-    for url in ("http://192.168.1.10:11434/v1", "ftp://example.com", "https://example.com:notaport"):
+    # http:// to the user's own network is allowed (local_networks, safety/lan.py); to a public host it is not.
+    for url in ("http://93.184.216.34:11434/v1", "ftp://example.com", "https://example.com:notaport"):
         cfg.base_urls["x"] = url
         with pytest.raises(ValueError):
             cfg.base_url("x")

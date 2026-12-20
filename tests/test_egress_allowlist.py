@@ -60,7 +60,12 @@ def test_a_cloud_backend_the_user_did_not_configure_is_refused(kind, spec):
 
 
 def test_a_self_hosted_server_off_this_computer_is_not_local():
-    cfg = _cfg(base_urls={**Config().base_urls, "ollama": "http://10.0.0.5:11434/v1"})
+    # A public address (a private one is local: local_networks, safety/lan.py).
+    cfg = _cfg(base_urls={**Config().base_urls, "ollama": "https://93.184.216.34:11434/v1"})
+    with pytest.raises(ValueError, match="not allowed"):
+        egress.check("provider", "ollama:llama3", cfg)
+    cfg.local_networks = ["127.0.0.0/8"]
+    cfg.base_urls["ollama"] = "https://10.0.0.5:11434/v1"
     with pytest.raises(ValueError, match="not allowed"):
         egress.check("provider", "ollama:llama3", cfg)
     cfg.base_urls["nemotron"] = "https://decide.example.com/v1"

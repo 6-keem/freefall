@@ -55,6 +55,8 @@ def client(base_url: str = "") -> httpx.AsyncClient:
             timeout=timeout_for(base_url),
             headers={"user-agent": USER_AGENT},
             trust_env=not _is_loopback(httpx.URL(base_url).host),
+            # Never: a local server must not pass a request on to another host.
+            follow_redirects=False,
         )
         _clients[base_url] = (loop, c)
     else:
