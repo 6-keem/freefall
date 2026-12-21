@@ -114,9 +114,15 @@ CASE_S = 10.0
 STALL_S = 120.0
 
 
-def _sweep(say) -> None:
+# The full sweep is about 6,300 timed cases (several minutes alone), so it is
+# split over WORKERS children, each taking every WORKERS-th prefix: the same
+# cases, a quarter of the wall time. Each reports its own progress and stall.
+WORKERS = 4
+
+
+def _sweep(say, part: int = 0, parts: int = 1) -> None:
     say("ready")
-    for prefix in DATA["prefixes"]:
+    for prefix in DATA["prefixes"][part::parts]:
         for unit in DATA["units"]:
             for name, check in CHECKS.items():
                 label = f"{name} {prefix!a} + {unit!a}"
@@ -149,50 +155,67 @@ def _sweep(say) -> None:
 # itself (CASE_S, STALL_S above), so the run's 2 minute limit does not fit it.
 @pytest.mark.timeout_s(900)
 def test_every_deny_pattern_stays_linear_on_adversarial_repeats():
-    child = subprocess.Popen(
-        [sys.executable, __file__],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-    )
+    children = [
+        subprocess.Popen(
+            [sys.executable, __file__, str(part), str(WORKERS)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        for part in range(WORKERS)
+    ]
     lines: queue.Queue = queue.Queue()
 
-    def read() -> None:
+    def read(part: int, child: subprocess.Popen) -> None:
         for line in child.stdout:
-            lines.put(line)
-        lines.put(None)  # end of output: the child exited
+            lines.put((part, line))
+        lines.put((part, None))  # end of output: the child exited
 
-    threading.Thread(target=read, daemon=True).start()
-    slow, other, current, ready, finished = [], [], "start", False, False
+    for part, child in enumerate(children):
+        threading.Thread(target=read, args=(part, child), daemon=True).start()
+    slow, other = [], []
+    current = ["start"] * WORKERS
+    ready = [False] * WORKERS
+    finished = [False] * WORKERS  # done, or its output ended
+    clean = [False] * WORKERS  # said "done"
     try:
-        while not finished:
+        while not all(finished):
             try:
-                line = lines.get(timeout=STALL_S if ready else STARTUP_S)
+                part, line = lines.get(timeout=STALL_S if all(ready) else STARTUP_S)
             except queue.Empty:
-                wait = f"no answer in {STALL_S:.0f} s (exponential)" if ready else f"not ready in {STARTUP_S:.0f} s"
-                slow.append(f"{current}: {wait}")
+                for part in range(WORKERS):
+                    if finished[part]:
+                        continue
+                    wait = (
+                        f"no answer in {STALL_S:.0f} s (exponential)"
+                        if ready[part]
+                        else f"not ready in {STARTUP_S:.0f} s"
+                    )
+                    slow.append(f"{current[part]}: {wait}")
                 break
             if line is None:
-                break
+                finished[part] = True
+                continue
             line = line.rstrip("\n")
             if line == "ready":
-                ready = True
+                ready[part] = True
             elif line.startswith("case "):
-                current = line[5:]
+                current[part] = line[5:]
             elif line.startswith("slow "):
                 slow.append(line[5:])
             elif line == "done":
-                finished = True
+                clean[part] = finished[part] = True
             else:
                 other.append(line)
     finally:
-        child.kill()
-        child.wait()
+        for child in children:
+            child.kill()
+            child.wait()
     output = "\n".join(other[-30:])
-    assert finished or slow, f"the sweep stopped at {current} (exit {child.returncode}):\n{output}"
+    assert all(clean) or slow, f"the sweep stopped at {current} (exit {[c.returncode for c in children]}):\n{output}"
     assert not slow, "\n".join(slow)
 
 
@@ -207,4 +230,5 @@ def test_the_growth_check_still_catches_a_quadratic_search():
 
 
 if __name__ == "__main__":
-    _sweep(lambda line: print(line, flush=True))
+    args = [int(a) for a in sys.argv[1:3]] or [0, 1]
+    _sweep(lambda line: print(line, flush=True), *args)
