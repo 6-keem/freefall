@@ -15,7 +15,9 @@ Order of checks:
    without a prompt.
 4. Floor: a target element whose own name is a risky word (button "Delete
    selected", "Send", "Submit", "Pay") asks even on a low score, since the
-   decider's score for the same press varies from call to call. The brain
+   decider's score for the same press varies from call to call. So does a
+   Japanese or Korean name that books, applies, registers, confirms,
+   withdraws or cancels (予約する, 応募, 신청하기: decide/commits.py). The brain
    passes what the action lands on (`targets`): the table element under a
    pixel click, a drop or the pointer for hold/release mouse, and the
    focused element for Space and Return. A button in a dialog whose text is
@@ -74,6 +76,7 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
+from ..decide.commits import commits, commits_text, confirms_cancel
 from ..decide.local import (
     BACKS_OUT,
     LocalDecider,
@@ -2074,16 +2077,29 @@ class SafetyGate:
         help "Move to Trash", a Submit button); or a button in a dialog whose
         title or text is risky (OK under "Delete Report 12?"), unless the
         button backs out (Cancel, No)."""
-        if under and risky(under):
+        if under and (risky(under) or (not targets and commits(under))):
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
             if any(risky(n) for n in names):
                 return f"target is {element_describe(el)}"
+            # A text field named "予約者名" or "登録番号" is filled in, not
+            # pressed; Return in it is checked apart (return_may_send).
+            field = str(el.get("role") or "") in TEXT_INPUT_ROLES
+            if not field and any(commits(n) for n in names):
+                return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
-            if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
+            asks = dialog and (risky(dialog) or (not field and commits_text(dialog)))
+            if asks and (not BACKS_OUT.match(element_name(el)) or confirms_cancel(element_name(el), dialog)):
                 return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
         return ""
+
+    def _unseen_press(self, cmd: Command, under: str, targets: Sequence[dict], held: Iterable[str]) -> bool:
+        """A click, or a mouse button going down or up, on nothing the gate can name."""
+        mouse = cmd.args.get("key") == "mouse" or (cmd.args.get("key") == "all" and self.mouse_held(held))
+        if cmd.verb not in ("click", "double", "drag", "el_press") and not (cmd.verb in ("hold", "release") and mouse):
+            return False
+        return not under and not any(element_names(el) for el in self._elements(cmd, targets))
 
     @staticmethod
     def fast_field(el: object) -> bool:
@@ -2281,6 +2297,13 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+            if not floor and self._unseen_press(cmd, under, targets, held) and commits_text(task or context):
+                # The offline check cannot see a pixel target, or an unnamed
+                # one: in a task that books or applies it may be the button
+                # that does (like a send task's clicks). A decider that saw
+                # the screenshot has scored it.
+                if backend.startswith("local") or getattr(self.decider, "text_only", False):
+                    floor = "the target is unnamed and the task commits to something"
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
