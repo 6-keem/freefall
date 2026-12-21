@@ -60,6 +60,10 @@ SUBMIT_WORDS = re.compile(
 )
 
 
+# Lines whose effect must show on screen for the task to count as done.
+SCREEN_VERBS = ("click", "double", "el_click", "el_press", "scroll")
+
+
 @dataclass
 class Step:
     turn: int
@@ -123,6 +127,12 @@ def outcome(status: str, summary: str, error: str | None, verified_p: float | No
         return Outcome(
             "needs_human", f"the last action was {acting[-1].ack}: {acting[-1].reason or acting[-1].command}"
         )
+    last = acting[-1] if acting else None
+    if last and last.verb in SCREEN_VERBS and last.ack == "acked" and last.verify == "no_change":
+        # A click or scroll the app acknowledged, with nothing on screen
+        # changing after it: background clicks into a browser page can be
+        # posted and acknowledged without reaching the page.
+        return Outcome("unknown", f"{last.command}: sent, but nothing on screen changed (not confirmed)")
     if verified_p is None:
         return Outcome("unknown", "done was not checked against the screen")
     return Outcome("done", summary or "done, verified")
