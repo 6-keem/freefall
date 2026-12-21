@@ -223,4 +223,11 @@ import Testing
         let image = DrawShots.render(view, size: CGSize(width: 600, height: 400), scale: 1)
         #expect(image != nil && image!.width == 600)
     }
+
+    @Test func drawingsNeverTakeFreefallsOwnClicks() {
+        // A drawing under the point takes the user's click, not the executor's.
+        #expect(DrawInteraction.takesClicks(hit: true, posting: false))
+        #expect(!DrawInteraction.takesClicks(hit: true, posting: true))
+        #expect(!DrawInteraction.takesClicks(hit: false, posting: false))
+    }
 }

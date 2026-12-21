@@ -147,6 +147,12 @@ enum DrawHit: Equatable {
     }
 }
 
+enum DrawInteraction {
+    /// Whether the drawing layer takes mouse events at the pointer: only when
+    /// a drawing is under it and Freefall is not posting input itself.
+    static func takesClicks(hit: Bool, posting: Bool) -> Bool { hit && !posting }
+}
+
 enum DrawHitTest {
     /// Topmost first. Cards take the whole card; shapes only their outline
     /// (a 12 pt band), label, badge or close button, so the inside of a box
@@ -310,7 +316,9 @@ public final class DrawOverlayController {
                                                         time: t, bounds: bounds(for:))
         let hover: String? = { if case .shape(let i)? = hit { return i }; if case .close(let i)? = hit { return i }; return nil }()
         if hover != store.hover { store.hover = hover }
-        let interactive = hit != nil
+        // The executor's own clicks go to the app: a drawing outline under the
+        // point must not take them and be dismissed in their place.
+        let interactive = DrawInteraction.takesClicks(hit: hit != nil, posting: InjectedInput.shared.posting)
         for p in panels {
             let on = interactive && OverlayGeometry.frame(of: p.display).contains(pointer)
             if p.ignoresMouseEvents == on { p.ignoresMouseEvents = !on }
@@ -321,7 +329,7 @@ public final class DrawOverlayController {
             rects.append(DrawMetrics.closeRect(for: it))
             rects += DrawHitTest.solids(it, bounds: bounds(for: it.place.anchor))
         }
-        OwnWindows.setTakingClicks(rects, source: "drawings")
+        OwnWindows.setTakingClicks(interactive ? rects : [], source: "drawings")
         if t - lastTrack > 0.125, items.contains(where: { $0.window != nil || $0.onElement }) {
             lastTrack = t
             track()
@@ -335,6 +343,7 @@ public final class DrawOverlayController {
         guard e.type == .leftMouseDown || e.type == .rightMouseDown || (e.type == .leftMouseDown && e.modifierFlags.contains(.control)) else {
             return false
         }
+        if InjectedInput.isOurs(e.cgEvent) { return false }
         let p = Displays.pointer
         guard let hit = DrawHitTest.hit(p, items: store.items, cards: store.cardFrames, hover: store.hover, time: store.now,
                                         bounds: bounds(for:)) else { return false }

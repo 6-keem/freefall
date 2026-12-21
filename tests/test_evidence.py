@@ -40,6 +40,11 @@ def step(ack="acked", verify="changed", **kw):
         ("done", 0.9, [step(ack="unknown")], None, "unknown"),  # ack missing
         ("stopped", None, [step(ack="unknown")], None, "unknown"),
         ("done", 0.9, [S(1, 1, "type (5 characters)", "type", "acked", "mismatch")], None, "needs_human"),
+        ("done", 0.9, [step(verify="no_change")], None, "unknown"),  # the click did nothing visible
+        ("done", 0.9, [step(verify="no_change"), step()], None, "done"),  # a later step did change the screen
+        ("done", 0.9, [step(verify="unchecked")], None, "done"),
+        ("done", 0.9, [S(1, 1, "scroll down", "scroll", "acked", "no_change")], None, "unknown"),
+        ("done", 0.9, [S(1, 1, "type (5 characters)", "type", "acked", "no_change")], None, "done"),
         ("done", 0.9, [step(), step(ack="refused")], None, "needs_human"),  # never done after a refusal
         ("asked", None, [], None, "needs_human"),
         ("error", None, [], "HTTP 401", "failed"),
