@@ -57,7 +57,9 @@ release_base() {
 
 # fetch <url> <file>: HTTPS only (file:// for a local mirror), redirects HTTPS only.
 fetch() {
-  curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$2" "$1" \
+  # Some curl builds (8.14 on macOS) exit 0 after --retry on a missing file:// path,
+  # so a missing output counts as a failed download too.
+  { curl -fsSL --proto '=https,file' --proto-redir '=https' --retry 2 -o "$2" "$1" && [ -f "$2" ]; } \
     || fail "could not download $1 (is there a release with this file yet?)"
 }
 
