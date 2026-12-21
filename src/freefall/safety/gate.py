@@ -1658,6 +1658,36 @@ def _tab_then_press(text: str) -> bool:
     return i >= 0 and (" " in text[i:] or has_line_break(text[i:]))
 
 
+# Terminal apps (macOS bundle ids, lowercase): text typed there is a command.
+TERMINAL_APPS = frozenset(
+    {
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "com.mitchellh.ghostty",
+    }
+)
+# One word of a name, address or sentence: letters, marks and digits of any
+# script, with a dot, hyphen, apostrophe or comma inside. Nothing a shell reads
+# as an option, path, pipe or redirect.
+_PLAIN_WORD = re.compile(r"[\w][\w.,'\u2019-]*")
+PLAIN_TEXT_MAX = 120
+
+
+def plain_words(text: str) -> bool:
+    """Text of plain words with single half-width spaces between them (a full
+    name, an address, a short sentence): no line break or control character,
+    no space at either end, no word that starts with a hyphen."""
+    if not text or len(text) > PLAIN_TEXT_MAX or " " not in text:
+        return False
+    words = text.split(" ")
+    return all(w and _PLAIN_WORD.fullmatch(w) and not w.startswith("-") and not w.endswith("-") for w in words)
+
+
 # The line typed since the last Return. A command typed in pieces (`type
 # "freefall run "`, `type "--live --yes-live"`, `press return`) passes each
 # piece's check, so the Return that runs it checks the whole line again against
@@ -2364,6 +2394,7 @@ class SafetyGate:
         allow_fast: bool = True,
         app: str | None = None,
         task: str = "",
+        after_click: bool = False,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -2389,7 +2420,22 @@ class SafetyGate:
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
-                floor = "the focused element is unknown"
+                # Plain words typed right after a click, in an app that is
+                # known and is no terminal, go into the field the click
+                # opened (a web field the element table does not list). A
+                # space there is no press: the click, not the table, named
+                # the field. Space or Return as a key, a line break, Tab and
+                # command-like text still ask.
+                typed_in_field = (
+                    after_click
+                    and cmd.verb == "type"
+                    and self.platform == "macos"
+                    and bool(app)
+                    and app.lower() not in TERMINAL_APPS
+                    and plain_words(cmd.args["text"])
+                )
+                if not typed_in_field:
+                    floor = "the focused element is unknown"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
