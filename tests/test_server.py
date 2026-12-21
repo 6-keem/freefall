@@ -489,8 +489,12 @@ def test_a_refused_run_task_starts_no_screen_capture(monkeypatch, tmp_path, bad)
 def test_a_run_task_refused_after_the_capture_started_stops_it(monkeypatch, tmp_path):
     from freefall.capture.capturer import Capturer
     from freefall.safety.egress import LocalOnlyError
+    from freefall.types import DisplayGeometry
 
     stopped = []
+    # No real screen: a headless or locked machine has no display to pick.
+    monkeypatch.setattr("freefall.capture.displays.pick_display", lambda _: DisplayGeometry(1, 0, 0, 128, 96, 1))
+    monkeypatch.setattr("freefall.capture.backends.make_backend", lambda *_: object())
     monkeypatch.setattr(Capturer, "start", lambda self: self)
     monkeypatch.setattr(Capturer, "stop", lambda self: stopped.append(self))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
