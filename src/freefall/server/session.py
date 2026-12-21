@@ -39,6 +39,7 @@ from ..evidence import receipts_dir, task_receipts_dir
 from ..known_values import parse as known_values_parse
 from ..privacy_route import make_router
 from ..safety import egress, local_keys
+from ..safety.gate import UserWait
 from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
@@ -322,6 +323,8 @@ class Session:
         # and run by a Return in the next is still checked (gate.TypedLine).
         # Unlike held, Paused and Listening keep it: the terminal keeps the line.
         self.typed_line = TypedLine()
+        # The user's answers to confirmations, not counted in a task's max_seconds.
+        self.user_wait = UserWait()
         self.status = "Listening"
         self.fresh_after = None
         self.capture = None
@@ -441,8 +444,11 @@ class Session:
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             await self.emit(kind, **data)
-            async with asyncio.timeout(timeout):
-                return await future
+            # The person answers a confirmation: the wait for it, not the
+            # writes around it, is outside the task's time limit (UserWait).
+            with self.user_wait.waiting(kind == "confirm.request"):
+                async with asyncio.timeout(timeout):
+                    return await future
         except TimeoutError:
             return None
         finally:
@@ -1349,7 +1355,7 @@ class Session:
         try:
             await self.publish_tasks()
             await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
+            async with self.user_wait.limit(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 self.planning = b
                 try:
@@ -1473,7 +1479,7 @@ class Session:
         b = None
         status = "stopped"
         try:
-            async with asyncio.timeout(self.cfg.max_seconds):
+            async with self.user_wait.limit(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel(), local_only=local_only)
                 # Frames held by the app: the newest is from before the hold.
