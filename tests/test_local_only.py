@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from freefall.audio.stt import make_stt
+from freefall.types import DisplayGeometry
 from freefall.config import Config, load_config
 from freefall.decide import get_decider
 from freefall.live import make_backend
@@ -126,6 +127,11 @@ def test_task_local_only_refuses_a_hosted_planner(tmp_path, monkeypatch):
 
 def test_mcp_run_task_with_local_only_fails_with_a_clear_error(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # the refusal comes before the key check
+    # No real screen: a headless or locked machine has no display to pick.
+    monkeypatch.setattr("freefall.capture.displays.pick_display", lambda _: DisplayGeometry(1, 0, 0, 128, 96, 1))
+    monkeypatch.setattr("freefall.capture.backends.make_backend", lambda *_: object())
+    monkeypatch.setattr("freefall.capture.capturer.Capturer.start", lambda self: self)
+    monkeypatch.setattr("freefall.capture.capturer.Capturer.stop", lambda self: None)
 
     async def go():
         s = session(tmp_path, provider="openai:gpt-5.5", decider="local")
