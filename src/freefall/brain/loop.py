@@ -633,6 +633,7 @@ class Brain:
         # `_refocus_due` is set.
         self._refocus_due = False
         self._refocus_target: int | None = None
+        self._blind_click = False  # the last planned click landed on nothing the table names
         self._answered_in: int | None = None
         # The target this line was refocused to; re-read right before the send.
         self._send_to: int | None = None
@@ -1489,7 +1490,17 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        # A click that landed on nothing the table names, then plain typing:
+        # the click opened the field (a web field the table does not list).
+        after_click = self._blind_click and v == "type"
+        if v in ("click", "double"):
+            self._blind_click = "x" in a and not targets
+        elif v != "type" or leaves_field_at(a["text"]) >= 0:
+            self._blind_click = False
+        plan = {"targets": targets, "held": held, "app": app, "screen": screen, "blind": blind}
+        if after_click:
+            plan["after_click"] = True  # only then, so a gate without the keyword is asked as before
+        return plan
 
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it
