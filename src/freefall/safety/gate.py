@@ -1478,6 +1478,22 @@ SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "com
 # and Firefox's placeholder. Compared lowercase.
 ADDRESS_BAR_IDS = frozenset({"web_browser_address_and_search_field", "urlbar-input"})
 ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter address"})
+# The same names in the Japanese and Korean interfaces (Chromium's
+# IDS_ACCNAME_LOCATION; Edge's and Safari's wording is from the product
+# strings, not tested live). These count only as the field's own title or
+# label, never its placeholder, id or help, and never inside a dialog: those
+# are what a web page sets on its own fields, and a page cannot be told from
+# the browser by name alone. Compared after NFKC, lowercase, without spaces.
+ADDRESS_BAR_NAMES_LOCALIZED = frozenset(
+    {
+        "アドレス検索バー",
+        "アドレスと検索バー",
+        "スマート検索フィールド",
+        "주소창및검색창",
+        "주소및검색창",
+        "스마트검색필드",
+    }
+)
 
 
 def presses_return(cmd: Command) -> bool:
@@ -1502,7 +1518,15 @@ def search_or_address_field(el: dict) -> bool:
     ident = el.get("id")
     if isinstance(ident, str) and ident.strip().lower() in ADDRESS_BAR_IDS:
         return True
-    return any(n.lower() in ADDRESS_BAR_NAMES for n in element_names(el))
+    if any(n.lower() in ADDRESS_BAR_NAMES for n in element_names(el)):
+        return True
+    if element_dialog(el):
+        return False
+    own = (el.get("title"), el.get("label"))
+    return any(
+        isinstance(n, str) and "".join(unicodedata.normalize("NFKC", n).lower().split()) in ADDRESS_BAR_NAMES_LOCALIZED
+        for n in own
+    )
 
 
 # Document and editor apps (macOS bundle ids, lowercase), where Return in a
