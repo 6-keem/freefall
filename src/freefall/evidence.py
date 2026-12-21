@@ -48,9 +48,11 @@ from pathlib import Path
 from typing import Any
 
 from .commands import Command
+from .decide.commits import commits
 
 STATES = ("done", "needs_human", "unknown", "failed")
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
+# A wide net; decide/commits.py, the words the gate asks about, adds the rest.
 SUBMIT_WORDS = re.compile(
     r"send|submit|apply|confirm|purchase|pay|post|register|sign up|送信|応募|確定|登録|提出|購入|申し込|申込|エントリー|"
     r"전송|제출|확인|지원|등록|구매",
@@ -97,7 +99,7 @@ def consequential(cmd: Command, name: str = "") -> bool:
         keys = [str(k).lower() for k in cmd.args.get("keys", [])]
         return any(k in ("return", "enter") for k in keys)
     if cmd.verb in ("click", "double", "el_click", "el_press"):
-        return bool(name and SUBMIT_WORDS.search(name))
+        return bool(name and (SUBMIT_WORDS.search(name) or commits(name)))
     return False
 
 
