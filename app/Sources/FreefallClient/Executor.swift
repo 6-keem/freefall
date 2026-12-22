@@ -123,7 +123,8 @@ public final class Executor {
     /// CGWindowListCopyWindowInfo rows (already front to back, all layers):
     /// floating panels, banners, the Dock, menus and popovers count like any
     /// window, so another app's on top of the target blocks the point. Rows
-    /// with alpha 0 are dropped. Freefall's own windows are dropped only when
+    /// with alpha 0 are dropped, and the Window Server's pointer window: it is
+    /// always under the pointer and takes no events. Freefall's own windows are dropped only when
     /// they ignore mouse events (`ownClickThrough`, by window number), and
     /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
     /// global points) go on top as blocking.
@@ -141,8 +142,10 @@ public final class Executor {
             let ownerPID = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             if ownerPID == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
             let layer = (w[kCGWindowLayer as String] as? Int) ?? 0
+            let owner = w[kCGWindowOwnerName as String] as? String
+            if layer == Int(CGWindowLevelForKey(.cursorWindow)), owner == "Window Server" { continue }
             out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: Double(b["Width"] ?? 0), h: Double(b["Height"] ?? 0),
-                                     isTarget: ownerPID == pid && ownerPID != own, owner: w[kCGWindowOwnerName as String] as? String,
+                                     isTarget: ownerPID == pid && ownerPID != own, owner: owner,
                                      bundleID: ownerPID.flatMap(bundleID), layer: layer))
         }
         return out
@@ -169,6 +172,15 @@ public final class Executor {
 
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    /// Brings an app to the front. Through Accessibility too: macOS may ignore
+    /// an activation request from a process that is not the active app.
+    /// Replaceable in tests.
+    public var activateApp: (pid_t) -> Void = { pid in
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        NSRunningApplication(processIdentifier: pid)?.activate()
+    }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -229,6 +241,7 @@ public final class Executor {
     private(set) var keyPID: pid_t?
     static func isKey(_ e: OSEvent) -> Bool { e.kind == .keyDown || e.kind == .keyUp || e.kind == .unicode }
     static let keysOffTarget = "target_not_front: the shared app is not in front; keys would reach another app"
+    static let clickTargetNotFront = "target_not_front: the shared app could not be brought to the front; nothing was clicked"
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// The app owning the on-screen window under a point (fallback when no
     /// window stack is available). Replaceable in tests.
@@ -506,6 +519,15 @@ public final class Executor {
         case .drive:
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
+                // A click on an app that is not in front (Freefall's popover
+                // has focus, say) is spent on activating it: bring the target
+                // forward first, then look at the windows.
+                if planned.contains(where: { $0.kind == .mouseDown }), let target = keyTarget(), frontmostPID() != target.pid {
+                    if targetAlive(target) { activateApp(target.pid) }
+                    guard targetAlive(target), waitFrontmost(target.pid) else {
+                        return ExecOutcome(ok: false, error: Self.clickTargetNotFront, via: "none", planned: planned, cursor: cursor)
+                    }
+                }
                 // HID events land on the frontmost window under the point:
                 // refuse any where that is not the target app's.
                 guard let stack = windowStack() else {

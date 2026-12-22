@@ -402,6 +402,78 @@ import Testing
         #expect(poster.log.allSatisfy { $0.1 == .system })
     }
 
+    /// Private Drive with the shared app's window at (100, 100, 400, 300),
+    /// and a click in the middle of it. Nothing real is activated or posted.
+    func clickFixture(front: @escaping () -> pid_t?) -> (Executor, RecordingPoster, Command, Mapping) {
+        let (e, poster) = privateDrive(front: front)
+        e.windowStack = { [StackedWindow(x: 100, y: 100, w: 400, h: 300, isTarget: true)] }
+        e.activateApp = { _ in Issue.record("unexpected activation") }
+        let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+        return (e, poster, .click(x: 200, y: 200, button: .left, count: 1), m)
+    }
+
+    @Test func driveBringsTheSharedAppForwardBeforeAClick() {
+        var front: pid_t = 999
+        let (e, poster, click, m) = clickFixture(front: { front })
+        var activated: [pid_t] = []
+        e.activateApp = { activated.append($0); front = $0 }
+        // Before activation another app covers the point: the stack is read after it.
+        e.windowStack = { [StackedWindow(x: 100, y: 100, w: 400, h: 300, isTarget: front == 42)] }
+        let out = e.execute(click, mapping: m)
+        #expect(out.ok && activated == [42])
+        #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
+    }
+
+    @Test func driveDoesNotClickWhenTheSharedAppNeverComesForward() {
+        let (e, poster, click, m) = clickFixture(front: { 999 })
+        var activations = 0
+        e.activateApp = { _ in activations += 1 }
+        let out = e.execute(click, mapping: m)
+        #expect(!out.ok && out.error == Executor.clickTargetNotFront && activations == 1)
+        #expect(!e.execute(.holdMouse(button: .left), mapping: m).ok)
+        #expect(poster.log.isEmpty && e.held.isEmpty)
+        // A process that is gone is not activated.
+        e.targetAlive = { _ in false }
+        activations = 0
+        #expect(e.execute(click, mapping: m).error == Executor.clickTargetNotFront && activations == 0)
+    }
+
+    @Test func driveClicksWithoutActivatingWhenTheSharedAppIsInFront() {
+        var reads = 0
+        let (e, poster, click, m) = clickFixture(front: { reads += 1; return 42 })
+        #expect(e.execute(click, mapping: m).ok && reads == 1)  // one look, no waiting
+        #expect(!poster.log.isEmpty)
+    }
+
+    /// The Window Server draws the pointer in a window of its own, which is
+    /// under every point the pointer was just moved to.
+    @Test func thePointerWindowDoesNotBlockARepeatedClick() {
+        let (e, _, click, m) = clickFixture(front: { 42 })
+        let cursorLevel = Int(CGWindowLevelForKey(.cursorWindow))
+        var info = [row(0, layer: cursorLevel, 194, 194, 28, 40, name: "Window Server"),
+                    row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]
+        let pill = [CGRect(x: 160, y: 237, width: 100, height: 26)]  // the label pill, below the point
+        e.windowStack = { Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: pill) }
+        #expect(e.execute(click, mapping: m).ok)
+        #expect(e.execute(click, mapping: m).ok)
+        // Another process at that level still blocks.
+        info[0] = row(600, layer: cursorLevel, 194, 194, 28, 40, name: "Other")
+        #expect(e.execute(click, mapping: m).error == "off_target_window: blocked by another app's window")
+    }
+
+    @Test func aConfirmationPillStillBlocksTheClickAfterActivation() {
+        var front: pid_t = 999
+        let (e, poster, click, m) = clickFixture(front: { front })
+        e.activateApp = { front = $0 }
+        let info = [row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]
+        e.windowStack = {
+            Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [],
+                                ownTakingClicks: [CGRect(x: 150, y: 180, width: 200, height: 60)])
+        }
+        let out = e.execute(click, mapping: m)
+        #expect(!out.ok && out.localNote == "Blocked by Freefall" && poster.log.isEmpty)
+    }
+
     /// Drive mode posts HID events, which land on whatever is under the
     /// point: in Private mode, a press off the target's windows posts nothing
     /// and returns an error line the planner can act on.
