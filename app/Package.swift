@@ -65,6 +65,7 @@ let package = Package(
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("Vision"),
                 .linkedFramework("ServiceManagement"),
+                .linkedFramework("LocalAuthentication"),
             ]
         ),
         .executableTarget(

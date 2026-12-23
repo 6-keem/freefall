@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 public enum KeychainWrite {
@@ -18,9 +19,15 @@ public enum KeychainStore {
 
     @discardableResult
     public static func save(_ value: String, account: String) -> Bool {
+        saveData(Data(value.utf8), account: account)
+    }
+
+    @discardableResult
+    public static func saveData(_ data: Data, account: String, service: String? = nil) -> Bool {
+        let svc = service ?? Self.service
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service, kSecAttrAccount as String: account]
-        let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
+                                    kSecAttrService as String: svc, kSecAttrAccount as String: account]
+        let attributes: [String: Any] = [kSecValueData as String: data,
                                          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked]
         return KeychainWrite.save(
             update: { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) },
@@ -28,14 +35,55 @@ public enum KeychainStore {
         )
     }
 
+    /// Store a saved-login payload protected by user presence (Touch ID or the
+    /// account password) and this device only. macOS allows that protection
+    /// only to apps signed with a developer team; an app built on this Mac
+    /// saves an ordinary item of the login Keychain, like the model keys, and
+    /// the presence prompt (`LoginPresence`) is what asks before each fill.
+    @discardableResult
+    public static func saveProtectedData(_ data: Data, account: String, service: String) -> Bool {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                           .userPresence, &error) else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service, kSecAttrAccount as String: account]
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessControl as String] = access
+        var status = SecItemAdd(item as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            // Replace the older item so it always carries the presence access control.
+            SecItemDelete(query as CFDictionary)
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        if status == errSecMissingEntitlement { return saveData(data, account: account, service: service) }
+        return status == errSecSuccess
+    }
+
+    /// Read a user-presence protected item, optionally reusing an authenticated
+    /// LAContext (so the prompt shown by LoginPresence names the app and site).
+    public static func readData(account: String, service: String, context: LAContext? = nil) -> Data? {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        if let context { q[kSecUseAuthenticationContext as String] = context }
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return d
+    }
+
     /// Only for handing the key to the brain process the app starts; never shown in the UI.
     public static func read(account: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+        readData(account: account).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    public static func readData(account: String, service: String? = nil) -> Data? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service ?? Self.service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        return d
     }
 
     public static func has(account: String) -> Bool {
@@ -46,14 +94,20 @@ public enum KeychainStore {
 
     @discardableResult
     public static func delete(account: String) -> Bool {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+        deleteData(account: account)
+    }
+
+    @discardableResult
+    public static func deleteData(account: String, service: String? = nil) -> Bool {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service ?? Self.service,
                                 kSecAttrAccount as String: account]
         return SecItemDelete(q as CFDictionary) == errSecSuccess
     }
 
-    /// The account names saved under this app's service (never the values).
-    public static func accounts() -> [String] {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+    /// Account names stored under a service (this app's by default), without
+    /// reading any secret data.
+    public static func accounts(service: String? = nil) -> [String] {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service ?? Self.service,
                                 kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,

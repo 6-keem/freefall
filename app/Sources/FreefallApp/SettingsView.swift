@@ -31,6 +31,14 @@ struct SettingsView: View {
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
+    @ViewState var loginNames: [String] = []
+    @ViewState var showLoginForm = false
+    @ViewState var loginName = ""
+    @ViewState var loginApp = ""
+    @ViewState var loginHost = ""
+    @ViewState var loginUsername = ""
+    @ViewState var loginPassword = ""
+    @ViewState var loginError: String?
 
     var body: some View {
         NavigationSplitView {
@@ -279,6 +287,7 @@ struct SettingsView: View {
                 Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            savedLoginsSection
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
@@ -306,6 +315,85 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    var savedLoginsSection: some View {
+        Section(header: FormHeader("Saved logins")) {
+            if loginNames.isEmpty {
+                Text("No saved logins.").font(T.callout).foregroundStyle(P.ink2)
+            } else {
+                ForEach(loginNames, id: \.self) { name in
+                    LabeledContent(name) {
+                        Button("Delete", role: .destructive) {
+                            if SavedLogins.delete(name: name) { loginNames = SavedLogins.names() }
+                        }
+                        .accessibilityLabel("Delete login \(name)")
+                    }
+                }
+            }
+            if showLoginForm {
+                TextField("Name (for example expense-site)", text: $loginName)
+                Picker("App (open it first)", selection: $loginApp) {
+                    Text("Choose").tag("")
+                    ForEach(Self.runningAppChoices(excluding: state.neverTouchBundleIDs)) { Text($0.name).tag($0.bundleID) }
+                }
+                TextField("Website (for a browser, for example example.com)", text: $loginHost)
+                TextField("Username", text: $loginUsername)
+                SecureField("Password", text: $loginPassword)
+                HStack {
+                    Button("Save login") {
+                        guard let identity = Self.signedApp(loginApp) else {
+                            loginError = "Choose an app that is open. An app without a verified developer signature cannot be used."
+                            return
+                        }
+                        let site = SavedLoginFill.host(fromAddress: loginHost)
+                        if SavedLoginFill.browserBundleIDs.contains(identity.bundleID), site == nil {
+                            loginError = "Enter the website this login is for."
+                            return
+                        }
+                        guard let login = SavedLogin(name: loginName, bundleID: identity.bundleID, teamID: identity.teamID,
+                                                     host: site ?? loginHost, username: loginUsername, password: loginPassword) else {
+                            loginError = "Check the login name, website, username and password."
+                            return
+                        }
+                        if SavedLogins.save(login) {
+                            loginNames = SavedLogins.names()
+                            loginName = ""
+                            loginApp = ""
+                            loginHost = ""
+                            loginUsername = ""
+                            loginPassword = ""
+                            loginError = nil
+                            showLoginForm = false
+                        } else {
+                            loginError = "Could not save this login to your Keychain."
+                        }
+                    }
+                    Button("Cancel") {
+                        showLoginForm = false
+                        loginError = nil
+                        loginPassword = ""
+                    }
+                }
+                if let loginError { Text(loginError).font(T.callout).foregroundStyle(.red) }
+            } else {
+                Button("Add login") {
+                    showLoginForm = true
+                    loginError = nil
+                }
+            }
+            Text("Saved in your login Keychain. The model only gets the login's name. Before each fill Freefall asks you to confirm, then asks for Touch ID or your Mac password, and it fills only in the app and on the website you chose here. It never presses the sign-in button for you as part of the fill.")
+                .font(T.callout).foregroundStyle(P.ink2)
+        }
+        .onAppear { loginNames = SavedLogins.names() }
+    }
+
+    /// The verified signature of a running app picked by bundle id.
+    static func signedApp(_ bundleID: String) -> AppIdentity? {
+        guard !bundleID.isEmpty else { return nil }
+        return NSWorkspace.shared.runningApplications
+            .first { NeverTouchApps.normalize($0.bundleIdentifier ?? "") == bundleID }
+            .flatMap { AppSigning.identity(pid: $0.processIdentifier) }
     }
 
     /// Running apps for the Private mode picker, keeping the saved one listed.
@@ -425,6 +513,7 @@ struct SettingsView: View {
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                LabeledContent("Open Settings") { Keycap(text: "⇧ ⇧") }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
                     ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
