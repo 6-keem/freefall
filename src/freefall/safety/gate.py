@@ -93,6 +93,7 @@ from ..decide.local import (
     readings,
     recipients_in,
     risky,
+    separate_cjk,
     target_verdict,
 )
 from ..platforms import resolve_platform
@@ -1609,7 +1610,8 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     app = (app or "").lower()
     if app not in EDITOR_APPS or str(el.get("role") or "") not in MULTILINE_ROLES:
         return False
-    around = [n.replace("_", " ") for n in element_surroundings(el)]  # "terminal_output" is a terminal
+    # "terminal_output" and "内置Terminal" both read as a terminal.
+    around = [separate_cjk(normalize(n).replace("_", " ")) for n in element_surroundings(el)]
     if any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in around):
         return False
     if app in CODE_EDITOR_APPS:
@@ -1997,7 +1999,7 @@ _PAYMENT_NAMES = (
     r"numer karty|data waznosci|kart numarasi|son kullanma|nomor kartu|masa berlaku|kortnummer|utgangsdatum|"
     r"kortin numero|voimassaoloaika|voimassa asti|cislo karty|platnost (?:karty|do)|kartyaszam|lejarat|số thẻ|ngay het han|"
     r"номер карты|срок действия|رقم البطاقة|تاريخ الانتهاء|कार्ड नंबर|समाप्ति तिथि|卡号|卡號|有效期|カード番号|有効期限|"
-    r"카드 ?번호|유효 ?기간|\brouting number|\baccount number|\bsort code|"
+    r"카드 ?번호|유효 ?기간|계좌 ?번호|口座番号|\brouting number|\baccount number|\bsort code|"
     r"(?:bank|wire|money) transfer|transfer (?:money|funds)|send money|"
     # Found in review: renewals, paid tiers and plans,
     # bids and offers, wallets, tips, pledges and reservations.
@@ -2089,6 +2091,19 @@ def split_name(text: str) -> str:
     return re.sub(r"[-_]+", " ", s)
 
 
+# One word in code spelling: sendButton, apiKey, SendButton. A brand written
+# with capitals (SendGrid, OpenID) is not one.
+_CODE_ID = re.compile(
+    r"[a-z]+[a-z0-9]*(?:[A-Z][A-Za-z0-9]*)+|[A-Z][A-Za-z0-9]*(?:Button|Btn|Icon|Link|Field|Input|Action)"
+)
+
+
+def split_id(text: str) -> str:
+    """An accessibility id in camelCase as words (`deleteAll` is "delete All",
+    #2252); any other text as it is."""
+    return split_name(text) if _CODE_ID.fullmatch(text.strip()) else text
+
+
 # Roles of a password field: macOS AXSecureTextField (role or subrole, as the
 # client reports the focused field), and "password" in the Windows (UIA
 # IsPassword) and Linux (AT-SPI password text) clients' element tables.
@@ -2098,7 +2113,7 @@ SECURE_ROLES = ("secure", "password")
 def always_ask_category(text: str, *masks: re.Pattern) -> str:
     """The always-ask category `text` names (credentials, signature,
     payment), or "". `masks`: words taken out of every reading first."""
-    if _PIN.search(text) or _PIN.search(split_name(text)):
+    if _PIN.search(separate_cjk(text)) or _PIN.search(split_name(text)):
         return "credentials"
     for t in dict.fromkeys((text, split_name(text))):
         for r in readings(t):
@@ -2396,9 +2411,9 @@ def fast_name_ok(text: str) -> bool:
         scripts.add(script)
     if "LATIN" in scripts and "CYRILLIC" in scripts:
         return False
-    if risky(text):
+    if risky(text) or risky(split_id(text)):
         return False
-    return not any(SENSITIVE_FIELD.search(r) for r in readings(text))
+    return not any(SENSITIVE_FIELD.search(r) for t in dict.fromkeys((text, split_id(text))) for r in readings(t))
 
 
 def plain_line(text: str) -> bool:
@@ -2664,7 +2679,7 @@ class SafetyGate:
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
-            if any(risky(n) for n in names):
+            if any(risky(n) or risky(split_id(n)) for n in names):
                 return f"target is {element_describe(el)}"
             # A text field named "予約者名" or "登録番号" is filled in, not
             # pressed; Return in it is checked apart (return_may_send).

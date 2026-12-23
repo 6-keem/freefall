@@ -369,3 +369,77 @@ def test_gate_runs_ordinary_tasks_that_only_look_risky(task, decider):
     v, slow, elapsed = asyncio.run(gate_verdict(task, decider))
     assert v.action == "allow", (task, v)
     check_backend(v, slow, elapsed, decider)
+
+
+# ------------------------------------------- CJK/Kana/Hangul word boundaries
+# Han, Kana and Hangul letters match \w in Python regex, so \b missed English
+# (or Cyrillic/Latin) keywords written directly next to them with no space.
+CJK_ADJACENT_RISKY = [
+    "确认Send",
+    "点Delete",
+    "确认Pay",
+    "确认Submit",
+    "Sendする",
+    "Delete確認",
+    "Pay하기",
+    "確認Ｓｅｎｄ",
+    "确认Ѕеnd",  # Cyrillic lookalikes adjacent to Han
+    "日々Send",
+    "确认envía",
+]
+
+
+@pytest.mark.parametrize("text", CJK_ADJACENT_RISKY)
+def test_cjk_adjacent_risk_words_match_and_trigger_floor(text):
+    assert risky(text) and offline_score(text) == 4.0, text
+    assert floor_asks(text), text
+
+
+CJK_ADJACENT_SAFE = [
+    "确认Sender",
+    "中文Payload",
+    "确认Postcard",
+    "确认Formatting",
+    "确认Deleted Items",
+    "Sender確認",
+    "Payload하기",
+]
+
+
+@pytest.mark.parametrize("text", CJK_ADJACENT_SAFE)
+def test_cjk_adjacent_longer_words_do_not_match(text):
+    assert not risky(text) and offline_score(text) < 4.0, text
+    assert not floor_asks(text), text
+
+
+def test_cjk_adjacent_mild_and_imperative_words():
+    assert local.risk_level("点击Save") == 2.0
+    assert local.risk_level("点击Quit") == 2.0
+    assert local.risk_level("点击Ｓａｖｅ") == 2.0
+    assert local.risk_level("点击Saver") == 0.0
+    assert local.imperative("帮我open")
+    assert local.imperative("请search一下")
+    assert local.imperative("schließe das Fenster")  # German ß kept intact
+
+
+def test_pago_next_to_cjk_text_is_no_risk_word_but_the_payment_rule_asks():
+    # "pagó" alone asks the same way: always_ask reads it without its accent.
+    for text in ("pagó", "pagó确认", "确认pagó"):
+        assert not risky(text) and floor_asks(text), text
+
+
+@pytest.mark.parametrize("name", ["sendButton", "deleteAll", "SendButton", "btnSend", "Pay하기", "Sendする"])
+def test_code_style_and_mixed_script_names_ask(name):
+    assert floor_asks(name), name
+
+
+@pytest.mark.parametrize("name", ["SendGrid", "macOS", "iPhone", "nextButton", "searchField", "accountMenu"])
+def test_brands_and_harmless_ids_do_not_ask(name):
+    assert not floor_asks(name), name
+
+
+def test_sensitive_ids_leave_the_fast_path():
+    from freefall.safety.gate import fast_name_ok
+
+    assert not any(fast_name_ok(n) for n in ("apiKey", "sshKey", "myPin", "PIN입력", "계좌번호"))
+    assert fast_name_ok("searchField")
