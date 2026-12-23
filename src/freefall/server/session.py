@@ -262,6 +262,9 @@ def failure_note(result, message: str) -> str:
 # How long stop waits for cancelled Live tools to send their "stopped" reply.
 LIVE_TOOL_STOP_WAIT_S = 2.0
 
+# Stop a local MCP capture after this many idle seconds with no active work.
+LOCAL_CAPTURE_IDLE_S = 60.0
+
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
 
@@ -333,6 +336,10 @@ class Session:
         self.status = "Listening"
         self.fresh_after = None
         self.capture = None
+        self.capture_idle_s = LOCAL_CAPTURE_IDLE_S
+        self._capture_idle_handle: asyncio.TimerHandle | None = None
+        self._capture_busy = 0
+        self._own_mode = None  # the session's mode while one task runs in another
         self.transcription = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
@@ -859,9 +866,14 @@ class Session:
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
-                    if not self.consent and self.mode == "drive":
-                        await self.stop()
-                        self.mode = "dry-run"
+                    if not self.consent and "drive" in (self.mode, self._own_mode):
+                        if self.mode == "drive":
+                            await self.stop()
+                            self.end_task_mode()
+                        if self.mode == "drive":
+                            self.mode = "dry-run"
+                        if self._own_mode == "drive":
+                            self._own_mode = "dry-run"
             case "computer.command.results":
                 for r in d["results"]:
                     # A result without a command id answers nothing this
@@ -1186,6 +1198,20 @@ class Session:
         if self.turn_busy():
             raise ValueError("busy, stop the active task first")
 
+    def use_task_mode(self, mode):
+        """Run the next task in `mode`; the session's own mode comes back when
+        it ends (`end_task_mode`, #2268)."""
+        if mode and mode != self.mode:
+            self._own_mode, self.mode = self.mode, mode
+
+    def end_task_mode(self):
+        if self._own_mode is not None:
+            self.mode, self._own_mode = self._own_mode, None
+
+    def _job_done(self, job):
+        if job is self.job:  # not when a newer task already runs
+            self.end_task_mode()
+
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
         from ..cli import _key_vendor
@@ -1214,6 +1240,7 @@ class Session:
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
         self.idle()
+        self.end_task_mode()
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
@@ -1248,8 +1275,7 @@ class Session:
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
             raise DryRunOnly()
-        previous = self.mode
-        self.mode = mode or self.mode
+        self.use_task_mode(mode)
         try:
             b = self.brain(
                 provider,
@@ -1264,7 +1290,7 @@ class Session:
                 known_values=known_values,
             )
         except Exception:
-            self.mode = previous
+            self.end_task_mode()
             raise
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         b.cfg.receipt_id = f"task-{t.id}"
@@ -1278,6 +1304,7 @@ class Session:
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job.add_done_callback(self._job_done)
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1466,7 +1493,7 @@ class Session:
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False, local_only=False):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
-        self.mode = mode or self.mode
+        self.use_task_mode(mode)
         t = self.tasks.add(text, activate=True)
         if user:
             self.user_tasks.add(t.id)
@@ -1476,6 +1503,7 @@ class Session:
         self.asked.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider, local_only))
+        self.job.add_done_callback(self._job_done)
         return self.describe(t)
 
     def pointer_px(self, frame):
@@ -1843,6 +1871,34 @@ class Session:
             await self.label("Paused")
             await self.publish_tasks()
 
+    def _capture_active(self) -> bool:
+        return self._capture_busy > 0 or self.turn_busy() or self.live is not None or self.current is not None
+
+    def _cancel_capture_idle(self) -> None:
+        if self._capture_idle_handle is not None:
+            self._capture_idle_handle.cancel()
+            self._capture_idle_handle = None
+
+    def _schedule_capture_idle(self) -> None:
+        self._cancel_capture_idle()
+        if self.local and self.capture is not None:
+            loop = asyncio.get_running_loop()
+            self._capture_idle_handle = loop.call_later(self.capture_idle_s, self._on_capture_idle)
+
+    def _on_capture_idle(self) -> None:
+        self._capture_idle_handle = None
+        if self._capture_active():
+            self._schedule_capture_idle()
+        else:
+            self._stop_local_capture()
+
+    def _stop_local_capture(self) -> None:
+        self._cancel_capture_idle()
+        if self.capture is not None:
+            cap, self.capture = self.capture, None
+            cap.stop()
+            self.fresh_after = self.clock.now()  # frames from before the stop are stale
+
     async def close(self):
         # A client that is gone will never answer. Anything still waiting on it
         # (a command's acknowledgement, an element query, a confirmation) ends
@@ -1855,6 +1911,7 @@ class Session:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
+            cleanup.callback(self._cancel_capture_idle)
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
@@ -1911,25 +1968,42 @@ class Session:
                     except ValueError as exc:
                         log(f"refused run_task: {exc}")
                         raise
+        if not (self.local and op in ("observe", "run_task", "act", "decide")):
+            return await self._dispatch_call(op, **args)
+        self._cancel_capture_idle()
+        self._capture_busy += 1
         fresh_capture = not self.capture
-        if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
-            from ..capture.backends import make_backend
-            from ..capture.capturer import Capturer
-            from ..capture.displays import pick_display
-            from ..capture.gate import ChangeGate
+        try:
+            if fresh_capture:
+                from ..capture.backends import make_backend
+                from ..capture.capturer import Capturer
+                from ..capture.displays import pick_display
+                from ..capture.gate import ChangeGate
 
-            self.capture = Capturer(
-                make_backend("auto", self.cfg.exclude_bundle_ids),
-                pick_display(self.cfg.display),
-                self.clock,
-                self.ring,
-                fps=self.cfg.fps,
-                max_edge=self.cfg.max_edge,
-                jpeg_quality=self.cfg.jpeg_quality,
-                gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
-            ).start()
-        if self.local and op in ("act", "decide") and not await self.ring.wait_first():
-            raise ValueError("no screen frame")
+                self.capture = Capturer(
+                    make_backend("auto", self.cfg.exclude_bundle_ids),
+                    pick_display(self.cfg.display),
+                    self.clock,
+                    self.ring,
+                    fps=self.cfg.fps,
+                    max_edge=self.cfg.max_edge,
+                    jpeg_quality=self.cfg.jpeg_quality,
+                    gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
+                ).start()
+            if op in ("act", "decide") and not await self.ring.wait_first():
+                raise ValueError("no screen frame")
+            try:
+                return await self._dispatch_call(op, **args)
+            except Exception:
+                # Refused after the capture started (local_only, a missing key): stop the capture it started.
+                if op == "run_task" and fresh_capture:
+                    self._stop_local_capture()
+                raise
+        finally:
+            self._capture_busy -= 1
+            self._schedule_capture_idle()
+
+    async def _dispatch_call(self, op, **args):
         if op in ("act", "observe", "decide") and self.frames_held is not None:
             # MCP: the newest frame may be stale, so nothing is shown, judged or acted on.
             raise ValueError(self.held_message())
@@ -1960,6 +2034,7 @@ class Session:
                 return self.describe_mcp(t)
             case "set_mode":
                 self.idle()
+                self.end_task_mode()
                 self.validate_mode(args["mode"])
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
@@ -1967,14 +2042,7 @@ class Session:
                 await self.stop()
                 return dict(stopped=True)
             case "run_task":
-                try:
-                    return await self.start(**args, user=False)  # an MCP client, not the user
-                except Exception:
-                    # Refused after the capture started (local_only, a missing key): stop the capture it started.
-                    if fresh_capture and self.capture:
-                        self.capture.stop()
-                        self.capture = None
-                    raise
+                return await self.start(**args, user=False)  # an MCP client, not the user
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)
