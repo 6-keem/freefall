@@ -186,11 +186,22 @@ def element_text(cmd: "Command") -> str:
     return element_describe(el) if el else ""
 
 
+# Characters that move the cursor, break the line or reorder text on screen.
+_UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def visible(text: str) -> str:
+    """`text` for a confirmation: control, line break and direction characters
+    are written out (`\\r`), so a line cannot redraw the question the user
+    reads (#2301)."""
+    return _UNSEEN.sub(lambda m: m[0].encode("unicode_escape").decode(), text)
+
+
 def describe_command(cmd: "Command") -> str:
     """The line plus what an element id stands for, for the confirmation pill
     and logs: `press #12 (button "Send")`."""
     what = element_text(cmd)
-    return f"{cmd.raw} ({what})" if what else cmd.raw
+    return visible(f"{cmd.raw} ({what})" if what else cmd.raw)
 
 
 @dataclass
