@@ -88,6 +88,7 @@ from ..decide.local import (
     BACKS_OUT,
     SORTED_ORDER,
     LocalDecider,
+    names_recipient,
     normalize,
     readings,
     recipients_in,
@@ -2075,7 +2076,8 @@ _NOT_ALWAYS = re.compile(
     r"\bforgot(?:ten)? (?:your |my |the )?(?:password|passcode|user ?name|login|pin)\b\??"
     r"|\b(?:show|hide|reveal|view) (?:the )?password\b"
     r"|\bcheck ?-?out (?:a |the |this )?(?:new )?(?:branch|tag|commit|revision|files?|remote|pr|pull request)\b"
-    r"|\bgit checkout\b",
+    r"|\bgit checkout\b"
+    r"|注文(?:履歴|状況)|주문 ?(?:내역|현황)",  # order history and status
     re.I,
 )
 
@@ -2833,6 +2835,12 @@ class SafetyGate:
             # screen against, so nothing is asked and nothing is blocked.
             return None, ""
         visible = " ".join(part for part in (under, self._describe(cmd, under, targets)) if part)
+        els = self._elements(cmd, targets)
+        if els and text_field(els[0]) and not any(names_recipient(n) for n in element_names(els[0])):
+            # "Editor", "Card number" or "Search" says what goes in the field,
+            # not who gets it: only its dialog can name someone.
+            dialog = element_dialog(els[0])
+            visible = " ".join(part for part in (under, quote(dialog) if dialog else "") if part)
         offline = target_verdict(entity, visible)
         if self.decider is None:
             return offline
@@ -2970,7 +2978,9 @@ class SafetyGate:
                 return BREAK_UNREAD
         return ""
 
-    async def _checked(self, cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked) -> Verdict:
+    async def _checked(
+        self, cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked
+    ) -> Verdict:
         """The rules' verdict `v` (None: no rule matched) and the risk check."""
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
@@ -3032,6 +3042,8 @@ class SafetyGate:
         probability, evidence = await self.target_check(cmd, frame, task, under, targets)
         if probability is not None and probability < 0.5:
             why = f"the screen shows {evidence or 'another target'}, not the one the task names"
+            if v.force:  # a payment or signature: the user decides, and reads why to doubt it
+                return replace(v, reason=f"{v.reason} ({why})")
             return replace(v, action="deny", reason=why, force=False)
         if probability is not None and probability >= TARGET_MATCH:
             named = f": {evidence}" if evidence else ""

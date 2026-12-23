@@ -453,6 +453,7 @@ import Testing
         for cmd in [Command.type(text: "x"), Command.press(keys: ["a"])] {
             let ex = Executor(mode: .background, poster: RecordingPoster())
             ex.neverTouchBundleIDs = ["com.apple.Passwords"]
+            ex.typesIntoSecureField = { false }  // no app to read; not what this checks
             ex.frontmostPID = { ProcessInfo.processInfo.processIdentifier }
             let out = ex.execute(cmd, mapping: m)
             #expect(!out.ok && out.error == "no_target_app", "\(cmd)")
@@ -463,6 +464,7 @@ import Testing
             let ex = Executor(mode: .background, targetApp: "com.example.not.running.anywhere",
                               poster: RecordingPoster())
             ex.neverTouchBundleIDs = ["com.apple.Passwords"]
+            ex.typesIntoSecureField = { false }  // no app to read; not what this checks
             let out = ex.execute(cmd, mapping: m)
             #expect(!out.ok && out.error == "no_target_app", "missing target \(cmd)")
             #expect(ex.postedCount == 0)

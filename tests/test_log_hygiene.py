@@ -33,6 +33,8 @@ def test_a_redacted_log_holds_no_values(tmp_path):
 def test_on_by_default_and_off_keeps_values(tmp_path):
     assert Config().log_redacted is True
     t = Telemetry(tmp_path, SessionClock(), redacted=False)
-    t.event("action", line='type "hello"')
+    t.event("action", line='type "hello"', says="call 090-1234-5678")
     t.close()
-    assert "hello" in t.path.read_text(encoding="utf-8")
+    raw = t.path.read_text(encoding="utf-8")
+    # Typed text is never stored (typed_text.py); the rest is, when it is off.
+    assert "hello" not in raw and "090-1234-5678" in raw

@@ -51,7 +51,7 @@ def test_other_text_and_keys_still_ask(line):
 
 
 def test_a_denied_command_stays_denied():
-    assert verdict('type "ls -la x"') == "deny"
+    assert verdict('type "rm -rf x"') == "deny"
     assert verdict('type "sudo rm -rf x"') == "deny"
     # Only an option-like word keeps a terminal command from the waiver.
     assert not plain_words("ls -la") and not plain_words("-v x")

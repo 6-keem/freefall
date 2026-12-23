@@ -375,6 +375,11 @@ _RECIPIENT_CUES = frozenset(
 )
 
 
+def names_recipient(label: str) -> bool:
+    """A field label that says who gets the text ("Message Priya", "Reply to Sam")."""
+    return any(w.strip(".,;:!?") in _RECIPIENT_CUES for w in normalize(label).split())
+
+
 def recipients_in(task: str) -> set[str]:
     """The people a task names as the one the action is for.
 

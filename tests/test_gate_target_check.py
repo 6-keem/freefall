@@ -140,3 +140,24 @@ def test_the_evidence_reaches_the_question_the_user_reads():
     # The pill shows the gate's reason, so the name has to be in it.
     v, _ = asyncio.run(assess("press return", FakeDecider({"risk": 4}), under=CHAT))
     assert "Priya" in v.reason
+
+
+def test_a_field_label_that_names_nobody_is_not_another_person():
+    for title in ("Editor", "Search or start new chat"):
+        v, _ = asyncio.run(assess("press return", targets=[{"role": "AXTextArea", "title": title}]))
+        assert v.action == "confirm", title
+    v, _ = asyncio.run(assess("press return", targets=[{"role": "AXTextArea", "title": "Message Priya"}]))
+    assert v.action == "deny" and "Priya" in v.reason
+
+
+def test_a_payment_to_someone_else_always_asks_and_says_so():
+    el = {"role": "AXButton", "title": "Pay Priya"}
+    v, _ = asyncio.run(assess("press return", task="send $20 to Anna", targets=[el]))
+    assert v.action == "confirm" and v.force
+    assert "Priya" in v.reason and "not the one the task names" in v.reason
+
+
+def test_a_password_line_is_never_sent_to_the_decider():
+    d = FakeDecider({"risk": 4})
+    v, _ = asyncio.run(assess('type "hunter2 x"', d, targets=[{"role": "AXSecureTextField", "title": "Password"}]))
+    assert v.action == "confirm" and v.force and d.calls == []

@@ -97,9 +97,11 @@ class Telemetry:
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:
             return
+        # Typed values first: the quotes that mark them are gone after `scrub`.
+        fields = scrub_typed_obj(fields)
         if self.redacted:
             fields = {k: scrub(v, k) for k, v in fields.items()}
-        rec = {"t": round(self.clock.now(), 4), "type": type_, **scrub_typed_obj(fields)}
+        rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
         # default: an object (a parsed line) is written as its scrubbed str().
         self._fh.write(json.dumps(rec, default=lambda o: scrub_typed(str(o))) + "\n")
         self._fh.flush()
