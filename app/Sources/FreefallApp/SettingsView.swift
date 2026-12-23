@@ -273,6 +273,8 @@ struct SettingsView: View {
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Toggle("Read text on screen when an app has few controls", isOn: $state.textRecognitionEnabled)
+                Text("The text is read on this Mac and added to the list of controls the model gets. Password fields are skipped.").font(T.callout).foregroundStyle(P.ink2)
                 Toggle("Hide password managers", isOn: $state.hidePasswordManagers)
                 Text("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
                     .font(T.callout).foregroundStyle(P.ink2)

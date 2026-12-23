@@ -57,6 +57,18 @@ def test_gate1_fails_closed_without_accessibility_text():
     assert d.private and d.reason == "no accessibility text"
 
 
+def test_recognized_text_is_checked_but_never_enough_alone():
+    # Upstream PR #611 lists text read from the picture. It can miss some, so a
+    # screen with nothing else still counts as not checked.
+    ocr = {"role": "text", "source": "text"}
+    alone = Gate1().detect(table({**ocr, "label": "Export"}))
+    assert alone.private and alone.kinds == ["NO_TEXT"]
+    assert not Gate1().detect(table(*PLAIN, {**ocr, "label": "Export"})).private
+    phone = table(*PLAIN, {**ocr, "label": "010-1234-5678"})
+    assert Gate1().detect(phone).kinds == ["PHONE"]
+    assert mask_rects(phone, 1280, 800) == [(10, 90, 310, 120)]
+
+
 def test_gate1_is_cached_per_unchanged_table():
     g = Gate1()
     assert not g.detect(table(*PLAIN)).cached

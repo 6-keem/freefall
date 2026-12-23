@@ -43,6 +43,7 @@ from io import BytesIO
 from typing import Any, Callable
 
 from . import personal_fields
+from .commands import is_ocr
 from .decide.base import Question
 from .elements import TEXT_KEYS, ElementTable
 from .known_values import KnownValues
@@ -101,7 +102,8 @@ class Gate1:
 
     def detect(self, table: ElementTable | None) -> Detection:
         t0 = time.perf_counter()
-        if table is None or not table.elements:
+        # Text read from the picture alone (source "text") can miss some of it.
+        if table is None or all(is_ocr(el) for el in table.elements.values()):
             return Detection(True, ["NO_TEXT"], (time.perf_counter() - t0) * 1000, reason="no accessibility text")
         key = _key(table)
         if self._last and self._last[0] == key:
