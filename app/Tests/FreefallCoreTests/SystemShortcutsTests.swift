@@ -106,6 +106,13 @@ final class MemoryDefaults: UserDefaults {
             #expect(fresh.settings.talk == SystemShortcuts.fallbackTalk)
             #expect(!fresh.moved)
             #expect(d.data(forKey: CompanionSettings.defaultsKey) == nil)  // still the default, not a saved choice
+            // The next launch moves it again (#1774); ⌃Space picked on purpose stays.
+            let again = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 2)
+            #expect(again.settings.talk == SystemShortcuts.fallbackTalk && !again.moved)
+            var mine = again.settings
+            mine.talk = Shortcut.defaultTalk
+            mine.save(to: d)
+            #expect(CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 2).settings.talk == Shortcut.defaultTalk)
         }
     }
 
