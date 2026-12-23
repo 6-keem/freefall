@@ -529,6 +529,10 @@ public final class Executor {
         if cmd.element != nil {  // only executeElement acts on table ids
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
+        // Before the focus is read: Freefall never reads its own fields either (#2488).
+        if mode == .background, Self.goesToFocusedField(cmd), targetPID(at: nil) == ownPID {
+            return refuseOwnInput(planned, cursor: cursor)
+        }
         if !confirmed, mode == .background || mode == .drive, Self.goesToFocusedField(cmd), typesIntoSecureField() {
             return Self.secureFieldRefusal
         }
