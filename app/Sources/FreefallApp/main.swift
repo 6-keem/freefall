@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
+    var shiftTwice = ShiftTwice()
+    var shiftMonitors: [Any] = []
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: FloatingCommandPanel?
     private var indicatorObserver: AnyCancellable?
@@ -104,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        watchShiftTwice()
         state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
         // or without a key is offered the ChatGPT plan without opening Settings.
@@ -262,6 +265,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         floating.panel.makeKeyAndOrderFront(nil)
     }
 
+    /// ⇧ twice opens Settings from any app: Freefall has no Dock icon, so a
+    /// Settings window behind other windows is hard to find again.
+    func watchShiftTwice() {
+        let types: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let seen: (NSEvent) -> Void = { [weak self] e in
+            guard let self, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != Freefall.eventTag else { return }
+            guard e.type == .flagsChanged else { return self.shiftTwice.reset() }
+            let held = e.modifierFlags.intersection([.shift, .control, .option, .command, .function])
+            if self.shiftTwice.onFlags(shift: held.contains(.shift), others: !held.subtracting(.shift).isEmpty, at: e.timestamp),
+               self.state.onboarded { self.show("settings") }
+        }
+        shiftMonitors = [NSEvent.addGlobalMonitorForEvents(matching: types, handler: seen),
+                         NSEvent.addLocalMonitorForEvents(matching: types) { seen($0); return $0 }].compactMap { $0 }
+    }
+
     /// Talk (hold), open the command box, and the optional extra stop
     /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
@@ -385,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func show(_ name: String) {
         popover.performClose(nil)
         if let w = windows[name] {
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

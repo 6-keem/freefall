@@ -317,6 +317,8 @@ In Drive and Dry-run, moving the mouse or typing can interrupt a request while t
 
 In every mode, **Esc twice** within one second stops everything. When the Mac app shows **Stopped**, use Talk or send a new request from the menu bar.
 
+Press **⇧ twice** to open Settings from any app.
+
 Actions that need your confirmation show a countdown pill with Cancel and Now:
 
 <p align="center">

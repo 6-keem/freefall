@@ -48,6 +48,45 @@ public struct KillSwitch: Sendable {
     }
 }
 
+/// ⇧ pressed and released twice on its own opens Settings. Shift held while
+/// typing or clicking is not a tap. Pure logic.
+public struct ShiftTwice: Sendable {
+    public var window: Double
+    private var pressed: Double?
+    private var lastTap: Double?
+
+    public init(window: Double = 0.4) { self.window = window }
+
+    /// The modifiers changed: `shift` is down, `others` are too. True on the second tap.
+    public mutating func onFlags(shift: Bool, others: Bool, at t: Double) -> Bool {
+        if others {
+            reset()
+            return false
+        }
+        if shift {
+            pressed = t
+            return false
+        }
+        guard let down = pressed, t - down <= window else {
+            reset()
+            return false
+        }
+        pressed = nil
+        if let last = lastTap, down - last <= window {
+            lastTap = nil
+            return true
+        }
+        lastTap = t
+        return false
+    }
+
+    /// Any key or mouse button: the Shift around it was not a tap.
+    public mutating func reset() {
+        pressed = nil
+        lastTap = nil
+    }
+}
+
 /// What the listen-only tap saw, reduced to what the arbiter needs.
 public struct ObservedInput: Equatable, Sendable {
     public enum Kind: String, Sendable { case keyDown, keyUp, flagsChanged, mouseDown, mouseUp, mouseMove, mouseDrag, scroll }

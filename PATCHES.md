@@ -47,6 +47,10 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 35 | Confirmations show control characters | `\r`, escape and direction characters are written out in the terminal question and the app's pill | issue #2301 | upstream fixes #2301 |
 | 36 | Talk shortcut stays off ⌃Space | The move is applied on every launch until a shortcut is saved | issue #1774 | upstream fixes #1774 |
 | 37 | run_task's mode is per task; idle local capture stops | The session's own mode comes back when the task ends. A capture started for MCP without the app stops after 60 idle seconds, and each frame's memory is freed | issue #2268; PR #2080 (open) | upstream fixes both |
+| 38 | The Stopped pill says how to go on | "Stopped. Talk or type a new request." | PR #2360 (open), ported as is | upstream merges #2360 |
+| 39 | Text on screen is read when an app exposes few controls | On this computer, with the user's own languages; the first load runs in the background. Recognized text is checked like accessibility text, but a screen with nothing else still counts as not checked (gate 1) | PR #611 (open), joined with never touch | upstream merges #611 |
+| 40 | Saved logins | `fill login "name"`: always confirmed, then Touch ID or the Mac password. The site comes from the page's own URL, checked again before each field; the app's signature is verified; works in an app built on this Mac; the mask follows the filled fields | PR #646 and #648 (open), changed as listed | upstream merges both with these checks |
+| 41 | ⇧ twice opens Settings | From any app; Shift held for typing or a shortcut does not count | this fork | upstream adds a way back to Settings |
 
 ## Settings this branch adds
 
