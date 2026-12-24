@@ -36,7 +36,7 @@ private func waitUntil(_ timeout: Double = 2, _ cond: @escaping () -> Bool) asyn
     while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 5_000_000) }
 }
 
-@Suite struct TextRecognitionTests {
+@Suite(.serialized) struct TextRecognitionTests {
     static let visionTest = ProcessInfo.processInfo.environment["FREEFALL_VISION_TEST"] == "1"
 
     static func renderedJPEG(width: Int, height: Int, text: String) -> Data? {
@@ -94,6 +94,32 @@ private func waitUntil(_ timeout: Double = 2, _ cond: @escaping () -> Bool) asyn
         let jpeg = try #require(TextRecognitionTests.renderedJPEG(width: 1440, height: 900, text: "저장"))
         let rows = VisionTextRecognizer(preferredLanguages: ["ko-KR"]).recognizeNow(jpeg: jpeg, width: 1440, height: 900)
         #expect(rows.map(\.text) == ["저장"])
+    }
+
+    @Test func aUserOfKoreanAndJapaneseGetsASecondPass() {
+        #expect(TextRecognition.passes(["ko-KR", "ja-JP", "en-US"]) == [["ko-KR", "ja-JP", "en-US"], ["ja-JP", "en-US"]])
+        #expect(TextRecognition.passes(["ja-JP", "zh-Hans", "ko-KR", "en-US"]).last == ["ko-KR", "en-US"])
+        for one in [["ko-KR", "en-US"], ["ja-JP", "zh-Hans", "en-US"], ["ru-RU", "ko-KR", "ja-JP", "en-US"]] {
+            #expect(TextRecognition.passes(one) == [one])
+        }
+    }
+
+    @Test func theMoreConfidentPassWinsAPlace() {
+        func line(_ text: String, _ x: CGFloat, _ confidence: Float) -> (row: RecognizedText, confidence: Float) {
+            (RecognizedText(text: text, rect: CGRect(x: x, y: 10, width: 40, height: 14)), confidence)
+        }
+        let merged = TextRecognition.merge([line("저장", 0, 1), line("쁘L3", 100, 0.3), line("삭제", 200, 0.3)],
+                                           [line("对杏", 2, 0.3), line("閉じる", 101, 0.5), line("牛对", 200, 0.3), line("送信", 300, 1)])
+        #expect(Set(merged.map(\.row.text)) == ["저장", "閉じる", "삭제", "送信"])
+    }
+
+    @Test(.enabled(if: TextRecognitionTests.visionTest))
+    func realVisionReadsShortWordsOfAKoreanAndJapaneseUser() throws {
+        for word in ["送信", "保存", "ログイン", "저장", "Export"] {  // not test arguments: parallel Vision calls block every test thread
+            let jpeg = try #require(TextRecognitionTests.renderedJPEG(width: 1440, height: 900, text: word))
+            let rows = VisionTextRecognizer(preferredLanguages: ["ko-KR", "ja-KR"]).recognizeNow(jpeg: jpeg, width: 1440, height: 900)
+            #expect(rows.map(\.text) == [word])
+        }
     }
 
     @Test(.enabled(if: TextRecognitionTests.visionTest))

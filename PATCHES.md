@@ -56,6 +56,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | issue #2 | Loops on a drifting screen stop | The same clicks stop at the fifth time when the screen differs only where it kept changing on its own (a clock, a banner); a change near the click, or anywhere else, is still progress | this fork | upstream stops such loops |
 | issue #5 | Typed text is checked on Windows and Linux | The Rust clients send `observed.typed_match` like the macOS app: "match" or "mismatch", nothing when the field cannot be read; never a password field, never the text | this fork | upstream's Rust clients read typed text back |
 | issue #3 | A dead click is retried by element | A repeated left click that still changed nothing is sent once as `press #N` when exactly one button-like element is under the point; gated again, dropped if the first click answers late | this fork | upstream does the same |
+| issue #4 | Short Japanese labels are read next to Korean ones | macOS reads only one of Korean and Japanese/Chinese per request, the first in the list. A user of both gets a second request; where both read the same place the more confident one stays. About 70 ms more per frame, for those users only | this fork | macOS reads both in one request |
 
 ## Settings this branch adds
 
