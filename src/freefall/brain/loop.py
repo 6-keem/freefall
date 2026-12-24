@@ -39,6 +39,7 @@ from ..commands import (
     element_name,
     element_names,
     element_describe,
+    element_role,
     is_ocr,
     parse_line,
     quote,
@@ -95,6 +96,11 @@ ANSWER_GRACE_S = 0.1
 # Keys that move a scrollable view: on their own they should move the screen.
 PAGING_KEYS = frozenset({"pageup", "pagedown", "home", "end"})
 CLICK_VERBS = frozenset({"click", "double", "el_press"})
+# Controls a click that did nothing may press by element id instead: where on
+# them the press lands makes no difference (not a slider, a row or a field).
+PRESS_ROLES = frozenset(
+    "button link checkbox radiobutton radio tab menuitem menubutton popupbutton disclosuretriangle".split()
+)
 # A press that changed nothing within app_response_timeout_s may have reached
 # an app that is only slow. The same press again waits until this long after
 # the first (at most four times app_response_timeout_s), planning time included.
@@ -758,6 +764,7 @@ class Brain:
         # The last press that changed nothing on screen: the line, when it
         # went out and the newest frame seq before it.
         self._quiet_press: tuple[Command, float, int] | None = None
+        self._pressed_instead: set[str] = set()  # clicks already retried by element id, once each per run
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -1966,18 +1973,21 @@ class Brain:
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
+        instead = None
         if self._quiet_press is not None and cmd.verb in MUTATING:
+            quiet = self._quiet_press[0]
             if await self._answered_late(cmd, frame):
-                self.interrupt("the app answered late")
-                self.feedback.append(
-                    f"{cmd.as_written} did not run: the screen changed after your last screenshot, so your "
-                    "earlier action may have worked after all. Look at the new screenshot first."
-                )
+                self._drop_late(cmd)
             if self._stopping():
                 if assessment is not None:
                     assessment.cancel()
                 self._skip_stopped(cmd, timing)
                 return
+            if (instead := self._element_instead(cmd, quiet)) is not None:
+                if assessment is not None:
+                    assessment.cancel()  # the press is checked on its own below
+                    assessment = None
+                cmd, timing.command = instead, instead.raw
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -2021,7 +2031,7 @@ class Brain:
 
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
-            plan = self._plan(cmd)
+            plan = plan or self._plan(cmd)
             self._focus_at.pop(id(cmd), None)  # read above, before this line was planned
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, task=self.task, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
@@ -2079,6 +2089,8 @@ class Brain:
             return
         self._send_to = None
         refocus_error = await self._refocus(cmd)
+        if instead is not None and self._changed_since_press():
+            self._drop_late(cmd)  # the first click answered while the gate ran
         if self._stopping():
             # Stopped while the gate ran (a decider call, a confirmation):
             # a stopped run sends nothing more.
@@ -3067,6 +3079,53 @@ class Brain:
             if left <= 0:
                 break
         return False
+
+    def _drop_late(self, cmd: Command) -> None:
+        self.interrupt("the app answered late")
+        self.feedback.append(
+            f"{cmd.as_written} did not run: the screen changed after your last screenshot, so your "
+            "earlier action may have worked after all. Look at the new screenshot first."
+        )
+
+    def _changed_since_press(self) -> bool:
+        """Any changed frame since just before the last line that ran."""
+        return getattr(self.ring, "changes", None) != self._changes_at_mutation
+
+    def _element_instead(self, cmd: Command, quiet: Command) -> Command | None:
+        """`press #N` for a plain left click that repeats `quiet`, a click
+        nothing on screen answered (_answered_late has waited), when one
+        control and nothing else of this turn's table is under the point.
+        None: run the click as written."""
+        a, table = cmd.args, self.table
+        if (
+            cmd.verb != "click"
+            or cmd.as_written != quiet.as_written
+            or cmd.as_written in self._pressed_instead
+            or (a["button"], a["count"]) != ("left", 1)
+            or self.gate.held_keys()
+            or self.gate.mouse_held()
+            or self._changed_since_press()
+            or table is None
+            or self._table_blind()
+        ):
+            return None
+        x, y = a["x"], a["y"]
+        rows = [(n, el) for n, el in table.elements.items() if not is_ocr(el)]
+        hits = [(n, el) for n, el in rows if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]]
+        if len(hits) != 1:
+            return None
+        n, el = hits[0]
+        if element_role(el) not in PRESS_ROLES or el.get("enabled") is False:
+            return None
+        if not el.get("layer") and any(other.get("layer") for _, other in rows):
+            return None  # an open menu or dialog may cover it
+        self._pressed_instead.add(cmd.as_written)
+        self.feedback.append(
+            f"{cmd.as_written} had no effect before, so this time it was turned into press #{n}, the element there."
+        )
+        self._log("element_instead", line=cmd.raw, el=n)
+        args = {"el": n, "element": el, "table": table.table}
+        return Command("el_press", args, f"press #{n}", cmd.index, source=cmd.as_written)
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
