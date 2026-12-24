@@ -106,7 +106,7 @@ def test_what_the_gate_asks_about_is_consequential_in_the_receipt(name):
 @pytest.mark.parametrize("name", ["予約者名", "登録番号", "申込者氏名", "예약자 이름"])
 def test_filling_in_a_field_named_with_such_a_word_runs(name):
     assert press(name, role="AXTextField") == "allow"
-    assert press(name, role="AXTextField", line='press #1') == "allow"
+    assert press(name, role="AXTextField", line="press #1") == "allow"
     assert press(name, role="AXTextField", line='type #1 "abc"') == "allow"
     assert key(name, role="AXTextField") == "confirm"  # Return in a form field still asks
 

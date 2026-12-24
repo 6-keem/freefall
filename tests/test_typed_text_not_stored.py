@@ -185,8 +185,7 @@ def test_multiple_type_lines_and_quoted_confirm_summaries_never_leak():
     )
     assert s('type "a"; type "hunter2') == "type [typed 1 char: text]; type [typed 7 chars: text]"
     assert (
-        s('type "a" (field "X"); type "hunter2')
-        == 'type [typed 1 char: text] (field "X"); type [typed 7 chars: text]'
+        s('type "a" (field "X"); type "hunter2') == 'type [typed 1 char: text] (field "X"); type [typed 7 chars: text]'
     )
     # Real WireGate confirmation summaries quote the target field name: keep the reason, exact length and kind.
     assert (

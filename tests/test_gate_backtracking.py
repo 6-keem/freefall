@@ -116,8 +116,9 @@ STALL_S = 120.0
 
 # The full sweep is about 6,300 timed cases (several minutes alone), so it is
 # split over WORKERS children, each taking every WORKERS-th prefix: the same
-# cases, a quarter of the wall time. Each reports its own progress and stall.
-WORKERS = 4
+# cases, up to a quarter of the wall time. Half the cores at most: a worker that
+# shares its core goes over the per-case limit. Each reports its own progress and stall.
+WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 
 
 def _sweep(say, part: int = 0, parts: int = 1) -> None:
