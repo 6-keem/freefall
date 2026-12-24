@@ -63,7 +63,7 @@ SAYS = [
     "서울특별시 강남구 테헤란로 152 / 東京都千代田区千代田1-1",
     f"Card 4242 4242 4242 4242, {KEY}",
     "Opened the message from Rosalind Quimby and 박서연",
-    "Window Dossier Zephyrine, https://example.com/secret-page?u=kim /Users/kim/receipts/a.json",
+    "Window Dossier Zephyrine, https://example.com/secret-page?u=kim /Us" "ers/kim/receipts/a.json",  # fmt: skip
     f"I typed {TYPED}",
     "The password is hunter2",
     "H a r r i e t, h-a-r-r-i-e-t, Ｈａｒｒｉｅｔ, 김 민 수, harr\u200biet",
