@@ -4,6 +4,27 @@ import FreefallCore
 
 extension AXNode: ContextNode {}
 
+/// Depth-first walk over at most `maxNodes` nodes. What is left when it
+/// stops was not read (`unfinished`).
+struct BoundedWalk<Item> {
+    var stack: [Item]
+    let maxNodes: Int
+    private var seen = 0
+
+    init(_ stack: [Item], maxNodes: Int) {
+        self.stack = stack
+        self.maxNodes = maxNodes
+    }
+
+    var unfinished: Bool { !stack.isEmpty }
+
+    mutating func next() -> Item? {
+        guard seen < maxNodes, let item = stack.popLast() else { return nil }
+        seen += 1
+        return item
+    }
+}
+
 /// Answers `ax.query`: the actionable elements of the target app (or, only
 /// in a session without a target, the frontmost app) with their frames in
 /// screenshot pixels. The brain matches spoken targets ("the search field",
@@ -49,17 +70,18 @@ public enum AXSearch {
     public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000,
                                 neverTouchBundleIDs: Set<String> = []) -> (String?, [AXElementInfo]) {
         if NeverTouchApps.blocksApp(bundleID: a?.bundleIdentifier, ids: neverTouchBundleIDs) { return (nil, []) }
-        let (name, found) = collect(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes,
-                                    neverTouchBundleIDs: neverTouchBundleIDs)
+        let (name, found, _) = collect(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes,
+                                       neverTouchBundleIDs: neverTouchBundleIDs)
         return (name, found.map(\.1))
     }
 
     /// The walk behind `elements` and the element table (`ElementReader`):
-    /// each listed element with its AX handle.
+    /// each listed element with its AX handle, and whether a cap stopped it
+    /// before the whole tree was read.
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int,
-                        neverTouchBundleIDs: Set<String> = []) -> (String?, [(AXNode, AXElementInfo)]) {
-        guard let a, let m = mapping else { return (nil, []) }
-        if NeverTouchApps.blocksApp(bundleID: a.bundleIdentifier, ids: neverTouchBundleIDs) { return (nil, []) }
+                        neverTouchBundleIDs: Set<String> = []) -> (String?, [(AXNode, AXElementInfo)], cut: Bool) {
+        guard let a, let m = mapping else { return (nil, [], false) }
+        if NeverTouchApps.blocksApp(bundleID: a.bundleIdentifier, ids: neverTouchBundleIDs) { return (nil, [], false) }
         let root = AXNode.application(pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
         let windows = root.allWindows
@@ -76,9 +98,8 @@ public enum AXSearch {
         // in (a popover in a "Delete account?" dialog window), as it would
         // have had walked from its window: the gate reads it.
         stack += transient.reversed().map { ($0.node, "", ElementContext.inheritedDialogText($0.node), $0.layer, true) }
-        var seen = 0
-        while let (n, ancestor, dialog, inherited, isRoot) = stack.popLast(), seen < maxNodes, out.count < limit {
-            seen += 1
+        var walk = BoundedWalk(stack, maxNodes: maxNodes)
+        while out.count < limit, let (n, ancestor, dialog, inherited, isRoot) = walk.next() {
             // An open container is walked once, from its own entry: not again
             // from its window, nor from a dialog window it sits in (a popover
             // or sheet inside a dialog).
@@ -117,10 +138,10 @@ public enum AXSearch {
                 let own = title.isEmpty ? label : title
                 let childAncestor = ElementContext.ancestor(role: role, ownName: own, inherited: ancestor)
                 let childDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own) ? dialogText(n, title: own) : dialog
-                stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false) })
+                walk.stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false) })
             }
         }
-        return (a.localizedName, out)
+        return (a.localizedName, out, walk.unfinished)
     }
 
     /// An AX frame (global points) in screenshot pixels, clipped to the

@@ -72,4 +72,41 @@ import Testing
         #expect(AXSearch.isSecure(role: "AXSecureTextField", subrole: ""))
         #expect(!AXSearch.isSecure(role: "AXTextField", subrole: ""))
     }
+
+    @Test func aWalkThatStopsAtItsCapIsUnfinished() {
+        func walk(_ count: Int, maxNodes: Int) -> (visited: Int, unfinished: Bool) {
+            var w = BoundedWalk([1], maxNodes: maxNodes)
+            var visited = 0
+            while let n = w.next() {
+                visited += 1
+                if n < count { w.stack.append(n + 1) }
+            }
+            return (visited, w.unfinished)
+        }
+        #expect(walk(10, maxNodes: 10) == (10, false))
+        #expect(walk(11, maxNodes: 10) == (10, true))
+    }
+
+    @Test func aReadWithoutAnAnswerIsIncomplete() {
+        for (err, incomplete) in [(AXError.cannotComplete, true), (.apiDisabled, true), (.noValue, false),
+                                  (.attributeUnsupported, false), (.invalidUIElement, false)] {
+            let reads = AXNode.Reads()
+            reads.note(err)
+            #expect(reads.incomplete == incomplete)
+        }
+    }
+
+    @Test func aTableThatIsNowCutIsNotSentAsUnchanged() {
+        let s = ClientSession(config: SessionConfig())
+        func send(_ seq: UInt32, _ truncated: Bool) -> AXElements {
+            s.tableMessage(seq: seq, size: [100, 100], entries: [], truncated: truncated)
+        }
+        #expect(send(1, false).unchanged == nil)
+        #expect(send(2, false).unchanged == true)
+        let cut = send(3, true)
+        #expect(cut.truncated == true && cut.unchanged == nil && cut.elements != nil)
+        #expect(send(4, true).unchanged == true)
+        let whole = send(5, false)
+        #expect(whole.truncated == nil && whole.unchanged == nil)
+    }
 }

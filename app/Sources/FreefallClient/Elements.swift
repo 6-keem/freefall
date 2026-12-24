@@ -66,7 +66,8 @@ public enum ElementReader {
     /// The numbered table for one frame: AX entries first, then (when enabled
     /// and AX exposes fewer than `textThreshold` entries) recognized text rows,
     /// at most `limit`. Never-touch apps list nothing, fail closed when
-    /// ownership is unknown.
+    /// ownership is unknown. `truncated`: some of the app was not listed,
+    /// because of a cap or because the app did not answer in time.
     public static func table(of app: NSRunningApplication?, mapping: Mapping?, jpeg: Data? = nil,
                              recognizer: TextRecognizing? = nil, windowOwner: ((CGPoint) -> pid_t?)? = nil,
                              limit: Int = ElementOrdering.defaultLimit, neverTouchBundleIDs: Set<String> = [])
@@ -75,13 +76,16 @@ public enum ElementReader {
         if NeverTouchApps.blocksApp(bundleID: app?.bundleIdentifier, ids: neverTouchBundleIDs) {
             return ([], false, nil)
         }
-        let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000,
-                                          neverTouchBundleIDs: neverTouchBundleIDs)
-        var entries: [ElementEntry<ElementTarget>] = found.compactMap { node, info in
-            guard let snap = snapshot(node) else { return nil }
-            return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: .ax(node))
+        let reads = AXNode.Reads()
+        var (entries, wasCut): ([ElementEntry<ElementTarget>], Bool) = AXNode.$reads.withValue(reads) {
+            let (_, found, cut) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000,
+                                                   neverTouchBundleIDs: neverTouchBundleIDs)
+            return (found.compactMap { node, info in
+                guard let snap = snapshot(node) else { return nil }
+                return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: .ax(node))
+            }, cut)
         }
-        let wasCut = found.count >= limit * 3
+        wasCut = wasCut || reads.incomplete
         var textMs: Double?
         if entries.count < textThreshold, let m = mapping, let jpeg, let recognizer, let pid = app?.processIdentifier {
             let t0 = Date()
