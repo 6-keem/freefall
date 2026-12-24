@@ -4,6 +4,8 @@ and a receipt that holds no typed value. All values are invented."""
 import asyncio
 import json
 import os
+import subprocess
+import sys
 import time
 from io import BytesIO
 from pathlib import Path
@@ -133,6 +135,34 @@ def run(script, tmp_path, *, typed=None, error=None, step_done=0.9, verify_done=
     return brain, result
 
 
+def assert_owner_only(path: Path) -> None:
+    """Only this user may open it. Windows has no modes: its access list may
+    name this user, SYSTEM and the administrators, nobody else."""
+    if sys.platform != "win32":
+        assert oct(path.stat().st_mode & 0o777) == ("0o700" if path.is_dir() else "0o600")
+        return
+    script = (
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+        "$p = $env:ACL_PATH;"
+        "$i = if ([IO.Directory]::Exists($p)) { [IO.DirectoryInfo]$p } else { [IO.FileInfo]$p };"
+        "$i.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])"
+        " | ForEach-Object { $_.IdentityReference.Value }"
+    )
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        env={**os.environ, "ACL_PATH": str(path)}, capture_output=True, text=True, check=True, timeout=60,
+    )  # fmt: skip
+    me, *allowed = out.stdout.split()
+    owner, system, administrators = "S-1-3-4", "S-1-5-18", "S-1-5-32-544"
+    assert allowed and set(allowed) <= {me, owner, system, administrators}, allowed
+
+
+def share_with_all_users(folder: Path) -> None:
+    """Windows: what is made in `folder` is readable by every user by default."""
+    if sys.platform == "win32":
+        subprocess.run(["icacls", str(folder), "/grant", "*S-1-5-32-545:(OI)(CI)R"], check=True, timeout=60)
+
+
 def receipt(brain) -> dict:
     return json.loads(Path(brain.receipt_path).read_text(encoding="utf-8"))
 
@@ -157,6 +187,7 @@ def test_done_without_a_final_check_is_not_done(tmp_path):
 
 
 def test_a_verified_run_is_done_with_evidence_for_the_submit(tmp_path):
+    share_with_all_users(tmp_path)
     brain, result = run('type "hello"\npress return\ndone "sent"\n', tmp_path, typed="match")
     assert brain.outcome.state == "done", brain.outcome
     r = receipt(brain)
@@ -166,7 +197,8 @@ def test_a_verified_run_is_done_with_evidence_for_the_submit(tmp_path):
     assert (folder / submit["before"]).is_file() and (folder / submit["after"]).is_file()
     assert r["request"] == "fill in the entry form" and r["turns"][0]["provider"].startswith("fake")
     assert "hello" not in Path(brain.receipt_path).read_text(encoding="utf-8")
-    assert oct(Path(brain.receipt_path).stat().st_mode & 0o777) == "0o600"
+    assert_owner_only(Path(brain.receipt_path))
+    assert_owner_only(folder / submit["before"])
 
 
 def test_mcp_task_status_has_the_state_reason_and_receipt(tmp_path):
@@ -191,14 +223,16 @@ def test_mcp_task_status_has_the_state_reason_and_receipt(tmp_path):
 
 
 def test_a_task_receipts_dir_is_checked_and_created_owner_only(tmp_path):
+    share_with_all_users(tmp_path)
     new = tmp_path / "client" / "receipts"
     assert evidence.task_receipts_dir(str(new)) == str(new.resolve())
-    assert new.is_dir() and oct(new.stat().st_mode & 0o777) == "0o700"
+    assert new.is_dir()
+    assert_owner_only(new)
     assert evidence.task_receipts_dir(str(new)) == str(new.resolve())  # an existing folder is fine
     (tmp_path / "a-file").write_text("x", encoding="utf-8")
     for bad, why in [
         ("receipts", "absolute"),
-        ("/etc/freefall-receipts", "home or temporary"),
+        (str(Path(tmp_path.anchor) / "etc" / "freefall-receipts"), "home or temporary"),
         (str(Path.home()), "home or temporary"),
         (str(tmp_path / "a-file"), "not a folder"),
         ("", "invalid"),

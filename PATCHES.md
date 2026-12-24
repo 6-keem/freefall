@@ -60,6 +60,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | issue #12 | CI on this branch | `ci.yml` also runs on a push to `privacy`; pull requests were already covered, but one that conflicts with its base gets no run | this fork only | never: upstream has no `privacy` branch |
 | issue #18 | Receipts say what the loop guard saw per click | A click's receipt step has `click`: which repeat it is, how many earlier ones had the same screen (with and without self-moving areas), number of self-moving squares and whether the click was near one, role from a fixed list, sent / warned / stopped, and why it was or was not turned into `press #N`. Counts and fixed words only; clicks and warnings are unchanged | this fork | upstream records the same |
 | issue #17 | The local model is loaded before the first request | When the talk keys go down or Freefall comes to the front (its command box), Ollama on this computer or its network is asked to load the planner's model (else `privacy_route`'s): the model's name only, at most once in 4 minutes, never during a task. It unloads after Ollama's own idle time (5 minutes by default). With a target app Freefall coming to the front is not reported, so only the talk keys count | this fork | upstream preloads local models |
+| issue #22 | A Drive click is not judged by the app in front | With a never-touch app in front, a Drive click where no window was found (the bare desktop) was refused. The windows under the point still decide (patch 10) | this fork | patch 10 is dropped |
 
 ## Settings this branch adds
 
