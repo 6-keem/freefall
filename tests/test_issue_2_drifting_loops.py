@@ -10,15 +10,20 @@ from test_action_verify import SAME, H, W, shot, text_of
 from test_brain import DISPLAY, _clicks, _live
 
 
-def drifting(script, text=lambda n: "", *, tick=lambda n, k: 4 * n + k, idle=(0.3, 1.5, 2.5), turns=10, menu=False):
+def drifting(
+    script, text=lambda n: "", *, tick=lambda n, k: 4 * n + k, idle=(0.3, 1.5, 2.5), turns=10, menu=False, watch=False
+):
     """After the n-th action the page says text(n); the bar at the top right
-    is redrawn at each `idle` second after it, whatever was clicked."""
-    brain, provider, backend, _ = _live(script, max_turns=turns, replan_check=False)
+    is redrawn at each `idle` second after it, whatever was clicked. `watch`:
+    _replan_watch looks at those frames too, while the planner writes."""
+    brain, provider, backend, decider = _live(script, max_turns=turns, replan_check=watch)
+    if watch:
+        provider.delay_s = 0.1
     run, n = brain.executor.execute, 0
 
     def show(k, t):
         jpeg = shot(text(n), clock=tick(n, k) % 13, menu=menu and n % 2 == 1)
-        brain.ring.push(Frame(jpeg, W, H, t, display=DISPLAY))
+        brain.ring.push(Frame(jpeg, W, H, t, display=DISPLAY, meta={"changed_rect": [1195, 0, 80, 25]}))
 
     async def execute(cmd, f):
         nonlocal n
@@ -30,11 +35,14 @@ def drifting(script, text=lambda n: "", *, tick=lambda n, k: 4 * n + k, idle=(0.
 
     brain.executor.execute = execute
     show(0, brain.clock.now())
-    return asyncio.run(brain.run("go on")), provider, _clicks(backend)
+    result = asyncio.run(brain.run("go on"))
+    assert not any("needs_replan" in call["questions"] for call in decider.calls)
+    return result, provider, _clicks(backend)
 
 
-def test_a_click_that_does_nothing_beside_a_running_clock_is_stopped():
-    result, provider, clicks = drifting("click 236 415\n")
+@pytest.mark.parametrize("watch", [False, True])
+def test_a_click_that_does_nothing_beside_a_running_clock_is_stopped(watch):
+    result, provider, clicks = drifting("click 236 415\n", watch=watch)
     assert result.status == "stuck" and clicks == 4, result
     assert any(SAME in text_of(c) for c in provider.calls)
 
@@ -52,8 +60,9 @@ def test_a_counter_a_next_page_or_a_shrinking_list_beside_a_clock_goes_on(text):
     assert result.status == "max_turns" and clicks == 10, result
 
 
-def test_a_change_near_the_click_goes_on_even_where_the_screen_moves():
-    result, _, clicks = drifting("click 1230 40\n")
+@pytest.mark.parametrize("watch", [False, True])
+def test_a_change_near_the_click_goes_on_even_where_the_screen_moves(watch):
+    result, _, clicks = drifting("click 1230 40\n", watch=watch)
     assert result.status == "max_turns" and clicks == 10, result
 
 

@@ -2789,23 +2789,24 @@ class Brain:
         moving = self._turn_moving.union(*(v[3] for v in self._visits if v[1] == acts))
         if now is None or not moving or not few_cells(moving, now):
             return 0
-        return self._same_visits(acts, [[x * CELL, y * CELL, CELL, CELL] for x, y in moving])
+        return self._same_visits(acts, moving)
 
-    def _same_visits(self, acts: list[str], moving: list[list[int]] | None = None) -> int:
+    def _same_visits(self, acts: list[str], moving: frozenset[tuple[int, int]] = frozenset()) -> int:
         """How many earlier turns ran exactly `acts` on the screen this turn
-        started from. Small areas that change on their own (a clock, a
-        spinner) do not make it another screen, unless a click was near one."""
+        started from. The `moving` cells do not make it another screen, unless
+        a click was near one."""
         now = self._turn_frame
         if now is None or self.cfg.dry_run:
             return 0
-        limit, near = self.cfg.replan_min_area * now.width * now.height, NEAR_CLICK_PX
-        n = 0
+        near, n = NEAR_CLICK_PX, 0
         for then, did, points, _ in self._visits:
             if did == acts:
                 own = [
-                    (x, y, w, h)
-                    for x, y, w, h in [a for a in self._changing_areas if a[2] * a[3] < limit] + (moving or [])
-                    if not any(x - near <= px <= x + w + near and y - near <= py <= y + h + near for px, py in points)
+                    [x, y, CELL, CELL]
+                    for x, y in ((column * CELL, row * CELL) for column, row in moving)
+                    if not any(
+                        x - near <= px <= x + CELL + near and y - near <= py <= y + CELL + near for px, py in points
+                    )
                 ]
                 n += same_screen(then, now, own)
         return n
