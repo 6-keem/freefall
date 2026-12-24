@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -66,6 +67,8 @@ SAYS = [
     f"I typed {TYPED}",
     "The password is hunter2",
     "H a r r i e t, h-a-r-r-i-e-t, Ｈａｒｒｉｅｔ, 김 민 수, harr\u200biet",
+    "H/a/r/r/i/e/t, H_a_r_r_i_e_t, 김/민/수, H\u0332a\u0332r\u0332riet, Hárriet, MrHarriet, HarrietV, vanes",
+    "It starts with Harr, the phone ends in 5432, the card in 4242, [ID_5432], [PHONE_01098765432]",
 ]
 
 
@@ -258,14 +261,51 @@ def test_the_users_own_tasks_memory_and_notes_stay_out(monkeypatch):
         dict(payload(*SCREEN), truncated=True),
         payload(*SCREEN, seq=3),  # read before the frame the executor got
         payload(*[dict(e, source="text") for e in SCREEN]),  # recognized from the picture only
-        payload(*SCREEN, el(15, value="x" * 300)),  # the client's or our cut
+        payload(*SCREEN, el(15, value="x" * 300)),  # our cut
+        payload(*SCREEN, el(15, value="Dear all,\n\n" * 10 + "Dear all, ")),  # the client's, at 120 characters
+        payload(*SCREEN, seq=19),  # read for a later frame than the executor got
+        payload(*SCREEN[:3]),  # an app that lists next to nothing
+        payload(*SCREEN, dict(el(15, label="Balthazar"), source="text")),  # some of it from the picture
+        "whole screen",  # other apps are in the picture
     ],
 )
 def test_a_screen_not_read_in_full_sends_no_text(monkeypatch, screen):
     async def run():
-        async with supervised(monkeypatch, [['done "Saved"']], screen=screen) as (mcp, *_):
+        whole = screen == "whole screen"
+        setup = lambda s: setattr(s, "capture_mode", "screen" if whole else "app")  # noqa: E731
+        kw = dict(screen=SCREEN if whole else screen, setup=setup)
+        async with supervised(monkeypatch, [['done "Saved"']], **kw) as (mcp, *_):
             got = await step(mcp)
             assert got["text"] == WITHHELD and got["final_state"] in ("done", "unknown", "needs_human", "failed")
+
+    asyncio.run(run())
+
+
+def test_an_unchanged_table_still_counts_as_read():
+    sup = Supervision(SimpleNamespace(private_capture=True), "Save")
+    t = table(*SCREEN)
+    t.frame_seq = 30
+    sup.saw(t, 25)
+    assert not sup.failed
+
+
+@pytest.mark.parametrize(
+    "said, not_told",
+    [
+        ("teirraH, 수민김", ["teirraH", "수민김"]),
+        ("김씨, 김 씨, 山さん", ["김", "山"]),
+        ("Jose Nunez, OBrien, hf_abcXYZ12345", ["Jose", "Nunez", "Brien", "abcXYZ", "123"]),
+        ("From Balthazar", ["Balthazar"]),  # an element whose centre is off the frame
+    ],
+)
+def test_other_forms_of_a_value_are_covered(monkeypatch, said, not_told):
+    more = [el(15, value="José Núñez"), el(16, value="Conan O'Brien"), el(17, value="hf_abcXYZ12345")]
+    tall = dict(el(18, value="Balthazar Quux"), h=4000)
+
+    async def run():
+        async with supervised(monkeypatch, [[f'done "{said}"']], screen=[*SCREEN, *more, tall]) as (mcp, *_):
+            got = await step(mcp)
+            assert got["text"] != WITHHELD and not [x for x in not_told if x in got["text"]], got
 
     asyncio.run(run())
 
@@ -362,7 +402,8 @@ def test_other_modes_are_refused(monkeypatch, mode):
 def test_a_hosted_executor_is_refused(monkeypatch):
     async def run():
         async with supervised(monkeypatch, [['done "ok"']]) as (_, s, _e):
-            for spec, base in [("openai:gpt-5", {}), ("ollama:qwen3.5:9b", {"ollama": "https://x.example/v1"})]:
+            for spec, base in [("openai:gpt-5", {}), ("ollama:qwen3.5:9b", {"ollama": "https://x.example/v1"}),
+                               ("ollama:gpt-oss:120b-cloud", {}), (" Ollama:kimi-k2:Cloud ", {})]:  # fmt: skip
                 s.cfg.base_urls = base
                 got = await s.call("supervised_run", text="Save", executor=spec)
                 assert got == dict(task_id=None, state="refused", code="executor_not_local")
@@ -441,7 +482,7 @@ def test_every_outcome_has_a_known_code():
 
 
 def test_only_hashes_of_the_screen_are_kept():
-    sup = Supervision(None, "Save the form")
+    sup = Supervision(SimpleNamespace(private_capture=True), "Save the form")
     sup.saw(table(*SCREEN), 17)
     # Digits alone can be part of a hash.
     assert not sup.failed and not [c for c in leaks(repr(vars(sup))) if not c.isdigit()]

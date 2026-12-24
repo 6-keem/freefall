@@ -30,6 +30,7 @@ SECURE_ROLES = {"AXSecureTextField", "password text", "password"}
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
+CLIENT_TEXT = 120  # the shortest cap a client puts on a text; one this long may be the start of a longer one
 PROMPT_VALUE_CHARS = 60
 # help: the AX help text (tooltip); ancestor: the nearest named ancestor of an
 # element without a name of its own; dialog: the title and text of the dialog,
@@ -97,6 +98,10 @@ class ElementTable:
     elements: dict[int, dict]
     truncated: bool = False
     t: float = field(default_factory=time.monotonic)
+    # For supervised mode, which must know whether the screen was read in full.
+    read_seq: int = -1  # the frame it was read for; frame_seq moves on while it stays unchanged
+    cut: bool = False  # a text at a client's or our length cap: the rest of it is unknown
+    off_centre: list[str] = field(default_factory=list)  # texts of elements left out below, partly on the frame
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -164,6 +169,7 @@ def parse_table(data: dict) -> ElementTable:
     w, h = frame
     out: dict[int, dict] = {}
     seen: set[int] = set()
+    cut, off_centre = False, []
     for e in els:
         if not isinstance(e, dict):
             raise ValueError("invalid element")
@@ -173,6 +179,11 @@ def parse_table(data: dict) -> ElementTable:
             raise ValueError("invalid element")
         seen.add(n)
         x, y, ew, eh = box
+        if role not in SECURE_ROLES:
+            raw = [v for k in TEXT_KEYS if isinstance(v := e.get(k), str)]
+            cut |= any(len(v) >= CLIENT_TEXT for v in raw)
+            if x < w and y < h and x + ew > 0 and y + eh > 0:
+                off_centre += raw if not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h) else []
         if ew <= 0 or eh <= 0 or not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h):
             continue  # not on the frame: the model cannot see it, so it does not get it
         el: dict[str, Any] = {"role": role[:64], "x": x, "y": y, "w": ew, "h": eh}
@@ -195,7 +206,17 @@ def parse_table(data: dict) -> ElementTable:
         if len(out) >= MAX_ELEMENTS:
             break
     capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
-    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped)
+    return ElementTable(
+        table,
+        seq,
+        w,
+        h,
+        out,
+        truncated=data.get("truncated") is True or capped,
+        read_seq=seq,
+        cut=cut,
+        off_centre=off_centre,
+    )
 
 
 class ElementStore:

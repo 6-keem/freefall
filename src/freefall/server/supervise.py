@@ -8,17 +8,23 @@ words, which goes through `Supervision.private` first. Never a frame, an element
 typed text, an error, a task title or a receipt or its path.
 
 `Supervision.private` covers links, what screen_redact and redact find, names
-with a dot (hosts, files), paths, long numbers, and every text the executor
-read on the screen or typed in this task, matched the way known_values does
-it: only salted hashes are kept. Words of the supervisor's
-own instruction and common interface words stay. A fixed sentence takes the
-text's place when the screen could not be read in full as text (no element
-table, or a cut or late one), when a password or code is mentioned, and when
-anything fails.
+with a dot (hosts, files), paths, numbers of three digits or more, and every
+text the executor read on the screen or typed in this task, matched the way
+known_values does it: only salted hashes are kept. A part of such a word (four
+letters), a longer word around it, its reverse, and one split by punctuation
+count too. Words of the supervisor's own instruction and common interface words
+stay. A fixed sentence takes the text's place when the screen could not be read
+in full as text (no element table, a cut or late one, one of another moment, a
+text at a length cap, fewer than MIN_ELEMENTS elements, text recognized from
+the picture, other apps in the picture), when a password or code is mentioned,
+and when anything fails.
 
-Limits: a value the executor words differently (a translation, another
-spelling, a nickname) is not recognized, and codes and step counts still tell
-what kind of work was done.
+Limits: not recognized are a value the executor words differently (translated,
+transliterated, a nickname, digits as words) or gives in pieces of one to three
+letters, and text the client's table leaves out: in a picture, in a control
+that names nothing, scrolled partly off the top left, or gone within a moment.
+Whether something the supervisor names is there can be learned from how a step
+ends. Codes and step counts still tell what kind of work was done.
 """
 
 from __future__ import annotations
@@ -30,9 +36,9 @@ from typing import Any
 
 from .. import typed_text
 from ..commands import ELEMENT_VERBS, VERBS, is_ocr
-from ..elements import MAX_TEXT, TEXT_KEYS, ElementTable
+from ..elements import TEXT_KEYS, ElementTable
 from ..evidence import CODES, STATES
-from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _Group, digest, normalize
+from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest, normalize
 from ..redact import MARK, redact
 from ..safety import egress
 from ..screen_redact import LABEL, ScreenRedactor
@@ -43,13 +49,15 @@ MAX_SHOWN = 200
 MAX_TASK_CHARS = 4000
 TASKS_KEPT = 50
 STEPS_SHOWN = 10
+MIN_ELEMENTS = 10  # below this the client itself calls an app unreadable (textThreshold)
+GRAM = 4  # letters of a longer word on the screen that are enough to hide a word
 MODES = ("dry-run", "background", "drive")  # not guide: it answers with what is on the screen
 RESULTS = {"acked", "unknown", "failed", "refused", "simulated"}
 CHECKS = {"match", "mismatch", "changed", "no_change", "unchecked"}
 
 # A secret has no shape to look for: with one of these words nothing is sent.
 _SECRET = re.compile(
-    r"pass ?-?(?:word|code|phrase|key)|\bpw\b|\bpwd\b|\bpins?\b|\botp\b|\bcvv\b|\bcvc\b|credential|secret|token|api ?key"
+    r"pass ?-?(?:word|code|phrase|key)|passwd|(?<![a-z])(?:pw|pwd|pins?|otp|cvv|cvc)(?![a-z])|credential|secret|token|api ?key"
     r"|(?:verification|security|login|auth\w*|one-time|access) code"
     r"|비밀번호|비번|암호|패스워드|인증\s?번호|보안\s?코드|인증\s?코드|핀\s?번호"
     r"|パスワード|パスコード|暗証番号|認証(?:番号|コード)|確認コード|秘密|合言葉",
@@ -58,7 +66,10 @@ _SECRET = re.compile(
 _LINK = re.compile(r"\S*(?:://|\bwww\.|\bmailto:)\S*", re.I)
 _PATH = re.compile(r"(?:~|\B|[A-Za-z]:)[/\\][^\s\"',;]+")
 _DOTTED = re.compile(r"[^\s\"'(),;]*\w\.[^\W\d_][^\s\"'(),;]*")
-_NUMBER = re.compile(r"\d(?:[\s.,:/\-]{0,2}\d){4,}")
+# Three digits are already the end of a phone or card number.
+_NUMBER = re.compile(r"\d(?:[\W_]{0,3}\d){2,}|[〇零一二三四五六七八九]{3,}")
+# A surname of one character is too short to match by itself.
+_ADDRESSED = re.compile(r"(?<![가-힣])[가-힣]\s?[씨님]|[一-龥々]\s?(?:さん|様|氏|くん|君|ちゃん)")
 _KEEP = re.compile(rf"({LABEL.pattern.replace('(', '(?:')}|{re.escape(MARK)}|{re.escape(HIDDEN)})")
 # Pieces of a run written without spaces, where a name can sit: 김민수님, 田中太郎様.
 _RUNS = (
@@ -67,7 +78,7 @@ _RUNS = (
     (re.compile(r"[ァ-ヴー]{4,}"), (3,)),
 )
 # What a hit is widened to, so no part of a name is left next to it.
-_WORD = re.compile(r"[가-힣]+|[一-龥々ヶ]+|[ァ-ヴー]+|[A-Za-z0-9_]+")
+_WORD = re.compile(r"[가-힣]+|[一-龥々ヶ]+|[ァ-ヴー]+|[^\W가-힣一-龥々ヶァ-ヴー]+")
 # Words on almost every screen: hiding them would only make a text unreadable.
 _COMMON = frozenset(
     normalize(w)
@@ -86,6 +97,20 @@ _COMMON = frozenset(
         "キャンセル メニュー ボタン ファイル フォルダ ログイン メール"
     ).split()
 )
+
+
+def _flat(text: str) -> str:
+    """`text` with a space for all but letters and digits and no accents, each
+    character in its place: h/a/r/r/i/e/t is Harriet, Jose is José."""
+    return "".join(
+        (d if (d := unicodedata.normalize("NFD", c)[0]).isascii() else c) if c.isalnum() else " " for c in text
+    )
+
+
+def _grams(word: str) -> set[str]:
+    """The pieces of GRAM letters of a word, for a part of it or a word around it."""
+    norm = "".join(c for c in _fold(word) if c < "\u2e80" and c.isalnum())  # not CJK: _RUNS
+    return {norm[i : i + GRAM] for i in range(len(norm) - GRAM + 1)}
 
 
 def _pieces(text: str):
@@ -109,10 +134,13 @@ class Supervision:
         self.unread = True  # nothing read as text yet: no text goes out
         self.failed = False  # a screen that could not be read in full
         self.final: dict | None = None
-        self._known = frozenset(normalize(w) for w in re.findall(r"\w+", instruction)) | _COMMON
+        self._known = (
+            frozenset(normalize(w) for w in _flat(unicodedata.normalize("NFKC", instruction)).split()) | _COMMON
+        )
         self._salt = secrets.token_bytes(16)
         self._hashes: set[str] = set()
         self._lengths: set[int] = set()
+        self._grams: set[str] = set()
         self._read: set[int] = set()
 
     # ------------------------------------------------------------- the screen
@@ -122,16 +150,20 @@ class Supervision:
             if (
                 table is None
                 or table.truncated
-                or table.frame_seq < seq
-                or all(is_ocr(el) for el in table.elements.values())
+                or table.cut
+                or not table.read_seq <= seq <= table.frame_seq  # another moment's screen
+                or len(table) < MIN_ELEMENTS
+                or any(is_ocr(el) for el in table.elements.values())  # too few controls: the text is in the picture
+                or not self.session.private_capture  # other apps are in the picture
             ):
                 self.failed = True
                 return
             for el in table.elements.values():
                 for key in TEXT_KEYS:
                     if isinstance(text := el.get(key), str):
-                        self.failed |= len(text) >= MAX_TEXT  # the rest of it was cut off
                         self.hide(text, value=key == "value")
+            for text in table.off_centre:
+                self.hide(text, value=True)
             self.unread = False
         except Exception:
             self.failed = True
@@ -142,11 +174,21 @@ class Supervision:
             return
         self._read.add(key)
         allowed = _COMMON if value else self._known
-        for piece in _pieces(text):
+        for piece in _pieces(_flat(unicodedata.normalize("NFKC", text))):
             norm = normalize(piece)
-            if MIN_LEN <= len(norm) <= MAX_LEN and norm not in allowed:
-                self._hashes.add(digest(self._salt, norm))
-                self._lengths.add(len(norm))
+            if norm in allowed:
+                continue
+            for way in (norm, norm[::-1]):
+                if MIN_LEN <= len(way) <= MAX_LEN:
+                    self._hashes.add(digest(self._salt, way))
+                    self._lengths.add(len(way))
+                if " " not in piece.strip():
+                    self._grams |= {digest(self._salt, g) for g in _grams(way)}
+
+    def _part_seen(self, word: str) -> bool:
+        """A part of a word on the screen, or a word with one in it."""
+        word = _flat(word)
+        return normalize(word) not in self._known and any(digest(self._salt, g) in self._grams for g in _grams(word))
 
     # --------------------------------------------------------------- the text
     def private(self, raw: Any) -> str | None:
@@ -164,14 +206,18 @@ class Supervision:
             if _SECRET.search(text):
                 return None
             text = redact(_LINK.sub(HIDDEN, text))
-            text = (self.brain.redactor or ScreenRedactor(self.brain.cfg.known_values)).text(text)
-            for pattern in (_PATH, _DOTTED, _NUMBER):
-                text = self._outside(text, lambda s, p=pattern: p.sub(HIDDEN, s))
+            redactor = self.brain.redactor or ScreenRedactor(self.brain.cfg.known_values)
+            # A label the executor made up can hold anything: [ID_4821].
+            text = LABEL.sub(lambda m: m[0] if redactor.vault.value(m[0]) is not None else HIDDEN, text)
+            text = redactor.text(text)
             seen = KnownValues([_Group(self._salt, frozenset(self._hashes), tuple(sorted(self._lengths)))])
             seen += self.brain.cfg.known_values
 
             def cover(s: str) -> str:
-                hits = seen.find(s)
+                hits = seen.find(_flat(s))
+                for pattern in (_PATH, _DOTTED, _NUMBER, _ADDRESSED):
+                    hits += [m.span() for m in pattern.finditer(s)]
+                hits += [m.span() for m in _WORD.finditer(s) if self._part_seen(m[0])]
                 hits += [m.span() for m in _WORD.finditer(s) if any(a < m.end() and m.start() < b for a, b in hits)]
                 out, at = "", 0
                 for start, end in sorted(hits):
@@ -253,7 +299,8 @@ async def _run(s, text, mode=None, executor="") -> dict:
         return refused("mode_unavailable")
     # Named, so it is always the executor that acts, never an instant command.
     provider = executor or s.cfg.provider
-    if not egress.is_local("provider", provider, s.cfg):
+    # Ollama runs its cloud models elsewhere, behind the address on this computer.
+    if not egress.is_local("provider", provider, s.cfg) or provider.strip().lower().endswith(("-cloud", ":cloud")):
         return refused("executor_not_local")
     sup = Supervision(s, text)
     try:
