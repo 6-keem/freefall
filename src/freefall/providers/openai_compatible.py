@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from ..commands import model_space
 from ..config import _is_loopback
 from ..redact import redact_provider_text
-from ._http import sse_json
+from ._http import post_json, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 OLLAMA_PORT = 11434
@@ -82,6 +82,20 @@ class OpenAICompatibleProvider:
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
         return p
+
+    async def warm(self) -> None:
+        """Ollama only: load the model now. A request with the model's name
+        and no prompt loads it and answers nothing. It sets no options, like
+        `payload`, so the first request finds the same context size and does
+        not load it again; and no keep_alive, so it unloads after Ollama's own
+        idle time (5 minutes, or the user's OLLAMA_KEEP_ALIVE)."""
+        await post_json(
+            f"{self.base_url.rstrip('/').removesuffix('/v1')}/api/generate",
+            headers=self.headers(),
+            payload={"model": self.model},
+            base_url=self.base_url,
+            timeout=60.0,  # giving up sooner could abort a slow load that a task is waiting for
+        )
 
     async def stream(
         self,

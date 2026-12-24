@@ -59,6 +59,9 @@ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex"}
+# At most one Ollama preload in this time (Session.warm_local): shorter than
+# the 5 minutes Ollama keeps a model by default, so it is still loaded.
+WARM_LOCAL_EVERY_S = 4 * 60
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -346,6 +349,7 @@ class Session:
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self.warmed_t = -math.inf  # monotonic time of the last warm_local
         self.display = 0
         self.live = None
         # Live start attempts so far: a late stop of an older Live reports its
@@ -542,16 +546,37 @@ class Session:
         )
         await self.emit("computer.label.updated", label=self.status)
         if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
-            self.warming = asyncio.create_task(self.warm_provider())
+            self.warming = asyncio.create_task(self.warm_provider(self.cfg.provider))
 
-    async def warm_provider(self):
+    def warm_local(self):
+        """The user is about to ask (the talk keys went down, or the command
+        box opened): have Ollama load the model now. Only the configured
+        planner, else privacy_route's, and only on this computer or its
+        network. Not when the session opens: that is the app's launch, and a
+        model takes gigabytes. Not during a task, which has it loaded."""
+        if self.current is not None or (self.warming and not self.warming.done()):
+            return
+        if time.monotonic() - self.warmed_t < WARM_LOCAL_EVERY_S:
+            return
+        specs = [s for s in (self.cfg.provider, self.cfg.privacy_route) if split_spec(s)[0] == "ollama"]
+        if specs:
+            self.warmed_t = time.monotonic()
+            self.warming = asyncio.create_task(self.warm_first_local(specs))
+
+    async def warm_first_local(self, specs):
+        for spec in specs:
+            # In a thread: a server given by name is looked up, which can take seconds.
+            if await asyncio.to_thread(egress.is_local, "provider", spec, self.cfg):
+                return await self.warm_provider(spec)
+
+    async def warm_provider(self, spec):
         """Get the configured planner ready while the user is still speaking:
         for Codex, start its app-server now (shared, so a request that comes
-        first waits for this start instead of a second one). Only that local
-        process starts; nothing about the screen is sent. Any failure is left
-        for the first request to report, as before."""
+        first waits for this start instead of a second one); for Ollama, load
+        the model (warm_local). Nothing about the screen is sent. Any failure
+        is left for the first request to report, as before."""
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
+            await get_provider(spec, self.cfg).warm()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -579,6 +604,8 @@ class Session:
                 self.drop_audio()
                 self.audio_overflow = True
                 return
+            if not self.audio:
+                self.warm_local()
             self.audio.extend(payload)
             self.feed_early(payload)
             return
@@ -857,6 +884,8 @@ class Session:
                 # Checked first: a malformed hold rejects the whole report,
                 # never half of it.
                 self.note_frames_held(d.get("frames_held"))
+                if d.get("frontmost_app") == "Freefall" != self.state.get("frontmost_app"):
+                    self.warm_local()  # most likely its command box
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
