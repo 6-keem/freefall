@@ -340,13 +340,14 @@ def test_configured_known_values_are_covered(monkeypatch):
 
 
 # ---------------------------------------------------------- cannot be turned off
-def test_only_the_four_tools_exist_and_none_takes_a_setting(monkeypatch):
+def test_only_these_tools_exist_and_none_takes_a_setting(monkeypatch):
     async def run():
         async with supervised(monkeypatch, [['done "ok"']]) as (mcp, s, _):
             tools = {t.name: set(t.inputSchema.get("properties", {})) for t in (await mcp.list_tools()).tools}
             assert tools == {
                 "freefall_run_task": {"text", "mode"},
                 "freefall_task_status": {"id"},
+                "freefall_answer": {"id", "question_id", "text"},
                 "freefall_status": set(),
                 "freefall_stop": set(),
             }

@@ -758,6 +758,7 @@ class Brain:
         self.takeovers = 0
         self.task_from_partial = False
         self._done_summary: str | None = None
+        self._question: str | None = None  # supervised mode: what this turn asked the supervisor
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -2536,6 +2537,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            ask=self.cfg.supervision is not None,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -2552,7 +2554,13 @@ class Brain:
             elements=len(table) if table else 0,
         )
 
-        parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
+        parser = LineParser(
+            width=frame.width,
+            height=frame.height,
+            space=self.space,
+            elements=table if table else None,
+            ask=self.cfg.supervision is not None,
+        )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []
@@ -2587,6 +2595,7 @@ class Brain:
         text_parts: list[str] = []
 
         done_queued = False
+        self._question = None
         cut = ""
         # A rejected line stops the rest of its reply: the lines after it were
         # written on the assumption that it ran (`type #7 "..."` refused, then
@@ -2615,6 +2624,11 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
+                    continue
+                if p.verb == "ask":
+                    # Read once the lines before it ran; the lines after it wait for the answer.
+                    self._question, done_queued = p.args["text"], True
+                    n_cmds += 1
                     continue
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
@@ -3658,6 +3672,14 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._question is not None and not self._refused_turn and not self.interrupted.is_set():
+                await self._settle()
+                if self._after_repeat(changes0, result):
+                    break
+                if not await self.cfg.supervision.ask(self._question):
+                    result.status, result.summary = "asked", "the supervisor did not answer a question"
+                    break
+                continue
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
