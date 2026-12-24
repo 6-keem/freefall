@@ -54,6 +54,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 42 | Background scroll moves the page | Scroll bar or `AXScrollToVisible` first, then the wheel; a step that moved nothing is left to the wheel | PR #2746 (open), changed as listed | upstream merges #2746 |
 | 43 | Each action is checked for progress | The same clicks on the same-looking screen stop at the third time, also with other turns in between; a scroll that moves nothing is reported; a slow app is not pressed twice | this fork; ideas from PR #1723, #2607, #2847 | upstream merges those and catches clicks that take turns |
 | issue #2 | Loops on a drifting screen stop | The same clicks stop at the fifth time when the screen differs only where it kept changing on its own (a clock, a banner); a change near the click, or anywhere else, is still progress | this fork | upstream stops such loops |
+| issue #5 | Typed text is checked on Windows and Linux | The Rust clients send `observed.typed_match` like the macOS app: "match" or "mismatch", nothing when the field cannot be read; never a password field, never the text | this fork | upstream's Rust clients read typed text back |
 
 ## Settings this branch adds
 
@@ -156,5 +157,6 @@ freefall sees, keeps in config or logs.
 - local_only_keys knows only the keys the brain sends: a key the planner
   reaches some other way (a click on an extension's button) is not covered.
   A hosted turn reads `hold` lines of earlier turns as they were.
-- Typed-text read-back runs in the macOS client only; other clients' steps
-  are recorded as unchecked.
+- The Windows and Linux clients read typed text back with a target app only.
+  A field they cannot read, or one of 200 characters or more without the
+  text in the part they read, is recorded as unchecked.

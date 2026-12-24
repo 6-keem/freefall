@@ -1159,6 +1159,7 @@ fn a_password_field_is_listed_by_role_and_frame_and_never_typed_into_without_a_y
         "{r:?}"
     );
     assert!(posted(&h) > before, "typed after the yes");
+    assert_eq!(r[0]["observed"].get("typed_match"), None, "a password is not read back");
 
     // A click into the user field: typing there runs unasked.
     let r = command(
@@ -1360,4 +1361,46 @@ fn dry_run_types_nothing_so_it_is_never_refused() {
     );
     assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
     assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn typed_text_is_read_back_and_only_the_verdict_is_sent() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let field = |value: Option<&str>| AxNode {
+        role: "field".into(),
+        focused: true,
+        value: value.map(Into::into),
+        ..button("Name", [100, 100, 200, 30], true)
+    };
+    h.tree.borrow_mut().push(field(Some("")));
+    assert!(c.capture_once().unwrap());
+    for kind in ["media", "media.frame.meta", "ax.elements"] {
+        brain.expect(kind);
+    }
+    let mut run = |value: Option<&str>, line: &str| {
+        *h.tree.borrow_mut() = vec![field(value)];
+        let mut cmd = json!({"cmd_id": "c", "line": line, "frame_seq": 1, "mode": "background"});
+        if line.contains('#') {
+            cmd["element"] = json!({"table": "t1", "n": 1});
+        }
+        let r = command(&mut brain, &mut c, json!([cmd]));
+        assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+        r[0]["observed"].clone()
+    };
+    let via = "pid-events";
+    assert_eq!(
+        run(Some("hi ada"), "type \"ada\""),
+        json!({"via": via, "typed_match": "match"})
+    );
+    assert_eq!(
+        run(Some("hi ad"), "type \"ada\""),
+        json!({"via": via, "typed_match": "mismatch"})
+    );
+    assert_eq!(run(None, "type \"ada\""), json!({"via": via}), "cannot be read");
+    assert_eq!(run(Some("hi ad"), "press a"), json!({"via": via}), "not typing");
+    // An element line reads that element; the fake inserts nothing.
+    assert_eq!(run(Some(""), "type #1 \"ada\"")["typed_match"], json!("mismatch"));
+    let held = run(Some("ada"), "type #1 \"ada\"");
+    assert_eq!(held.get("typed_match"), None, "it was there before");
+    assert!(c.log.is_empty(), "{:?}", c.log);
 }
