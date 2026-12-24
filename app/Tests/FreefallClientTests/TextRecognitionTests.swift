@@ -113,6 +113,19 @@ private func waitUntil(_ timeout: Double = 2, _ cond: @escaping () -> Bool) asyn
         #expect(Set(merged.map(\.row.text)) == ["저장", "閉じる", "삭제", "送信"])
     }
 
+    @Test func onATieAReadingWithStrayMarksGivesWay() {
+        func kept(_ first: String, _ a: Float, _ second: String, _ b: Float) -> [String] {
+            let rect = CGRect(x: 0, y: 10, width: 40, height: 14)
+            return TextRecognition.merge([(RecognizedText(text: first, rect: rect), a)],
+                                         [(RecognizedText(text: second, rect: rect), b)]).map(\.row.text)
+        }
+        #expect(kept("☆ㅅ", 0.3, "次へ", 0.3) == ["次へ"])
+        #expect(kept("롯<", 0.3, "開く", 0.3) == ["開く"])
+        #expect(kept("50% 할인!", 0.3, "对杏", 0.3) == ["50% 할인!"])  // punctuation is not a stray mark
+        #expect(kept("+ 추가", 0.3, "+ネ水", 0.3) == ["+ 추가"])  // both have one: the first stays
+        #expect(kept("다음 >", 0.5, "品", 0.3) == ["다음 >"])  // not a tie
+    }
+
     @Test(.enabled(if: TextRecognitionTests.visionTest))
     func realVisionReadsShortWordsOfAKoreanAndJapaneseUser() throws {
         for word in ["送信", "保存", "ログイン", "저장", "Export"] {  // not test arguments: parallel Vision calls block every test thread
