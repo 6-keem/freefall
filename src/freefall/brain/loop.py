@@ -279,6 +279,9 @@ class BrainConfig:
     receipts_dir: str = ""
     evidence_retention_days: float = 7.0
     receipt_id: str = ""
+    # Supervised mode (server/supervise.py): what the executor saw is noted
+    # there, so nothing of it reaches the supervisor. None: not supervised.
+    supervision: Any = None
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -2458,6 +2461,8 @@ class Brain:
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         self._table_for = frame.seq
+        if self.cfg.supervision is not None:
+            self.cfg.supervision.saw(self.table, frame.seq)
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False

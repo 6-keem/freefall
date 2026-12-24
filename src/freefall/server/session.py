@@ -49,7 +49,7 @@ from ..typed_text import scrub as scrub_typed
 from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
-from . import routines
+from . import routines, supervise
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
@@ -321,6 +321,7 @@ class Session:
         # Tasks whose last run ended on a question to the user (public #1164):
         # MCP reports them as needing input, not completed.
         self.asked = set()
+        self.supervised = {}  # task id -> Supervision (supervise.py)
         self.outcomes = {}  # task id -> final_state, reason, receipt (evidence.py)
         self.state = {}
         self.state_t = 0.0  # monotonic time of the last client.state
@@ -1100,11 +1101,15 @@ class Session:
         task_receipts_dir=None,
         local_only_keys=None,
         known_values=None,
+        supervision=None,
     ):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands).
         local_only: this task builds nothing that sends data off this computer
-        (MCP `local_only`); the session's own `local_only` applies anyway."""
+        (MCP `local_only`); the session's own `local_only` applies anyway.
+        supervision: a supervised task (supervise.py). The executor gets the
+        labels, not the values, and none of the user's memory, earlier tasks
+        or app notes; confirmations stay on."""
         cfg = (
             replace(self.cfg, local_only=True)
             if local_only and not getattr(self.cfg, "local_only", False)
@@ -1134,7 +1139,9 @@ class Session:
             printer=lambda _: None,
             pointer=None if guide else self.pointer(cfg),  # the pointer lane clicks: never in Guide
             elements=self.elements if self.target_app and not self.local else None,
-            app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
+            app_notes=AppNotes.in_data_dir(cfg.data_dir)
+            if self.app_notes and getattr(cfg, "data_dir", "") and supervision is None
+            else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
@@ -1144,9 +1151,10 @@ class Session:
                 max_turns=cfg.turns_for(self.mode),
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                redact_screen=cfg.redact_screen,
-                mask_personal_fields=cfg.mask_personal_fields,
+                frames_per_turn=cfg.frames_per_turn if supervision is None else 1,
+                redact_screen=cfg.redact_screen if supervision is None else "on",
+                mask_personal_fields=cfg.mask_personal_fields or supervision is not None,
+                supervision=supervision,
                 allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
                 task_allowed_hosts=list(allowed_hosts or []),
                 # The user's keys and the task's own (MCP local_only_keys).
@@ -1173,6 +1181,9 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
+        if supervision is not None:
+            supervision.brain = b
+            b.gate.confirmations = True
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
@@ -1183,12 +1194,14 @@ class Session:
         # element table. drive_consent is not the planner's business either.
         state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
         if state_hint:
+            if supervision is not None:
+                supervision.hide(json.dumps(state_hint, ensure_ascii=False))
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
-        if planning and self.memory:
+        if planning and self.memory and supervision is None:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
             b.private_hints.append(hint)  # in the prompt, never in the run log
-        if planning and not guide and (earlier := self.history):
+        if planning and not guide and supervision is None and (earlier := self.history):
             hint = history_hint(earlier)
             b.hints.append(hint)
             b.private_hints.append(hint)  # like the memory: in the prompt, never in the run log
@@ -1264,6 +1277,7 @@ class Session:
         receipts_dir=None,
         local_only_keys=None,
         known_values=None,
+        supervision=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1317,6 +1331,7 @@ class Session:
                 task_receipts_dir=receipts_dir,
                 local_only_keys=local_only_keys,
                 known_values=known_values,
+                supervision=supervision,
             )
         except Exception:
             self.end_task_mode()
@@ -1951,6 +1966,8 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
+        if op in supervise.OPERATIONS:
+            return await supervise.call(self, op, **args)
         if self.local and op == "run_task" and args.get("mode") != "dry-run":
             # No app attached (the MCP server's own session): only an explicit
             # dry-run may run. Anything else would only simulate its steps and
