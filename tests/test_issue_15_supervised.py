@@ -458,6 +458,30 @@ def test_a_send_waits_for_the_person_even_with_confirmations_off(monkeypatch, ap
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    "line, more, asks",
+    [
+        ("click 56 56", {}, True),  # nothing listed there
+        ("click 56 56", dict(role="AXButton"), True),
+        ("press #20", dict(role="AXButton", ancestor="Message to Kim"), True),
+        ("press #20", dict(role="AXButton", title="➤"), True),
+        ("press #20", dict(role="AXButton", title="Next page"), False),
+        ("click 56 56", dict(role="AXTextField"), False),
+    ],
+)
+def test_a_press_on_something_unnamed_asks(monkeypatch, line, more, asks):
+    """The step is in the supervisor's words: "press the blue arrow" does not say that it sends."""
+    screen = [*SCREEN, *([dict(n=20, x=50, y=50, w=12, h=12, **more)] if more else [])]
+
+    async def run():
+        async with supervised(monkeypatch, [[line], ['done "ok"']], screen=screen, approve=False) as (mcp, _, events):
+            await step(mcp, "Press the blue arrow")
+            assert any(k == "confirm.request" for k, _ in events) is asks
+            assert any(k == "computer.commands" and d["cmds"][0]["line"] == line for k, d in events) is not asks
+
+    asyncio.run(run())
+
+
 def test_stop_leaves_the_users_own_task_alone(monkeypatch):
     async def run():
         async with supervised(monkeypatch, [["wait 3000"]]) as (mcp, s, _):

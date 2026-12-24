@@ -2504,6 +2504,9 @@ class SafetyGate:
         self.user_wait = UserWait()  # the server gives every gate its session's
         self.live = live
         self.confirmations = confirmations
+        # Supervised mode (server/supervise.py): the task is one step in another
+        # model's words, so it cannot vouch for a press on something unnamed.
+        self.supervised = False
         self.held: set[str] = set()
         # Typed since the last Return (TYPED_LINE_CAP); updated in finalize.
         # The server gives every gate of a session the session's record.
@@ -2713,12 +2716,24 @@ class SafetyGate:
                 return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
         return ""
 
+    def _presses(self, cmd: Command, held: Iterable[str]) -> bool:
+        mouse = cmd.args.get("key") == "mouse" or (cmd.args.get("key") == "all" and self.mouse_held(held))
+        return cmd.verb in ("click", "double", "drag", "el_press") or (cmd.verb in ("hold", "release") and mouse)
+
     def _unseen_press(self, cmd: Command, under: str, targets: Sequence[dict], held: Iterable[str]) -> bool:
         """A click, or a mouse button going down or up, on nothing the gate can name."""
-        mouse = cmd.args.get("key") == "mouse" or (cmd.args.get("key") == "all" and self.mouse_held(held))
-        if cmd.verb not in ("click", "double", "drag", "el_press") and not (cmd.verb in ("hold", "release") and mouse):
+        return (
+            self._presses(cmd, held) and not under and not any(element_names(el) for el in self._elements(cmd, targets))
+        )
+
+    def _unnamed_press(self, cmd: Command, targets: Sequence[dict], held: Iterable[str]) -> bool:
+        """A press on nothing with a word for a name of its own: an icon, or
+        a control only its surroundings name. A text field is just focused."""
+        els = self._elements(cmd, targets)
+        names = [str(el.get(k) or "") for el in els for k in ("title", "label", "placeholder", "help", "value")]
+        if any(c.isalnum() for name in names for c in name) or els and all(map(text_field, els)):
             return False
-        return not under and not any(element_names(el) for el in self._elements(cmd, targets))
+        return self._presses(cmd, held)
 
     @staticmethod
     def always_ask(
@@ -3049,6 +3064,8 @@ class SafetyGate:
                 # the screenshot has scored it.
                 if backend.startswith("local") or getattr(self.decider, "text_only", False):
                     floor = "the target is unnamed and the task commits to something"
+            if not floor and self.supervised and self._unnamed_press(cmd, targets, held):
+                floor = "the target has no name"
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
