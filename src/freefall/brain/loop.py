@@ -72,8 +72,9 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
+from .click_verdicts import ClickVerdicts, click_point
 from .prompt import build_context, system_prompt
-from .same_screen import CELL, few_cells, moving_cells, same_screen
+from .same_screen import CELL, few_cells, moving_cells, near_cell, same_screen
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -105,10 +106,8 @@ PRESS_ROLES = frozenset(
 # an app that is only slow. The same press again waits until this long after
 # the first (at most four times app_response_timeout_s), planning time included.
 SLOW_APP_S = 6.0
-# Turns the repeated-step guard remembers, and how near a click an area that
-# keeps changing on its own still counts as that click's effect.
+# Turns the repeated-step guard remembers.
 VISITS_KEPT = 12
-NEAR_CLICK_PX = 48
 # The same clicks on a screen that differs only where it kept changing on its
 # own while nothing was done: warned after the third time, stopped at the fifth.
 DRIFT_VISITS = 4
@@ -801,6 +800,7 @@ class Brain:
         self._turn_points: list[tuple[float, float]] = []
         self._visits: list[tuple[Frame, list[str], list[tuple[float, float]], frozenset[tuple[int, int]]]] = []
         self._turn_moving: frozenset[tuple[int, int]] = frozenset()  # what moved on its own before this turn acted
+        self._click_verdicts = ClickVerdicts()  # what the guard decided per click, for the receipt
         self._same_clicks = 0  # turns in a row with the same clicks, whatever the screen did
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
@@ -1042,6 +1042,8 @@ class Brain:
                 )
             if step is None:
                 continue
+            if self.cfg.receipts_dir and not self.cfg.dry_run:
+                step.click = self._click_verdicts.of(t)
             if step.verify == "unchecked" and step.ack == "acked" and step.verb not in ("type", "el_type"):
                 step.verify = "changed" if t.app_response_t is not None else "no_change"
             steps.append(step)
@@ -1956,7 +1958,10 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
+        at = click_point(cmd) if cmd.verb in CLICK_VERBS else None
+        self._click_verdicts.line(timing, at, cmd.args.get("element") or (self._hit(*at) if at else None))
         if (cmd.verb in MUTATING or cmd.verb in draw.ALL_DRAW_VERBS) and self._repeats(cmd):
+            self._click_verdicts.stopped()
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)
@@ -2768,9 +2773,7 @@ class Brain:
         elif self._turn_typed and cmd.verb == "press" and (RETURN_KEYS | {"tab"}) & set(cmd.args.get("keys", ())):
             self._turn_submits = True
         if cmd.verb in CLICK_VERBS:
-            e = cmd.args.get("element")
-            at = (e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) if e else (cmd.args["x"], cmd.args["y"])
-            self._turn_points.append(at)
+            self._turn_points.append(click_point(cmd))
         if self._repeat_streak >= 1 and self._turn_actions == self._prev_actions[: i + 1]:
             return True
         # Two earlier turns alike, both starting as this one does, on this screen.
@@ -2782,11 +2785,13 @@ class Brain:
             for v in alike
         )
 
+    def _moving_for(self, acts: list[str]) -> frozenset[tuple[int, int]]:
+        return self._turn_moving.union(*(v[3] for v in self._visits if v[1] == acts))
+
     def _drifting_visits(self, acts: list[str]) -> int:
         """_same_visits, also leaving out what was seen moving on its own
         before these turns acted."""
-        now = self._turn_frame
-        moving = self._turn_moving.union(*(v[3] for v in self._visits if v[1] == acts))
+        now, moving = self._turn_frame, self._moving_for(acts)
         if now is None or not moving or not few_cells(moving, now):
             return 0
         return self._same_visits(acts, moving)
@@ -2798,15 +2803,13 @@ class Brain:
         now = self._turn_frame
         if now is None or self.cfg.dry_run:
             return 0
-        near, n = NEAR_CLICK_PX, 0
+        n = 0
         for then, did, points, _ in self._visits:
             if did == acts:
                 own = [
-                    [x, y, CELL, CELL]
-                    for x, y in ((column * CELL, row * CELL) for column, row in moving)
-                    if not any(
-                        x - near <= px <= x + CELL + near and y - near <= py <= y + CELL + near for px, py in points
-                    )
+                    [cell[0] * CELL, cell[1] * CELL, CELL, CELL]
+                    for cell in moving
+                    if not any(near_cell(cell, p) for p in points)
                 ]
                 n += same_screen(then, now, own)
         return n
@@ -3027,7 +3030,13 @@ class Brain:
         self._same_clicks = self._same_clicks + 1 if acts == self._prev_actions else 1
         self._prev_actions = list(acts)
         self._prev_done = done
-        seen = self._turn_points and (self._same_visits(acts) or self._drifting_visits(acts) >= 2)
+        seen = False
+        if self._turn_points:
+            same = self._same_visits(acts)
+            still = None if same else self._drifting_visits(acts)
+            seen = bool(same) or still >= 2
+            earlier = sum(v[1] == acts for v in self._visits)
+            self._click_verdicts.compared(earlier, same, still, self._moving_for(acts))
         if self._turn_points and self._turn_frame is not None:
             self._visits = (self._visits + [(self._turn_frame, list(acts), self._turn_points, self._turn_moving)])[
                 -VISITS_KEPT:
@@ -3042,6 +3051,7 @@ class Brain:
                 )
             self._log("repeat_stuck", typed=self._turn_typed, turn=self._turn_no)
             return True
+        told = len(self.feedback)
         if self._repeat_streak == 1:
             self.feedback.append(
                 "You wrote exactly the same actions as last turn: " + "; ".join(acts) + ". They did not finish "
@@ -3058,6 +3068,8 @@ class Brain:
                 f"You ran {'; '.join(acts)} {self._same_clicks} times in a row. Check in the screenshot that each "
                 "one brought the task closer. If not, do something different, or say what is blocking you."
             )
+        if len(self.feedback) > told:
+            self._click_verdicts.warned()
         return False
 
     async def _answered_late(self, cmd: Command, frame: Frame) -> bool:
@@ -3097,29 +3109,32 @@ class Brain:
         nothing on screen answered (_answered_late has waited), when one
         control and nothing else of this turn's table is under the point.
         None: run the click as written."""
-        a, table = cmd.args, self.table
-        if (
-            cmd.verb != "click"
-            or cmd.as_written != quiet.as_written
-            or cmd.as_written in self._pressed_instead
-            or (a["button"], a["count"]) != ("left", 1)
-            or self.gate.held_keys()
-            or self.gate.mouse_held()
-            or self._changed_since_press()
-            or table is None
-            or self._table_blind()
-        ):
-            return None
+        a, table, why = cmd.args, self.table, self._click_verdicts.fallback
+        if cmd.verb != "click" or cmd.as_written != quiet.as_written:
+            return why("different_click")
+        if cmd.as_written in self._pressed_instead:
+            return why("already_tried")
+        if (a["button"], a["count"]) != ("left", 1):
+            return why("not_plain_left_click")
+        if self.gate.held_keys() or self.gate.mouse_held():
+            return why("input_held")
+        if self._changed_since_press():
+            return why("screen_changed")
+        if table is None or self._table_blind():
+            return why("no_table")
         x, y = a["x"], a["y"]
         rows = [(n, el) for n, el in table.elements.items() if not is_ocr(el)]
         hits = [(n, el) for n, el in rows if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]]
         if len(hits) != 1:
-            return None
+            return why("several_elements" if hits else "no_element")
         n, el = hits[0]
-        if element_role(el) not in PRESS_ROLES or el.get("enabled") is False:
-            return None
+        if element_role(el) not in PRESS_ROLES:
+            return why("role")
+        if el.get("enabled") is False:
+            return why("disabled")
         if not el.get("layer") and any(other.get("layer") for _, other in rows):
-            return None  # an open menu or dialog may cover it
+            return why("may_be_covered")  # an open menu or dialog
+        why("switched")
         self._pressed_instead.add(cmd.as_written)
         self.feedback.append(
             f"{cmd.as_written} had no effect before, so this time it was turned into press #{n}, the element there."
@@ -3543,6 +3558,7 @@ class Brain:
             self._stroke_capped = False
             self._turn_verbs = set()
             self._turn_actions, self._turn_points, self._repeat_blocked = [], [], []
+            self._click_verdicts.new_turn()
             self._turn_typed = self._turn_submits = False
             self._turn_no = turn
             # Lines planned in an earlier turn that never ran (a stop, a
