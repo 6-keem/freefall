@@ -55,6 +55,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 43 | Each action is checked for progress | The same clicks on the same-looking screen stop at the third time, also with other turns in between; a scroll that moves nothing is reported; a slow app is not pressed twice | this fork; ideas from PR #1723, #2607, #2847 | upstream merges those and catches clicks that take turns |
 | issue #2 | Loops on a drifting screen stop | The same clicks stop at the fifth time when the screen differs only where it kept changing on its own (a clock, a banner); a change near the click, or anywhere else, is still progress | this fork | upstream stops such loops |
 | issue #5 | Typed text is checked on Windows and Linux | The Rust clients send `observed.typed_match` like the macOS app: "match" or "mismatch", nothing when the field cannot be read; never a password field, never the text | this fork | upstream's Rust clients read typed text back |
+| issue #3 | A dead click is retried by element | A repeated left click that still changed nothing is sent once as `press #N` when exactly one button-like element is under the point; gated again, dropped if the first click answers late | this fork | upstream does the same |
 
 ## Settings this branch adds
 
