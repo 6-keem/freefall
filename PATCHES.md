@@ -52,6 +52,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 40 | Saved logins | `fill login "name"`: always confirmed, then Touch ID or the Mac password. The site comes from the page's own URL, checked again before each field; the app's signature is verified; works in an app built on this Mac; the mask follows the filled fields | PR #646 and #648 (open), changed as listed | upstream merges both with these checks |
 | 41 | ⇧ twice opens Settings | From any app; Shift held for typing or a shortcut does not count | this fork | upstream adds a way back to Settings |
 | 42 | Background scroll moves the page | Scroll bar or `AXScrollToVisible` first, then the wheel; a step that moved nothing is left to the wheel | PR #2746 (open), changed as listed | upstream merges #2746 |
+| 43 | Each action is checked for progress | The same clicks on the same-looking screen stop at the third time, also with other turns in between; a scroll that moves nothing is reported; a slow app is not pressed twice | this fork; ideas from PR #1723, #2607, #2847 | upstream merges those and catches clicks that take turns |
 
 ## Settings this branch adds
 

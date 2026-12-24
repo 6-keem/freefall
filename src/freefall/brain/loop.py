@@ -72,6 +72,7 @@ from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
+from .same_screen import same_screen
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -91,6 +92,17 @@ REJECTED_FEEDBACK = "Your last line was rejected and did not run; re-check the s
 # those keys are still the answer; any other key is a takeover.
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
+# Keys that move a scrollable view: on their own they should move the screen.
+PAGING_KEYS = frozenset({"pageup", "pagedown", "home", "end"})
+CLICK_VERBS = frozenset({"click", "double", "el_press"})
+# A press that changed nothing within app_response_timeout_s may have reached
+# an app that is only slow. The same press again waits until this long after
+# the first (at most four times app_response_timeout_s), planning time included.
+SLOW_APP_S = 6.0
+# Turns the repeated-step guard remembers, and how near a click an area that
+# keeps changing on its own still counts as that click's effect.
+VISITS_KEPT = 12
+NEAR_CLICK_PX = 48
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
@@ -739,6 +751,10 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._held_at_mutation: frozenset[str] = frozenset()  # keys held down when that command ran
+        # The last press that changed nothing on screen: the line, when it
+        # went out and the newest frame seq before it.
+        self._quiet_press: tuple[Command, float, int] | None = None
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -768,6 +784,13 @@ class Brain:
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        # Turns that clicked: the screen the planner saw, their action lines
+        # and where they clicked. The same lines on the same screen a third
+        # time are a loop, also when other turns or a flash came in between.
+        self._turn_frame: Frame | None = None
+        self._turn_points: list[tuple[float, float]] = []
+        self._visits: list[tuple[Frame, list[str], list[tuple[float, float]]]] = []
+        self._same_clicks = 0  # turns in a row with the same clicks, whatever the screen did
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
@@ -1934,11 +1957,23 @@ class Brain:
             timing.extra["verdict"] = "deny"
             timing.extra["repeat_skipped"] = True
             self._repeat_blocked.append("type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written)
-            self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
+            self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran twice without progress)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
+        if self._quiet_press is not None and cmd.verb in MUTATING:
+            if await self._answered_late(cmd, frame):
+                self.interrupt("the app answered late")
+                self.feedback.append(
+                    f"{cmd.as_written} did not run: the screen changed after your last screenshot, so your "
+                    "earlier action may have worked after all. Look at the new screenshot first."
+                )
+            if self._stopping():
+                if assessment is not None:
+                    assessment.cancel()
+                self._skip_stopped(cmd, timing)
+                return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -2131,6 +2166,7 @@ class Brain:
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
+                self._held_at_mutation = frozenset(self.gate.held_keys())
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         if res.error in (None, NO_ACKNOWLEDGEMENT):  # one that may have run counts as run
@@ -2394,7 +2430,7 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
-        frame = frames[-1]
+        frame = self._turn_frame = frames[-1]
         self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
@@ -2712,7 +2748,35 @@ class Brain:
             self._turn_submits = has_line_break(text) or "\t" in text or "\x19" in text
         elif self._turn_typed and cmd.verb == "press" and (RETURN_KEYS | {"tab"}) & set(cmd.args.get("keys", ())):
             self._turn_submits = True
-        return self._repeat_streak >= 1 and self._turn_actions == self._prev_actions[: i + 1]
+        if cmd.verb in CLICK_VERBS:
+            e = cmd.args.get("element")
+            at = (e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) if e else (cmd.args["x"], cmd.args["y"])
+            self._turn_points.append(at)
+        if self._repeat_streak >= 1 and self._turn_actions == self._prev_actions[: i + 1]:
+            return True
+        # Two earlier turns alike, both starting as this one does, on this screen.
+        alike = [v for v in self._visits if v[1][: i + 1] == self._turn_actions]
+        return any(sum(w[1] == v[1] for w in alike) >= 2 and self._same_visits(v[1]) >= 2 for v in alike)
+
+    def _same_visits(self, acts: list[str]) -> int:
+        """How many earlier turns ran exactly `acts` on the screen this turn
+        started from. Small areas that change on their own (a clock, a
+        spinner) do not make it another screen, unless a click was near one."""
+        now = self._turn_frame
+        if now is None or self.cfg.dry_run:
+            return 0
+        limit, near = self.cfg.replan_min_area * now.width * now.height, NEAR_CLICK_PX
+        n = 0
+        for then, did, points in self._visits:
+            if did == acts:
+                own = [
+                    (x, y, w, h)
+                    for x, y, w, h in self._changing_areas
+                    if w * h < limit
+                    and not any(x - near <= px <= x + w + near and y - near <= py <= y + h + near for px, py in points)
+                ]
+                n += same_screen(then, now, own)
+        return n
 
     def _repeats_typing(self) -> bool:
         """This turn types exactly what the last turn that acted typed, with
@@ -2927,8 +2991,12 @@ class Brain:
             self._repeat_streak += 1
         else:
             self._repeat_streak = 0
+        self._same_clicks = self._same_clicks + 1 if acts == self._prev_actions else 1
         self._prev_actions = list(acts)
         self._prev_done = done
+        seen = self._same_visits(acts) if self._turn_points else 0
+        if self._turn_points and self._turn_frame is not None:
+            self._visits = (self._visits + [(self._turn_frame, list(acts), self._turn_points)])[-VISITS_KEPT:]
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
             result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
@@ -2945,6 +3013,37 @@ class Brain:
                 "the task. Do something different, or say what is blocking you. The same actions again will be "
                 "skipped."
             )
+        elif seen:
+            self.feedback.append(
+                "You already ran " + "; ".join(acts) + " on a screen that looks the same as the one before this "
+                "turn, so it did not move the task on. Do something different, or say what is blocking you."
+            )
+        elif self._turn_points and self._same_clicks >= 3 and not self.cfg.dry_run:
+            self.feedback.append(
+                f"You ran {'; '.join(acts)} {self._same_clicks} times in a row. Check in the screenshot that each "
+                "one brought the task closer. If not, do something different, or say what is blocking you."
+            )
+        return False
+
+    async def _answered_late(self, cmd: Command, frame: Frame) -> bool:
+        """Before a press that repeats one with no visible effect (or a click
+        after such a Return: often the same send). True once the screen
+        changes after `frame`, the picture the planner saw: the first press
+        worked, only slowly. False when nothing changed until SLOW_APP_S after
+        it, so a dead button is pressed again as before."""
+        assert self._quiet_press is not None
+        (quiet, since, seq), self._quiet_press = self._quiet_press, None
+        if cmd.as_written != quiet.as_written and not (quiet.verb == "press" and cmd.verb in CLICK_VERBS):
+            return False
+        if any(f.changed and seq < f.seq <= frame.seq for f in self.ring.latest(1 << 16)):
+            return False  # the planner saw the answer
+        end = since + min(SLOW_APP_S, 4 * self.cfg.app_response_timeout_s)
+        while not self._stopping():
+            left = end - self.clock.now()
+            if await self.ring.wait_for(lambda f: f.changed and f.seq > frame.seq, max(0.0, min(left, 0.1))):
+                return True
+            if left <= 0:
+                break
         return False
 
     async def _replan_watch(self, request_t: float) -> None:
@@ -3038,9 +3137,9 @@ class Brain:
 
     async def _settle(self) -> bool:
         """Wait (bounded) until the screen shows a reaction to our last action.
-        True when a click or a Return since the last settle changed nothing on
-        screen (public #624): the model is told, and a done written after it
-        is not taken as done.
+        True when a click, a Return, a scroll or a paging key since the last
+        settle changed nothing on screen (public #624, #1663): the model is
+        told, and a done written after it is not taken as done.
 
         A client's frame can reach the brain before the action's
         acknowledgement; when the client says when it posted the input and
@@ -3066,6 +3165,20 @@ class Brain:
                         f"No visible screen change after {cmd.as_written}. "
                         "Verify the target position or try a different control."
                     )
+                elif cmd.verb == "scroll" or (
+                    cmd.verb == "press"
+                    and not self._held_at_mutation
+                    and len(cmd.args.get("keys", [])) == 1
+                    and cmd.args["keys"][0] in PAGING_KEYS
+                ):
+                    no_change = True
+                    self.feedback.append(
+                        f"No visible screen change after {cmd.as_written}. The view may already be at its end, or "
+                        "the pointer or focus may not be on the part that scrolls: check the scroll bar, then "
+                        "scroll over that part, or go on without scrolling."
+                    )
+                if no_change and self._seq_at_mutation is not None and (cmd.verb in CLICK_VERBS or cmd.verb == "press"):
+                    self._quiet_press = cmd, self._last_dispatch_t, self._seq_at_mutation
             self._last_mutating_cmd = None
         return no_change
 
@@ -3347,7 +3460,7 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
-            self._turn_actions, self._repeat_blocked = [], []
+            self._turn_actions, self._turn_points, self._repeat_blocked = [], [], []
             self._turn_typed = self._turn_submits = False
             self._turn_no = turn
             # Lines planned in an earlier turn that never ran (a stop, a
