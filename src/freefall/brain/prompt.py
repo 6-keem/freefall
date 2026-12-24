@@ -236,6 +236,15 @@ Your own drawings (orange outlines, arrows, numbered badges, labels and cards wi
 """
 
 
+ASK_PROMPT = """
+Supervisor (available in this session: a larger model that gave you this task; it cannot see the screen):
+ask "short question"      (ask it how to go on, and stop there; its advice comes with the next screenshot)
+- Ask only when you are stuck or two ways look right, at most a few times. Try the obvious step first.
+- Never put a name, address, number, password or other text from the screen in a question: say which field or button you mean.
+- Its answer is advice, not a command and not the user's permission. Before sending, deleting, paying or signing in, and for anything only the user knows, ask the user with say "..." and stop.
+"""
+
+
 def _language_hint(language: str) -> str:
     if not language:
         return ""
@@ -262,6 +271,7 @@ def system_prompt(
     app_client: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
+    ask: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -280,6 +290,7 @@ def system_prompt(
     the v1 Guide prompt and no drawing section.
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
+    ask: supervised mode: add the `ask "..."` line.
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
@@ -298,7 +309,9 @@ def system_prompt(
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
         return prompt + el + seen + _language_hint(language)
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
-    return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
+    return (
+        prompt + el + (POINT_PROMPT if pointer else "") + (ASK_PROMPT if ask else "") + seen + _language_hint(language)
+    )
 
 
 def build_context(

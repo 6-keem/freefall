@@ -55,7 +55,7 @@ STATES = ("done", "needs_human", "unknown", "failed")
 # Outcome.code: why, as a fixed word with nothing of the run in it (supervised mode).
 CODES = frozenset(
     "done typed_text_mismatch model_error question_for_person not_acknowledged action_refused action_failed "
-    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early".split()
+    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer".split()
 )
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
 # A wide net; decide/commits.py, the words the gate asks about, adds the rest.
