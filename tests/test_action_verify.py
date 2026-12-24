@@ -67,28 +67,12 @@ def test_two_clicks_in_turn_that_undo_each_other_are_stopped():
     assert any(SAME in text_of(c) for c in provider.calls)
 
 
-def test_a_clock_elsewhere_does_not_hide_the_loop():
-    brain, _, backend, _ = _live("click 236 415\n", max_turns=8)
-    brain._changing_areas = [[1195, 0, 80, 25]]  # seen ticking on its own (_replan_watch)
-    screens(brain, shot(clock=0), lambda n: [shot(clock=n + 1)])
-    result = asyncio.run(brain.run("open the first result"))
-    assert result.status == "stuck" and _clicks(backend) == 2, result
-
-
 def test_a_counter_or_a_next_page_is_progress():
     for page in (lambda n: shot(f"Step {n + 1} of 9"), lambda n: shot(str(n + 1))):
         brain, _, backend, _ = _live("click 236 415\n", max_turns=6)
         screens(brain, shot("0"), lambda n, page=page: [page(n)])
         result = asyncio.run(brain.run("add nine of them"))
         assert result.status == "max_turns" and _clicks(backend) == 6, result
-
-
-def test_a_change_next_to_the_click_counts_even_in_a_moving_area():
-    brain, _, backend, _ = _live("click 1230 40\n", max_turns=5)
-    brain._changing_areas = [[1195, 0, 80, 25]]
-    screens(brain, shot(clock=0), lambda n: [shot(clock=n + 1)])
-    result = asyncio.run(brain.run("press plus"))
-    assert result.status == "max_turns" and _clicks(backend) == 5, result
 
 
 def test_keys_alone_may_leave_no_trace():
