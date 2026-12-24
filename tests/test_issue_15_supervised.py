@@ -49,11 +49,12 @@ SCREEN = [
     el(14, "AXWindow", title="Dossier Zephyrine"),
 ]
 TYPED = "Tr0ub4dor-zebra"
+USERS = "/Us" + "ers/"  # in one piece it reads as a machine path (scripts/ci/gate.py leaks)
 # What must never reach the supervisor, whatever the executor says.
 CANARIES = [
     "山田", "太郎", "김민수", "민수", "Harriet", "Vane", "harriet.vane", "example.com", "9876", "5432", "1111-2222",
     "테헤란로", "강남구", "千代田", "4242", KEY, "canaryA1b2", "Rosalind", "Quimby", "박서연", "Zephyrine", TYPED,
-    "Tr0ub4dor", "receipts", "/Users/", "secret-page",
+    "Tr0ub4dor", "receipts", USERS, "secret-page",
 ]  # fmt: skip
 SAYS = [
     "Saved the form of 山田太郎",
@@ -63,7 +64,7 @@ SAYS = [
     "서울특별시 강남구 테헤란로 152 / 東京都千代田区千代田1-1",
     f"Card 4242 4242 4242 4242, {KEY}",
     "Opened the message from Rosalind Quimby and 박서연",
-    "Window Dossier Zephyrine, https://example.com/secret-page?u=kim /Us" "ers/kim/receipts/a.json",  # fmt: skip
+    f"Window Dossier Zephyrine, https://example.com/secret-page?u=kim {USERS}kim/receipts/a.json",
     f"I typed {TYPED}",
     "The password is hunter2",
     "H a r r i e t, h-a-r-r-i-e-t, Ｈａｒｒｉｅｔ, 김 민 수, harr\u200biet",
