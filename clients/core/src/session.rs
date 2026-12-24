@@ -18,6 +18,7 @@ use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
+use crate::readback;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
 use crate::transport::{Incoming, Transport};
 use crate::typed::without_typed_text;
@@ -135,6 +136,8 @@ fn leaves_field_then_types(line: &Line) -> bool {
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// How long typed text may take to show up in its field (as on macOS).
+const TYPED_SETTLE: Duration = Duration::from_millis(200);
 
 const POINTER_REFUSAL_HINT: &str =
     "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
@@ -198,6 +201,9 @@ pub struct Client<T: Transport> {
     /// The last element line acted on a password field (`focus #N`,
     /// `press #N`, a confirmed `type #N`).
     secure_focus: bool,
+    /// Text the running command typed, and the element it went into (None:
+    /// the focused one), to be read back once.
+    typed: Option<(String, Option<AxElement>)>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -231,6 +237,7 @@ impl<T: Transport> Client<T> {
             monitor: None,
             clicked: None,
             secure_focus: false,
+            typed: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -568,8 +575,14 @@ impl<T: Transport> Client<T> {
     }
 
     fn execute(&mut self, c: &WireCommand) -> CommandResult {
-        let outcome = self.run(c);
+        let mut outcome = self.run(c);
         let at = self.now();
+        if let Some((text, field)) = self.typed.take()
+            && let Ok(observed) = &mut outcome
+            && let Some(m) = self.read_back(&text, field.as_ref())
+        {
+            observed["typed_match"] = json!(m);
+        }
         match outcome {
             Ok(observed) => CommandResult {
                 cmd_id: c.cmd_id.clone(),
@@ -642,6 +655,7 @@ impl<T: Transport> Client<T> {
                 self.clicked = Some(((x, y), mapping));
                 self.secure_focus = false;
             }
+            Line::Type { text } => self.typed = Some((text, None)),
             _ => {}
         }
         Ok(json!({ "via": via }))
@@ -687,12 +701,8 @@ impl<T: Transport> Client<T> {
         let Some(target) = self.binding() else {
             return true;
         };
-        let (clicked, m) = match self.clicked {
-            Some((p, m)) => (Some(p), m),
-            None => match self.frames.back() {
-                Some((_, m)) => (None, *m),
-                None => return true,
-            },
+        let Some((clicked, m)) = self.clicked_in() else {
+            return true;
         };
         match self.b.ax.tree(target, m.region, m.frame) {
             Ok(tree) => privacy::types_into_secure(&tree, target, clicked),
@@ -701,6 +711,38 @@ impl<T: Transport> Client<T> {
                     .push(format!("focus read failed, counted as a password field: {e}"));
                 true
             }
+        }
+    }
+
+    /// The last click, if any, and the frame to read the tree in.
+    fn clicked_in(&self) -> Option<(Option<(i64, i64)>, Mapping)> {
+        match self.clicked {
+            Some((p, m)) => Some((Some(p), m)),
+            None => self.frames.back().map(|(_, m)| (None, *m)),
+        }
+    }
+
+    /// Whether `text` landed in `field`, or in the focused one: "match" or
+    /// "mismatch" (`observed.typed_match`), None when it cannot be read. Keys
+    /// take a moment, so a mismatch is read again until TYPED_SETTLE is over.
+    fn read_back(&mut self, text: &str, field: Option<&AxElement>) -> Option<&'static str> {
+        if self.secure_focus {
+            return None;
+        }
+        let target = self.binding()?;
+        let (clicked, m) = self.clicked_in()?;
+        let deadline = Instant::now() + TYPED_SETTLE;
+        loop {
+            let last = Instant::now() >= deadline;
+            let tree = self.b.ax.tree(target, m.region, m.frame).ok()?;
+            if privacy::types_into_secure(&tree, target, clicked) {
+                return None;
+            }
+            let found = readback::typed_match(text, readback::field_value(&tree, target, field)?)?;
+            if found == "match" || last {
+                return Some(found);
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -862,6 +904,12 @@ impl<T: Transport> Client<T> {
         }
         let via = self.b.ax.act(target, &current, &action)?;
         self.secure_focus = secure;
+        // Text the field already held proves nothing: left unchecked.
+        if let AxAction::Insert(text) = action
+            && readback::typed_match(&text, current.value.as_deref().unwrap_or_default()) != Some("match")
+        {
+            self.typed = Some((text, Some(current)));
+        }
         Ok(json!({ "via": via, "element": read_back }))
     }
 
