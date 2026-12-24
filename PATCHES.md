@@ -53,6 +53,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 41 | ⇧ twice opens Settings | From any app; Shift held for typing or a shortcut does not count | this fork | upstream adds a way back to Settings |
 | 42 | Background scroll moves the page | Scroll bar or `AXScrollToVisible` first, then the wheel; a step that moved nothing is left to the wheel | PR #2746 (open), changed as listed | upstream merges #2746 |
 | 43 | Each action is checked for progress | The same clicks on the same-looking screen stop at the third time, also with other turns in between; a scroll that moves nothing is reported; a slow app is not pressed twice | this fork; ideas from PR #1723, #2607, #2847 | upstream merges those and catches clicks that take turns |
+| issue #2 | Loops on a drifting screen stop | The same clicks stop at the fifth time when the screen differs only where it kept changing on its own (a clock, a banner); a change near the click, or anywhere else, is still progress | this fork | upstream stops such loops |
 
 ## Settings this branch adds
 

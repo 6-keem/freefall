@@ -72,7 +72,7 @@ from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
-from .same_screen import same_screen
+from .same_screen import CELL, few_cells, moving_cells, same_screen
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -103,6 +103,9 @@ SLOW_APP_S = 6.0
 # keeps changing on its own still counts as that click's effect.
 VISITS_KEPT = 12
 NEAR_CLICK_PX = 48
+# The same clicks on a screen that differs only where it kept changing on its
+# own while nothing was done: warned after the third time, stopped at the fifth.
+DRIFT_VISITS = 4
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
@@ -789,7 +792,8 @@ class Brain:
         # time are a loop, also when other turns or a flash came in between.
         self._turn_frame: Frame | None = None
         self._turn_points: list[tuple[float, float]] = []
-        self._visits: list[tuple[Frame, list[str], list[tuple[float, float]]]] = []
+        self._visits: list[tuple[Frame, list[str], list[tuple[float, float]], frozenset[tuple[int, int]]]] = []
+        self._turn_moving: frozenset[tuple[int, int]] = frozenset()  # what moved on its own before this turn acted
         self._same_clicks = 0  # turns in a row with the same clicks, whatever the screen did
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
@@ -2742,6 +2746,9 @@ class Brain:
         turns ran these same actions and this turn is starting a third copy."""
         i = len(self._turn_actions)
         self._turn_actions.append(cmd.as_written)
+        if i == 0:
+            again = any(v[1][0] == cmd.as_written for v in self._visits)
+            self._turn_moving = moving_cells(self.ring.latest(1 << 16), self._last_dispatch_t) if again else frozenset()
         if cmd.verb in ("type", "el_type"):  # parsed: `write` and `type"x"` count too
             self._turn_typed = True
             text = cmd.args.get("text", "")
@@ -2756,9 +2763,23 @@ class Brain:
             return True
         # Two earlier turns alike, both starting as this one does, on this screen.
         alike = [v for v in self._visits if v[1][: i + 1] == self._turn_actions]
-        return any(sum(w[1] == v[1] for w in alike) >= 2 and self._same_visits(v[1]) >= 2 for v in alike)
+        if any(sum(w[1] == v[1] for w in alike) >= 2 and self._same_visits(v[1]) >= 2 for v in alike):
+            return True
+        return any(
+            sum(w[1] == v[1] for w in alike) >= DRIFT_VISITS and self._drifting_visits(v[1]) >= DRIFT_VISITS
+            for v in alike
+        )
 
-    def _same_visits(self, acts: list[str]) -> int:
+    def _drifting_visits(self, acts: list[str]) -> int:
+        """_same_visits, also leaving out what was seen moving on its own
+        before these turns acted."""
+        now = self._turn_frame
+        moving = self._turn_moving.union(*(v[3] for v in self._visits if v[1] == acts))
+        if now is None or not moving or not few_cells(moving, now):
+            return 0
+        return self._same_visits(acts, [[x * CELL, y * CELL, CELL, CELL] for x, y in moving])
+
+    def _same_visits(self, acts: list[str], moving: list[list[int]] | None = None) -> int:
         """How many earlier turns ran exactly `acts` on the screen this turn
         started from. Small areas that change on their own (a clock, a
         spinner) do not make it another screen, unless a click was near one."""
@@ -2767,13 +2788,12 @@ class Brain:
             return 0
         limit, near = self.cfg.replan_min_area * now.width * now.height, NEAR_CLICK_PX
         n = 0
-        for then, did, points in self._visits:
+        for then, did, points, _ in self._visits:
             if did == acts:
                 own = [
                     (x, y, w, h)
-                    for x, y, w, h in self._changing_areas
-                    if w * h < limit
-                    and not any(x - near <= px <= x + w + near and y - near <= py <= y + h + near for px, py in points)
+                    for x, y, w, h in [a for a in self._changing_areas if a[2] * a[3] < limit] + (moving or [])
+                    if not any(x - near <= px <= x + w + near and y - near <= py <= y + h + near for px, py in points)
                 ]
                 n += same_screen(then, now, own)
         return n
@@ -2994,9 +3014,11 @@ class Brain:
         self._same_clicks = self._same_clicks + 1 if acts == self._prev_actions else 1
         self._prev_actions = list(acts)
         self._prev_done = done
-        seen = self._same_visits(acts) if self._turn_points else 0
+        seen = self._turn_points and (self._same_visits(acts) or self._drifting_visits(acts) >= 2)
         if self._turn_points and self._turn_frame is not None:
-            self._visits = (self._visits + [(self._turn_frame, list(acts), self._turn_points)])[-VISITS_KEPT:]
+            self._visits = (self._visits + [(self._turn_frame, list(acts), self._turn_points, self._turn_moving)])[
+                -VISITS_KEPT:
+            ]
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
             result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
