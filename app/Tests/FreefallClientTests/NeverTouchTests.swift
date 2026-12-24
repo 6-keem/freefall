@@ -57,6 +57,23 @@ import Testing
         #expect(!driveType.ok && driveType.error == "never_touch_app")
     }
 
+    /// No window under the point (the bare desktop): a Drive click goes to the
+    /// point, so a never-touch app in front does not refuse it. Background
+    /// would send it to that app, so it still refuses.
+    @Test func aDriveClickWithNoWindowUnderItIsNotJudgedByTheAppInFront() {
+        for mode in [InputMode.drive, .background] {
+            let ex = Executor(mode: mode, poster: RecordingPoster())
+            ex.neverTouchBundleIDs = [secret]
+            ex.windowStack = { [] }
+            ex.pidAtPoint = { _ in nil }
+            ex.frontmostPID = { 777 }
+            ex.bundleIDForPID = { $0 == 777 ? "com.apple.Passwords" : "com.apple.Notes" }
+            let out = ex.execute(.click(x: 150, y: 150, button: .left, count: 1), mapping: m)
+            #expect(out.ok == (mode == .drive), "mode \(mode)")
+            #expect(out.error == (mode == .drive ? nil : "never_touch_app"), "mode \(mode)")
+        }
+    }
+
     @Test func typingAndPressRefuseNeverTouchTargetsInEveryMode() {
         for mode in InputMode.allCases {
             let poster = RecordingPoster()
