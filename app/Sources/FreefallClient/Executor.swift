@@ -414,8 +414,10 @@ public final class Executor {
                 }
                 // Also check the app that will actually receive the event:
                 // the resolved background target, and the normal-layer window
-                // under the point for drive input.
-                if let pid = targetPID(at: p), pidIsNeverTouch(pid) { return true }
+                // under the point for drive input. Not targetPID in Drive: with
+                // no window there it is the app in front, which a click at the
+                // point does not reach.
+                if mode != .drive, let pid = targetPID(at: p), pidIsNeverTouch(pid) { return true }
                 if let pid = pidAtPoint(p), pidIsNeverTouch(pid) { return true }
             }
         } else if let pid = targetPID(at: nil) {
