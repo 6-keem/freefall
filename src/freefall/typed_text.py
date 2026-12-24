@@ -112,6 +112,12 @@ def remember(value: Any, kind: str = "text") -> None:
         _form_meta = {}
 
 
+def values() -> list[str]:
+    """Every remembered value, for supervised mode's cover. Never written."""
+    with _lock:
+        return list(_values)
+
+
 def forget_all() -> None:
     """Drop every remembered value (tests)."""
     global _pattern, _form_meta

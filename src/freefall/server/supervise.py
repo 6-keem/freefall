@@ -1,0 +1,348 @@
+"""Supervised mode (`freefall mcp --supervised`): a hosted model directs tasks
+that a model on this computer carries out, without seeing the screen.
+
+The supervisor's MCP server calls only the `supervised_*` operations below.
+What they return is built from an allow-list: numbers, fixed words (states,
+command verbs, reason codes) and one short text, the executor's closing
+words, which goes through `Supervision.private` first. Never a frame, an element,
+typed text, an error, a task title or a receipt or its path.
+
+`Supervision.private` covers links, what screen_redact and redact find, names
+with a dot (hosts, files), paths, numbers of three digits or more, and every
+text the executor read on the screen or typed in this task, matched the way
+known_values does it: only salted hashes are kept. A part of such a word (four
+letters), a longer word around it, its reverse, and one split by punctuation
+count too. Words of the supervisor's own instruction and common interface words
+stay. A fixed sentence takes the text's place when the screen could not be read
+in full as text (no element table, a cut or late one, one of another moment, a
+text at a length cap, fewer than MIN_ELEMENTS elements, text recognized from
+the picture, other apps in the picture), when a password or code is mentioned,
+and when anything fails.
+
+Limits: not recognized are a value the executor words differently (translated,
+transliterated, a nickname, digits as words) or gives in pieces of one to three
+letters, and text the client's table leaves out: in a picture, in a control
+that names nothing, scrolled partly off the top left, or gone within a moment.
+Whether something the supervisor names is there can be learned from how a step
+ends. Codes and step counts still tell what kind of work was done.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+import unicodedata
+from typing import Any
+
+from .. import typed_text
+from ..commands import ELEMENT_VERBS, VERBS, is_ocr
+from ..elements import TEXT_KEYS, ElementTable
+from ..evidence import CODES, STATES
+from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest, normalize
+from ..redact import MARK, redact
+from ..safety import egress
+from ..screen_redact import LABEL, ScreenRedactor
+
+WITHHELD = "(text withheld: it could not be made private)"
+HIDDEN = "[HIDDEN]"
+MAX_SHOWN = 200
+MAX_TASK_CHARS = 4000
+TASKS_KEPT = 50
+STEPS_SHOWN = 10
+MIN_ELEMENTS = 10  # below this the client itself calls an app unreadable (textThreshold)
+GRAM = 4  # letters of a longer word on the screen that are enough to hide a word
+MODES = ("dry-run", "background", "drive")  # not guide: it answers with what is on the screen
+RESULTS = {"acked", "unknown", "failed", "refused", "simulated"}
+CHECKS = {"match", "mismatch", "changed", "no_change", "unchecked"}
+
+# A secret has no shape to look for: with one of these words nothing is sent.
+_SECRET = re.compile(
+    r"pass ?-?(?:word|code|phrase|key)|passwd|(?<![a-z])(?:pw|pwd|pins?|otp|cvv|cvc)(?![a-z])|credential|secret|token|api ?key"
+    r"|(?:verification|security|login|auth\w*|one-time|access) code"
+    r"|비밀번호|비번|암호|패스워드|인증\s?번호|보안\s?코드|인증\s?코드|핀\s?번호"
+    r"|パスワード|パスコード|暗証番号|認証(?:番号|コード)|確認コード|秘密|合言葉",
+    re.I,
+)
+_LINK = re.compile(r"\S*(?:://|\bwww\.|\bmailto:)\S*", re.I)
+_PATH = re.compile(r"(?:~|\B|[A-Za-z]:)[/\\][^\s\"',;]+")
+_DOTTED = re.compile(r"[^\s\"'(),;]*\w\.[^\W\d_][^\s\"'(),;]*")
+# Three digits are already the end of a phone or card number.
+_NUMBER = re.compile(r"\d(?:[\W_]{0,3}\d){2,}|[〇零一二三四五六七八九]{3,}")
+# A surname of one character is too short to match by itself.
+_ADDRESSED = re.compile(r"(?<![가-힣])[가-힣]\s?[씨님]|[一-龥々]\s?(?:さん|様|氏|くん|君|ちゃん)")
+_KEEP = re.compile(rf"({LABEL.pattern.replace('(', '(?:')}|{re.escape(MARK)}|{re.escape(HIDDEN)})")
+# Pieces of a run written without spaces, where a name can sit: 김민수님, 田中太郎様.
+_RUNS = (
+    (re.compile(r"[가-힣]{3,}"), (2, 3)),
+    (re.compile(r"[一-龥々ヶ]{3,}"), (2,)),
+    (re.compile(r"[ァ-ヴー]{4,}"), (3,)),
+)
+# What a hit is widened to, so no part of a name is left next to it.
+_WORD = re.compile(r"[가-힣]+|[一-龥々ヶ]+|[ァ-ヴー]+|[^\W가-힣一-龥々ヶァ-ヴー]+")
+# Words on almost every screen: hiding them would only make a text unreadable.
+_COMMON = frozenset(
+    normalize(w)
+    for w in (
+        "a an and are as at be but by can click could do does done failed find for form found from has have how i in "
+        "is it its me my new next no not now of ok on only open opened or out page press pressed right left select "
+        "selected should so that the then there this to two type typed up use was what when where which while window "
+        "with yes you your app back button cancel checkbox close closed confirm continue copy dialog edit field file "
+        "finish folder help hidden item link list loading menu message more name off option options save saved screen "
+        "search send settings show submit tab text title top bottom first second last delete add apply email address "
+        "phone login "
+        "습니다 합니다 입니다 됩니다 하세요 했습니 었습니 았습니 있습니 없습니 습니 니다 합니 입니 됩니 했습 었습 았습 있습 "
+        "없습 하세 세요 에서 으로 에게 까지 부터 하고 해서 하는 있는 없는 한다 된다 확인 취소 저장 닫기 열기 검색 설정 다음 이전 완료 삭제 추가 전송 "
+        "보내기 제출 신청 버튼 메뉴 화면 이름 주소 전화 이메일 메일 목록 파일 폴더 선택 입력 수정 편집 로그인 "
+        "確認 保存 開く 閉じる 検索 設定 次へ 戻る 完了 削除 追加 送信 提出 登録 選択 入力 編集 画面 氏名 住所 電話 一覧 "
+        "キャンセル メニュー ボタン ファイル フォルダ ログイン メール"
+    ).split()
+)
+
+
+def _flat(text: str) -> str:
+    """`text` with a space for all but letters and digits and no accents, each
+    character in its place: h/a/r/r/i/e/t is Harriet, Jose is José."""
+    return "".join(
+        (d if (d := unicodedata.normalize("NFD", c)[0]).isascii() else c) if c.isalnum() else " " for c in text
+    )
+
+
+def _grams(word: str) -> set[str]:
+    """The pieces of GRAM letters of a word, for a part of it or a word around it."""
+    norm = "".join(c for c in _fold(word) if c < "\u2e80" and c.isalnum())  # not CJK: _RUNS
+    return {norm[i : i + GRAM] for i in range(len(norm) - GRAM + 1)}
+
+
+def _pieces(text: str):
+    """`text`, its numbers and words, and the short pieces of runs written
+    without spaces."""
+    yield text
+    yield from re.findall(r"\d[\d.,:/\-]*\d", text)
+    for word in re.findall(r"\w+", text):
+        yield word
+        for run, sizes in _RUNS:
+            for part in run.findall(word):
+                yield from (part[i : i + n] for n in sizes for i in range(len(part) - n + 1))
+
+
+class Supervision:
+    """One supervised task: what its executor saw, and what may be told."""
+
+    def __init__(self, session, instruction: str) -> None:
+        self.session, self.brain, self.job = session, None, None
+        self.id = 0
+        self.unread = True  # nothing read as text yet: no text goes out
+        self.failed = False  # a screen that could not be read in full
+        self.final: dict | None = None
+        self._known = (
+            frozenset(normalize(w) for w in _flat(unicodedata.normalize("NFKC", instruction)).split()) | _COMMON
+        )
+        self._salt = secrets.token_bytes(16)
+        self._hashes: set[str] = set()
+        self._lengths: set[int] = set()
+        self._grams: set[str] = set()
+        self._read: set[int] = set()
+
+    # ------------------------------------------------------------- the screen
+    def saw(self, table: ElementTable | None, seq: int) -> None:
+        """The element table of a turn, before the executor gets its frame."""
+        try:
+            if (
+                table is None
+                or table.truncated
+                or table.cut
+                or not table.read_seq <= seq <= table.frame_seq  # another moment's screen
+                or len(table) < MIN_ELEMENTS
+                or any(is_ocr(el) for el in table.elements.values())  # too few controls: the text is in the picture
+                or not self.session.private_capture  # other apps are in the picture
+            ):
+                self.failed = True
+                return
+            for el in table.elements.values():
+                for key in TEXT_KEYS:
+                    if isinstance(text := el.get(key), str):
+                        self.hide(text, value=key == "value")
+            for text in table.off_centre:
+                self.hide(text, value=True)
+            self.unread = False
+        except Exception:
+            self.failed = True
+
+    def hide(self, text: str, value: bool = False) -> None:
+        """Cover `text` from now on. `value`: also where the instruction has it."""
+        if (key := hash((text, value))) in self._read:
+            return
+        self._read.add(key)
+        allowed = _COMMON if value else self._known
+        for piece in _pieces(_flat(unicodedata.normalize("NFKC", text))):
+            norm = normalize(piece)
+            if norm in allowed:
+                continue
+            for way in (norm, norm[::-1]):
+                if MIN_LEN <= len(way) <= MAX_LEN:
+                    self._hashes.add(digest(self._salt, way))
+                    self._lengths.add(len(way))
+                if " " not in piece.strip():
+                    self._grams |= {digest(self._salt, g) for g in _grams(way)}
+
+    def _part_seen(self, word: str) -> bool:
+        """A part of a word on the screen, or a word with one in it."""
+        word = _flat(word)
+        return normalize(word) not in self._known and any(digest(self._salt, g) in self._grams for g in _grams(word))
+
+    # --------------------------------------------------------------- the text
+    def private(self, raw: Any) -> str | None:
+        """`raw` as the supervisor may read it, None when it may not."""
+        try:
+            if self.unread or self.failed or not isinstance(raw, str) or len(raw) > 10 * MAX_SHOWN:
+                return None
+            for value in typed_text.values():
+                self.hide(value, value=True)
+            for t in self.session.tasks.list():
+                if t.id != self.id:
+                    self.hide(t.title)  # the user's own tasks are in the executor's prompt
+            text = "".join(c for c in unicodedata.normalize("NFKC", raw) if unicodedata.category(c) != "Cf")
+            text = " ".join(text.split())
+            if _SECRET.search(text):
+                return None
+            text = redact(_LINK.sub(HIDDEN, text))
+            redactor = self.brain.redactor or ScreenRedactor(self.brain.cfg.known_values)
+            # A label the executor made up can hold anything: [ID_4821].
+            text = LABEL.sub(lambda m: m[0] if redactor.vault.value(m[0]) is not None else HIDDEN, text)
+            text = redactor.text(text)
+            seen = KnownValues([_Group(self._salt, frozenset(self._hashes), tuple(sorted(self._lengths)))])
+            seen += self.brain.cfg.known_values
+
+            def cover(s: str) -> str:
+                hits = seen.find(_flat(s))
+                for pattern in (_PATH, _DOTTED, _NUMBER, _ADDRESSED):
+                    hits += [m.span() for m in pattern.finditer(s)]
+                hits += [m.span() for m in _WORD.finditer(s) if self._part_seen(m[0])]
+                hits += [m.span() for m in _WORD.finditer(s) if any(a < m.end() and m.start() < b for a, b in hits)]
+                out, at = "", 0
+                for start, end in sorted(hits):
+                    if start >= at:
+                        out += s[at:start] + HIDDEN
+                    at = max(at, end)
+                return out + s[at:]
+
+            text = self._outside(text, cover)
+            return text if len(text) <= MAX_SHOWN else text[:MAX_SHOWN] + "..."
+        except Exception:
+            return None
+
+    @staticmethod
+    def _outside(text: str, change) -> str:
+        """`change` applied to what lies between the labels."""
+        return "".join(p if i % 2 else change(p) for i, p in enumerate(_KEEP.split(text)))
+
+    # ------------------------------------------------------------- the status
+    def _steps(self) -> dict:
+        out = []
+        for t in self.brain.timings:
+            step = t.extra.get("evidence")
+            if step is None and t.extra.get("verdict") != "deny":
+                continue
+            verb = step.verb if step else t.command.split(" ", 1)[0]
+            result, check = (step.ack, step.verify) if step else ("refused", "unchecked")
+            out.append(
+                dict(
+                    verb=verb if verb in VERBS | ELEMENT_VERBS else "other",
+                    result=result if result in RESULTS else "other",
+                    check=check if check in CHECKS else "other",
+                )
+            )
+        return dict(steps=len(out), last_steps=out[-STEPS_SHOWN:])
+
+    def status(self) -> dict:
+        if self.final is None and self.job.done():
+            self.finish()
+        if self.final is not None:
+            return self.final
+        waiting = self.session.current == self.id and self.session.status == "Waiting for you"
+        return dict(task_id=self.id, state="waiting_for_person" if waiting else "running", **self._steps())
+
+    def finish(self) -> None:
+        """Keep the last status and let go of the brain and its frames."""
+        if self.final is not None:
+            return
+        out = self.brain.outcome if self.session.outcomes.get(self.id) else None
+        state, code = (out.state, out.code) if out else ("failed", "ended_early")
+        final = dict(
+            task_id=self.id,
+            state="finished",
+            final_state=state if state in STATES else "unknown",
+            code=code if code in CODES else "other",
+            **self._steps(),
+        )
+        if code in ("done", "question_for_person"):
+            final["text"] = self.private(out.reason) or WITHHELD
+        self.final, self.brain, self.job = final, None, None
+
+
+# ------------------------------------------------------------------ operations
+async def _run(s, text, mode=None, executor="") -> dict:
+    def refused(code):
+        return dict(task_id=None, state="refused", code=code)
+
+    if s.local:
+        return refused("app_not_attached")
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_TASK_CHARS:
+        return refused("invalid_request")
+    if s.turn_busy():
+        return refused("busy")
+    if (mode or s.mode) not in MODES:
+        return refused("mode_unavailable")
+    try:
+        s.validate_mode(mode or s.mode)
+    except ValueError:
+        return refused("mode_unavailable")
+    # Named, so it is always the executor that acts, never an instant command.
+    provider = executor or s.cfg.provider
+    # Ollama runs its cloud models elsewhere, behind the address on this computer.
+    if not egress.is_local("provider", provider, s.cfg) or provider.strip().lower().endswith(("-cloud", ":cloud")):
+        return refused("executor_not_local")
+    sup = Supervision(s, text)
+    try:
+        started = await s.start(text, mode, provider, local_only=True, supervision=sup)
+    except egress.LocalOnlyError:
+        return refused("executor_not_local")
+    sup.id, sup.job = started["task_id"], s.job
+    s.supervised[sup.id] = sup
+    while len(s.supervised) > TASKS_KEPT:
+        s.supervised.pop(next(iter(s.supervised)))
+    sup.job.add_done_callback(lambda _: sup.finish())
+    return sup.status()
+
+
+async def _status(s) -> dict:
+    return dict(app_attached=not s.local, mode=s.mode if s.mode in MODES else "other")
+
+
+async def _task_status(s, id) -> dict:
+    sup = s.supervised.get(id)
+    return sup.status() if sup else dict(task_id=None, state="unknown", code="unknown_task")
+
+
+async def _stop(s) -> dict:
+    """Stops the supervisor's own task only."""
+    if s.current not in s.supervised:
+        return dict(stopped=False)
+    await s.stop()
+    return dict(stopped=True)
+
+
+OPERATIONS = {
+    "supervised_run": _run,
+    "supervised_status": _status,
+    "supervised_task_status": _task_status,
+    "supervised_stop": _stop,
+}
+
+
+async def call(s, op: str, **args) -> dict:
+    """Nothing of an error is told: its text can hold anything."""
+    try:
+        return await OPERATIONS[op](s, **args)
+    except Exception:
+        return dict(task_id=None, state="refused", code="error")

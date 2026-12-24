@@ -52,6 +52,11 @@ from .commands import Command
 from .decide.commits import commits
 
 STATES = ("done", "needs_human", "unknown", "failed")
+# Outcome.code: why, as a fixed word with nothing of the run in it (supervised mode).
+CODES = frozenset(
+    "done typed_text_mismatch model_error question_for_person not_acknowledged action_refused action_failed "
+    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early".split()
+)
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
 # A wide net; decide/commits.py, the words the gate asks about, adds the rest.
 SUBMIT_WORDS = re.compile(
@@ -85,6 +90,7 @@ class Step:
 class Outcome:
     state: str
     reason: str
+    code: str = ""
 
 
 def describe(cmd: Command) -> str:
@@ -113,31 +119,41 @@ def outcome(status: str, summary: str, error: str | None, verified_p: float | No
             failed_model: str = "", dry_run: bool = False) -> Outcome:  # fmt: skip
     """The task's state from the run's status and its steps."""
     if any(s.verify == "mismatch" for s in steps):
-        return Outcome("needs_human", "a typed value did not read back from its field")
+        return Outcome("needs_human", "a typed value did not read back from its field", "typed_text_mismatch")
     unknown = [s for s in steps if s.ack == "unknown"]
     if status == "error":
         model = f" ({failed_model})" if failed_model else ""
-        return Outcome("failed", f"model or provider error{model}: {error or summary or 'unknown error'}")
+        return Outcome(
+            "failed", f"model or provider error{model}: {error or summary or 'unknown error'}", "model_error"
+        )
     if status == "asked":
-        return Outcome("needs_human", summary or "the run ended on a question for the user")
+        return Outcome("needs_human", summary or "the run ended on a question for the user", "question_for_person")
     if unknown:
-        return Outcome("unknown", f"{unknown[-1].command}: sent, the app did not acknowledge it (it may have run)")
+        return Outcome(
+            "unknown",
+            f"{unknown[-1].command}: sent, the app did not acknowledge it (it may have run)",
+            "not_acknowledged",
+        )
     if status != "done":
-        return Outcome("failed", f"{status}: {summary or error or 'not finished'}")
+        return Outcome("failed", f"{status}: {summary or error or 'not finished'}", status)
     acting = [s for s in steps if s.ack != "simulated" or dry_run]
     if acting and acting[-1].ack in ("refused", "failed"):
         return Outcome(
-            "needs_human", f"the last action was {acting[-1].ack}: {acting[-1].reason or acting[-1].command}"
+            "needs_human",
+            f"the last action was {acting[-1].ack}: {acting[-1].reason or acting[-1].command}",
+            f"action_{acting[-1].ack}",
         )
     last = acting[-1] if acting else None
     if last and last.verb in SCREEN_VERBS and last.ack == "acked" and last.verify == "no_change":
         # A click or scroll the app acknowledged, with nothing on screen
         # changing after it: background clicks into a browser page can be
         # posted and acknowledged without reaching the page.
-        return Outcome("unknown", f"{last.command}: sent, but nothing on screen changed (not confirmed)")
+        return Outcome(
+            "unknown", f"{last.command}: sent, but nothing on screen changed (not confirmed)", "no_visible_change"
+        )
     if verified_p is None:
-        return Outcome("unknown", "done was not checked against the screen")
-    return Outcome("done", summary or "done, verified")
+        return Outcome("unknown", "done was not checked against the screen", "not_verified")
+    return Outcome("done", summary or "done, verified", "done")
 
 
 def thumbnail(jpeg: bytes, edge: int = 320) -> bytes | None:
