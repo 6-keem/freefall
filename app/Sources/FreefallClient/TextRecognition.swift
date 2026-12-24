@@ -70,17 +70,29 @@ public enum TextRecognition {
         return [languages, [other, "en-US"]]
     }
 
+    /// Whether a reading holds a lone Korean letter (ㅅ) or a symbol (☆, ~, <).
+    static func hasStrayMarks(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            (0x3131...0x318E).contains($0.value)
+                || [.mathSymbol, .modifierSymbol, .otherSymbol].contains($0.properties.generalCategory)
+        }
+    }
+
     /// Lines of a second pass are added; where both passes read the same place,
-    /// the more confident one stays (the first on a tie).
+    /// the more confident one stays. On a tie the first stays, unless only it
+    /// holds stray marks: Korean reads "次へ" as "☆ㅅ".
     static func merge(_ first: [(row: RecognizedText, confidence: Float)],
                       _ second: [(row: RecognizedText, confidence: Float)]) -> [(row: RecognizedText, confidence: Float)] {
         func samePlace(_ a: CGRect, _ b: CGRect) -> Bool {
             let i = a.intersection(b)
             return i.width * i.height > 0.5 * min(a.width * a.height, b.width * b.height)
         }
+        func beats(_ new: (row: RecognizedText, confidence: Float), _ old: (row: RecognizedText, confidence: Float)) -> Bool {
+            new.confidence != old.confidence ? new.confidence > old.confidence
+                : hasStrayMarks(old.row.text) && !hasStrayMarks(new.row.text)
+        }
         var out = first
-        for line in second
-        where out.allSatisfy({ !samePlace($0.row.rect, line.row.rect) || $0.confidence < line.confidence }) {
+        for line in second where out.allSatisfy({ !samePlace($0.row.rect, line.row.rect) || beats(line, $0) }) {
             out.removeAll { samePlace($0.row.rect, line.row.rect) }
             out.append(line)
         }
