@@ -51,6 +51,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 39 | Text on screen is read when an app exposes few controls | On this computer, with the user's own languages; the first load runs in the background. Recognized text is checked like accessibility text, but a screen with nothing else still counts as not checked (gate 1) | PR #611 (open), joined with never touch | upstream merges #611 |
 | 40 | Saved logins | `fill login "name"`: always confirmed, then Touch ID or the Mac password. The site comes from the page's own URL, checked again before each field; the app's signature is verified; works in an app built on this Mac; the mask follows the filled fields | PR #646 and #648 (open), changed as listed | upstream merges both with these checks |
 | 41 | ⇧ twice opens Settings | From any app; Shift held for typing or a shortcut does not count | this fork | upstream adds a way back to Settings |
+| 42 | Background scroll moves the page | Scroll bar or `AXScrollToVisible` first, then the wheel; a step that moved nothing is left to the wheel | PR #2746 (open), changed as listed | upstream merges #2746 |
 
 ## Settings this branch adds
 
