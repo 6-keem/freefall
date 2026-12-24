@@ -23,7 +23,8 @@ def verdict(line, after_click=True, app="com.apple.Safari", **kw):
 
 
 @pytest.mark.parametrize(
-    "text", ["山田 太郎", "two words", "Mary-Ann O'Brien", "東京都 渋谷区 1-2-3", "홍 길동", "a.b@c.com x"[:6], "Jean-Luc Picard"]
+    "text",
+    ["山田 太郎", "two words", "Mary-Ann O'Brien", "東京都 渋谷区 1-2-3", "홍 길동", "a.b@c.", "Jean-Luc Picard"],
 )
 def test_names_and_addresses_go_in(text):
     assert verdict(f'type "{text}"') == "allow"

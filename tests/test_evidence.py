@@ -238,7 +238,7 @@ def test_run_task_refuses_a_receipts_dir_outside_home_and_temp(tmp_path):
     s.modes = {"dry-run", "background"}
     try:
         with pytest.raises(ValueError, match="home or temporary"):
-            asyncio.run(s.call("run_task", text="send the form", receipts_dir="/etc/x"))
+            asyncio.run(s.call("run_task", text="send the form", receipts_dir=str(Path(tmp_path.anchor) / "etc" / "x")))
         assert s.tasks.list() == []
         seen = {}
 

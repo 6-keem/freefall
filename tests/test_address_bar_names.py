@@ -6,7 +6,14 @@ import pytest
 from freefall.safety.gate import return_may_send
 from test_planner_chat_return import el, verdict
 
-NAMES = ["アドレス検索バー", "アドレスと検索バー", "スマート検索フィールド", "주소창 및 검색창", "주소 및 검색 창", "스마트 검색 필드"]
+NAMES = [
+    "アドレス検索バー",
+    "アドレスと検索バー",
+    "スマート検索フィールド",
+    "주소창 및 검색창",
+    "주소 및 검색 창",
+    "스마트 검색 필드",
+]
 
 
 @pytest.mark.parametrize("name", NAMES)

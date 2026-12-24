@@ -46,7 +46,7 @@ def test_the_spec_in_plain_terms():
         ("Hello ＡＮＮ ＬＥＥ!", "ＡＮＮ ＬＥＥ"),
         ("To: ann lee", "ann lee"),
         ("山田さんへ", "山田"),
-        ("YAMADA.TARO@EXAMPLE.COM", "YAMADA.TARO@EXAMPLE.COM"),
+        ("YAMADA.TARO@example.com", "YAMADA.TARO@example.com"),
     ],
 )
 def test_a_known_value_in_any_spacing_width_or_case(text, value):
