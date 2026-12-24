@@ -31,7 +31,8 @@ The receipt is one JSON file per task in `<data_dir>/receipts/`: the request
 switch, the steps, the state and reason, and token counts. Each step has
 `at`: epoch seconds when its event was posted to the OS (the moment a key
 was pressed), on the same clock as `started` and `finished`; absent or null
-when unknown. No screenshots
+when unknown. A click's `click` holds what the repeated-step guard decided
+for it (brain/click_verdicts.py): counts and fixed words only. No screenshots
 beyond those thumbnails, no typed values, no accessibility text.
 """
 
@@ -77,6 +78,7 @@ class Step:
     before: str | None = None  # thumbnail file name, next to the receipt
     after: str | None = None
     at: float | None = None  # epoch seconds (same clock as the receipt's started/finished) the OS event was posted
+    click: dict[str, Any] | None = None  # brain/click_verdicts.py; None for other lines and older receipts
 
 
 @dataclass

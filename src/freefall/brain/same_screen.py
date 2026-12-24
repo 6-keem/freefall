@@ -18,6 +18,9 @@ CELL = 32
 ANSWER_S, OWN_CHANGE_S = 1.0, 0.5
 # With more of the screen than this moving, what is left tells too little.
 MOVING_MAX = 0.25
+# How near a click an area that keeps changing on its own still counts as that
+# click's effect.
+NEAR_CLICK_PX = 48
 
 
 def same_screen(a: Frame, b: Frame, ignore: list[list[int]]) -> bool:
@@ -66,6 +69,11 @@ def moving_cells(frames: list[Frame], acted_t: float | None) -> frozenset[tuple[
         return frozenset()
     grown = frozenset((x + dx, y + dy) for x, y in moving for dx in (-1, 0, 1) for dy in (-1, 0, 1))
     return grown if few_cells(grown, frames[0]) else frozenset()
+
+
+def near_cell(cell: tuple[int, int], point: tuple[float, float]) -> bool:
+    x, y, near = cell[0] * CELL, cell[1] * CELL, NEAR_CLICK_PX
+    return x - near <= point[0] <= x + CELL + near and y - near <= point[1] <= y + CELL + near
 
 
 def few_cells(cells: frozenset[tuple[int, int]], f: Frame) -> bool:
