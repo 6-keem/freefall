@@ -59,6 +59,34 @@ public enum TextRecognition {
         return out
     }
 
+    /// The language lists to read a frame with. One request reads Korean or
+    /// Japanese and Chinese, whichever comes first, never both: a user of both
+    /// gets a second request for the other.
+    static func passes(_ languages: [String]) -> [[String]] {
+        func korean(_ l: String) -> Bool { languageParts(l).primary == "ko" }
+        let cjk = languages.filter { ["ko", "ja", "zh"].contains(languageParts($0).primary) }
+        guard let first = cjk.first, first == languages.first,
+              let other = cjk.first(where: { korean($0) != korean(first) }) else { return [languages] }
+        return [languages, [other, "en-US"]]
+    }
+
+    /// Lines of a second pass are added; where both passes read the same place,
+    /// the more confident one stays (the first on a tie).
+    static func merge(_ first: [(row: RecognizedText, confidence: Float)],
+                      _ second: [(row: RecognizedText, confidence: Float)]) -> [(row: RecognizedText, confidence: Float)] {
+        func samePlace(_ a: CGRect, _ b: CGRect) -> Bool {
+            let i = a.intersection(b)
+            return i.width * i.height > 0.5 * min(a.width * a.height, b.width * b.height)
+        }
+        var out = first
+        for line in second
+        where out.allSatisfy({ !samePlace($0.row.rect, line.row.rect) || $0.confidence < line.confidence }) {
+            out.removeAll { samePlace($0.row.rect, line.row.rect) }
+            out.append(line)
+        }
+        return out
+    }
+
     /// Convert a Vision normalized box (origin bottom-left) to frame pixels (origin top-left).
     public static func frameRect(normalized box: CGRect, width: Int, height: Int) -> CGRect {
         let w = CGFloat(max(1, width)), h = CGFloat(max(1, height))
@@ -120,29 +148,42 @@ public struct VisionTextRecognizer: TextRecognizing {
     func recognizeNow(jpeg: Data, width: Int, height: Int) -> [RecognizedText] {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return [] }
-        let request = VNRecognizeTextRequest()
+        var requests = [VNRecognizeTextRequest()]
         let probe = VNRecognizeTextRequest()
         probe.recognitionLevel = .fast
         let fastLanguages = (try? probe.supportedRecognitionLanguages()) ?? []
         let accurate = TextRecognition.needsAccurate(preferred: preferredLanguages, fastSupported: fastLanguages)
-        request.recognitionLevel = accurate ? .accurate : .fast
-        request.usesLanguageCorrection = false
         if accurate {
             let languages = TextRecognition.languages(preferred: preferredLanguages,
-                                                      supported: (try? request.supportedRecognitionLanguages()) ?? [])
-            if languages.isEmpty { request.automaticallyDetectsLanguage = true } else { request.recognitionLanguages = languages }
+                                                      supported: (try? requests[0].supportedRecognitionLanguages()) ?? [])
+            if languages.isEmpty {
+                requests[0].automaticallyDetectsLanguage = true
+            } else {
+                requests = TextRecognition.passes(languages).map {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLanguages = $0
+                    return request
+                }
+            }
+        }
+        for request in requests {
+            request.recognitionLevel = accurate ? .accurate : .fast
+            request.usesLanguageCorrection = false
         }
         do {
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform(requests)
         } catch {
             return []
         }
-        let found: [RecognizedText] = (request.results ?? []).compactMap { observation in
-            guard let candidate = observation.topCandidates(1).first else { return nil }
-            let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            return RecognizedText(text: text, rect: TextRecognition.frameRect(normalized: observation.boundingBox, width: width, height: height))
-        }
-        return TextRecognition.rows(found, width: width, height: height)
+        let found = requests.map { request in
+            (request.results ?? []).compactMap { observation -> (row: RecognizedText, confidence: Float)? in
+                guard let candidate = observation.topCandidates(1).first else { return nil }
+                let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                let rect = TextRecognition.frameRect(normalized: observation.boundingBox, width: width, height: height)
+                return (RecognizedText(text: text, rect: rect), candidate.confidence)
+            }
+        }.reduce([], TextRecognition.merge)
+        return TextRecognition.rows(found.map(\.row), width: width, height: height)
     }
 }
