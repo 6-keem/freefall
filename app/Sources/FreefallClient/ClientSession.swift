@@ -806,7 +806,7 @@ public final class ClientSession {
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<ElementTarget>()
-    var lastTable: (id: String, entries: [ElementEntry<ElementTarget>], size: [Int])?
+    var lastTable: (id: String, entries: [ElementEntry<ElementTarget>], size: [Int], truncated: Bool)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping, jpeg: Data?)?
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
@@ -856,15 +856,18 @@ public final class ClientSession {
 
     func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<ElementTarget>], truncated: Bool) {
         guard connection.isOpen else { return }
-        let size = [mapping.shotW, mapping.shotH]
-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
-            send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
-            return
+        send(EventType.axElements, tableMessage(seq: seq, size: [mapping.shotW, mapping.shotH], entries: entries, truncated: truncated))
+    }
+
+    /// `unchanged` keeps the brain's last table with its `truncated`, so a
+    /// table that is now cut, or no longer is, goes out whole.
+    func tableMessage(seq: UInt32, size: [Int], entries: [ElementEntry<ElementTarget>], truncated: Bool) -> AXElements {
+        if let last = lastTable, last.size == size, last.truncated == truncated, ElementOrdering.sameTable(last.entries, entries) {
+            return AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true)
         }
         let id = tables.add(entries)
-        lastTable = (id, entries, size)
-        send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil))
+        lastTable = (id, entries, size, truncated)
+        return AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info), truncated: truncated ? true : nil)
     }
 
     /// The label the overlay shows for the brain's `label`. "Listening" is

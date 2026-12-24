@@ -5,6 +5,18 @@ import FreefallCore
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
 public struct AXNode: CustomStringConvertible {
+    /// Notes whether any read inside `AXNode.$reads.withValue` got no answer.
+    final class Reads: @unchecked Sendable {
+        private(set) var incomplete = false
+        /// Timed out, or access was taken away: what was asked for is unknown.
+        /// Other errors say that there is no such value or element.
+        func note(_ err: AXError) {
+            if err == .cannotComplete || err == .apiDisabled { incomplete = true }
+        }
+    }
+
+    @TaskLocal static var reads: Reads?
+
     public let element: AXUIElement
 
     public init(_ element: AXUIElement) { self.element = element }
@@ -15,6 +27,7 @@ public struct AXNode: CustomStringConvertible {
     public func attr(_ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        if err != .success { Self.reads?.note(err) }
         return err == .success ? value : nil
     }
 

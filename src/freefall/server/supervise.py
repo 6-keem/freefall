@@ -14,10 +14,11 @@ known_values does it: only salted hashes are kept. A part of such a word (four
 letters), a longer word around it, its reverse, and one split by punctuation
 count too. Words of the supervisor's own instruction and common interface words
 stay. A fixed sentence takes the text's place when the screen could not be read
-in full as text (no element table, a cut or late one, one of another moment, a
-text at a length cap, fewer than MIN_ELEMENTS elements, text recognized from
-the picture, other apps in the picture), when a password or code is mentioned,
-and when anything fails.
+in full as text (no element table, a cut or late one, one from a client that
+does not say when it stopped early, one of another moment, a text at a length
+cap, fewer than MIN_ELEMENTS elements, text recognized from the picture, other
+apps in the picture), when a password or code is mentioned, and when anything
+fails.
 
 `ask "question"` (issue #16): the executor's question, made private the same
 way, waits in the task's status. `supervised_answer` puts the answer in the
@@ -166,6 +167,7 @@ class Supervision:
         try:
             if (
                 table is None
+                or "ax.truncated" not in self.session.capabilities  # it may stop early without saying so
                 or table.truncated
                 or table.cut
                 or not table.read_seq <= seq <= table.frame_seq  # another moment's screen

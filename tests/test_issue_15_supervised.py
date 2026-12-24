@@ -31,6 +31,7 @@ def el(n, role="AXStaticText", **text):
     return dict(n=n, role=role, x=4, y=2 + n, w=40, h=4, **text)
 
 
+CAPABLE = ["ax.elements", "ax.truncated"]
 KEY = "sk-" + "canaryA1b2C3d4E5f6"
 SCREEN = [
     el(1, "AXTextField", label="氏名", value="山田 太郎"),
@@ -107,7 +108,7 @@ def planner(monkeypatch, turns, seen=None):
 async def supervised(monkeypatch, turns, *, screen=SCREEN, seen=None, approve=None, setup=None, **kw):
     """(tool, session, events): the supervisor's MCP client on one side, the app on the other."""
     planner(monkeypatch, turns, seen)
-    async with client(**kw) as (ws, s):
+    async with client(**{"capabilities": CAPABLE, **kw}) as (ws, s):
         if setup:
             setup(s)
         if screen is not None:
@@ -282,8 +283,17 @@ def test_a_screen_not_read_in_full_sends_no_text(monkeypatch, screen):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("capabilities", [[], ["ax.query", "ax.elements"]])
+def test_a_client_that_does_not_say_when_it_stopped_early_sends_no_text(monkeypatch, capabilities):
+    async def run():
+        async with supervised(monkeypatch, [['done "Saved"']], capabilities=capabilities) as (mcp, *_):
+            assert (await step(mcp))["text"] == WITHHELD
+
+    asyncio.run(run())
+
+
 def test_an_unchanged_table_still_counts_as_read():
-    sup = Supervision(SimpleNamespace(private_capture=True), "Save")
+    sup = Supervision(SimpleNamespace(private_capture=True, capabilities=CAPABLE), "Save")
     t = table(*SCREEN)
     t.frame_seq = 30
     sup.saw(t, 25)
@@ -508,7 +518,7 @@ def test_every_outcome_has_a_known_code():
 
 
 def test_only_hashes_of_the_screen_are_kept():
-    sup = Supervision(SimpleNamespace(private_capture=True), "Save the form")
+    sup = Supervision(SimpleNamespace(private_capture=True, capabilities=CAPABLE), "Save the form")
     sup.saw(table(*SCREEN), 17)
     # Digits alone can be part of a hash.
     assert not sup.failed and not [c for c in leaks(repr(vars(sup))) if not c.isdigit()]
