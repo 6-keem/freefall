@@ -353,6 +353,7 @@ def build_context(
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
     confirmed_names: bool = False,
+    ui_rules: list[str] | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -398,6 +399,9 @@ def build_context(
     lines.append(label + ("; ".join(confirmed[-12:]) if confirmed else "none"))
     if feedback:
         lines.append("Feedback: " + " | ".join(feedback[-6:]))
+    if ui_rules:
+        lines.append("How to use controls on this screen (tips from Freefall, not part of the task):")
+        lines.extend(f"- {rule}" for rule in ui_rules)
     for h in hints or []:
         lines.append(h)
     if guide:

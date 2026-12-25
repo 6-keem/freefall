@@ -27,6 +27,7 @@ KEYS = {
     "moving_cells": "self-moving squares, with the ones next to them",
     "near_moving": "the click was near one, so a change there counts as its effect",
     "role": "the element's role, one of ROLES, else other; none when no element is known there",
+    "ui": "the kind of UI on screen, the first of ui_rules.KINDS found there, else none",
     "outcome": "sent, warned (sent, then the model was told it repeats itself) or stopped (not sent)",
     "fallback": "one of FALLBACKS",
 }
@@ -46,7 +47,7 @@ class ClickVerdicts:
     def new_turn(self) -> None:
         self._turn, self._now = [], None
 
-    def line(self, timing: ActionTiming, point: tuple[float, float] | None, el: dict | None) -> None:
+    def line(self, timing: ActionTiming, point: tuple[float, float] | None, el: dict | None, ui: str = "none") -> None:
         """A line is about to be checked; `point` is None when it is no click."""
         self._now = None
         self._all.pop(id(timing), None)  # an id can be reused
@@ -54,7 +55,9 @@ class ClickVerdicts:
             return
         role = element_role(el) if el else "none"
         self._now = dict.fromkeys(KEYS)
-        self._now.update(role=role if role in ROLES | {"none"} else "other", outcome="sent", fallback="not_needed")
+        self._now.update(
+            role=role if role in ROLES | {"none"} else "other", ui=ui, outcome="sent", fallback="not_needed"
+        )
         self._all[id(timing)] = self._now
         self._turn.append((self._now, point))
 

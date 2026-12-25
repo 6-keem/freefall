@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:32px;max-width:760px}button,input,select,.box{font:inherit;padding:6px 12px;margin:4px 0}
+label{display:block;margin-top:14px}.err{color:#b00020}.box{border:1px solid #888;border-radius:6px;display:inline-block;min-width:220px;cursor:pointer}
+ul[role=listbox]{list-style:none;margin:0;padding:0;border:1px solid #888;width:260px;max-height:170px;overflow:auto;background:#fff;position:absolute;z-index:5}
+li{padding:6px 12px;cursor:pointer}td button{width:46px;height:36px;margin:1px}</style>
+<title>Badge settings</title><h1>Badge settings</h1>
+<label for="color">Badge color</label><select id="color"></select>
+<label for="size">Badge size</label><select id="size"></select>
+<p><button id="save">Save</button> <span id="msg"></span></p>
+<script>
+const $=id=>document.getElementById(id);let saved=null;
+for(const [id,all] of [["color",["Select a color","Amber","Blue","Coral","Green","Indigo","Teal","Violet"]],["size",["Select a size","Small","Medium","Large"]]])
+ for(const t of all)$(id).add(new Option(t,t));
+$("save").onclick=()=>{saved={color:$("color").value,size:$("size").value};$("msg").textContent="Saved"};
+window.state=()=>({saved});
+</script>

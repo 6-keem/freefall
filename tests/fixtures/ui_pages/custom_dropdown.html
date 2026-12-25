@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:32px;max-width:760px}button,input,select,.box{font:inherit;padding:6px 12px;margin:4px 0}
+label{display:block;margin-top:14px}.err{color:#b00020}.box{border:1px solid #888;border-radius:6px;display:inline-block;min-width:220px;cursor:pointer}
+ul[role=listbox]{list-style:none;margin:0;padding:0;border:1px solid #888;width:260px;max-height:170px;overflow:auto;background:#fff;position:absolute;z-index:5}
+li{padding:6px 12px;cursor:pointer}td button{width:46px;height:36px;margin:1px}</style>
+<title>Meeting room</title><h1>Meeting room</h1>
+<label id="l">Room</label><div class="box" id="room" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="Room">Select a room</div>
+<ul id="list" role="listbox" hidden></ul>
+<p style="margin-top:200px"><button id="save">Save</button> <span id="msg"></span></p>
+<script>
+const $=id=>document.getElementById(id);let room=null,saved=null;
+for(const t of ["Acacia","Birch","Cedar","Dogwood","Elm","Fir","Ginkgo","Hazel","Ironwood","Juniper","Larch","Maple","Oak","Poplar"]){
+ const li=document.createElement("li");li.setAttribute("role","option");li.textContent=t;$("list").append(li);
+ li.onclick=()=>{room=t;$("room").textContent=t;show(false)}}
+function show(on){$("list").hidden=!on;$("room").setAttribute("aria-expanded",on)}
+$("room").onclick=()=>show($("list").hidden);
+document.addEventListener("click",e=>{if(!e.target.closest("#room,#list"))show(false)});
+$("save").onclick=()=>{saved=room;$("msg").textContent=room?"Saved":"Choose a room first"};
+window.state=()=>({saved});
+</script>

@@ -85,6 +85,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
+from . import ui_rules
 from .click_verdicts import ClickVerdicts, click_point
 from .prompt import build_context, system_prompt
 from .same_screen import CELL, few_cells, moving_cells, near_cell, same_screen
@@ -316,6 +317,9 @@ class BrainConfig:
     # Supervised mode (server/supervise.py): what the executor saw is noted
     # there, so nothing of it reaches the supervisor. None: not supervised.
     supervision: Any = None
+    # Kind of UI -> the rule told while it is on screen (ui_rules.py), in
+    # supervised mode too: fixed text of ours, nothing of the user's.
+    ui_rules: dict[str, str] = field(default_factory=lambda: ui_rules.RULES)
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -858,6 +862,7 @@ class Brain:
         self.ax_chain = ax_chain
         self.user_idle = user_idle
         self.confirmed: list[str] = []
+        self._ui_kinds: tuple[str, ...] = ()  # the kinds of UI on this turn's screen (ui_rules.py)
         self._shown = None  # the element table as this turn's planner read it (_for_models)
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`), and whether the router
@@ -2207,7 +2212,8 @@ class Brain:
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
         at = click_point(cmd) if cmd.verb in CLICK_VERBS else None
-        self._click_verdicts.line(timing, at, cmd.args.get("element") or (self._hit(*at) if at else None))
+        el = cmd.args.get("element") or (self._hit(*at) if at else None)
+        self._click_verdicts.line(timing, at, el, next(iter(self._ui_kinds), "none"))
         if not self._releasing and (cmd.verb in MUTATING or cmd.verb in draw.ALL_DRAW_VERBS) and self._repeats(cmd):
             self._click_verdicts.stopped()
             self._not_run(cmd)
@@ -2808,6 +2814,7 @@ class Brain:
         table = self.table
         # What models read of the table: private values as labels.
         shown = self._shown = self._for_models(table)
+        self._ui_kinds = ui_rules.kinds_on(table)
         label_hint = self.redactor.hint() if self.redactor else None
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
@@ -2851,6 +2858,7 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            ui_rules=[] if self.cfg.guide else ui_rules.for_kinds(self._ui_kinds, self.cfg.ui_rules),
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
