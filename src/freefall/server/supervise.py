@@ -380,7 +380,7 @@ class Supervision:
         )
         if kinds := open_kinds(self.session.open_sends):
             final["open_actions"] = kinds
-        if code in ("done", "question_for_person"):
+        if code in ("done", "question_for_person", "human_check"):
             final["text"] = self.private(out.reason) or WITHHELD
         self.final, self.brain, self.job, self.requirements = final, None, None, None
 
