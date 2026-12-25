@@ -59,7 +59,7 @@ def blank(frame, table, el: dict) -> bool:
     """Nothing of `el` is drawn on `frame`. False whenever that cannot be told."""
     if frame is None or table is None:
         return False
-    if table.frame_seq != frame.seq or not table.fits(frame.width, frame.height):
+    if not table.read_seq <= frame.seq <= table.frame_seq or not table.fits(frame.width, frame.height):
         return False
     try:
         x, y, w, h = (int(el[k]) for k in ("x", "y", "w", "h"))
