@@ -1,6 +1,6 @@
 ---
 name: freefall-supervise
-description: Direct a small model on the user's computer through Freefall's supervised MCP server (freefall mcp --supervised). Use when the user wants something done on their screen and the freefall tools are only run_task, task_status, answer, status and stop.
+description: Direct a small model on the user's computer through Freefall's supervised MCP server (freefall mcp, its default mode). Use when the user wants something done on their screen and the freefall tools are only run_task, task_status, answer, status and stop.
 ---
 
 # Supervise Freefall
@@ -9,8 +9,11 @@ A small model on the user's computer sees the screen and acts. You give it
 steps and read codes. You do not see the screen, and private text is replaced
 before it reaches you. The user wants it that way.
 
-Connect: `claude mcp add freefall -- freefall mcp --supervised ollama:<model>`,
-in place of a plain `freefall mcp`, with the Freefall app running.
+Connect: `claude mcp add freefall -- freefall mcp`, with the Freefall app
+running. The app's own model acts; it must run on this computer, or name one
+that does: `freefall mcp --supervised ollama:<model>` (refused with
+`executor_not_local` otherwise). Not for `freefall mcp --all-tools`, which
+shows you the screen.
 
 ## Use
 

@@ -177,6 +177,7 @@ class Supervision:
         self.question: tuple[str, str] | None = None  # (id, the private text) while one is open
         self.answer: asyncio.Future | None = None
         self.unanswered = False
+        self.timed_out = False  # the session's time limit cut the run off, with no outcome of its own
         self.fields: dict = {}  # the last `check fields` (issue #35)
         self._known = (
             frozenset(normalize(w) for w in _flat(unicodedata.normalize("NFKC", instruction)).split()) | _COMMON
@@ -358,6 +359,8 @@ class Supervision:
             return
         out = self.brain.outcome if self.session.outcomes.get(self.id) else None
         state, code = (out.state, out.code) if out else ("failed", "ended_early")
+        if self.timed_out and self.requirements is not None and self.requirements.refused and self.requirements.open():
+            state, code = "unknown", "requirements_open"  # as when the run ends at its own limit
         if self.unanswered and code == "question_for_person":
             code = "no_answer"
         final = dict(

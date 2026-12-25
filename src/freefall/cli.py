@@ -361,7 +361,8 @@ def _local_server_status(r, url: str, *, ollama_model: str = "") -> str:
         return f"reachable at {url} (0 models)"
     if not isinstance(data, list):
         return f"unexpected response ({url})"
-    status = f"reachable at {url} ({len(data)} models)"
+    count = sum(1 for row in data if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip())
+    status = f"reachable at {url} ({count} models)"
     if ollama_model and data and all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in data):
         if _ollama_model_name(ollama_model) not in {_ollama_model_name(item["id"]) for item in data}:
             status += OLLAMA_MODEL_NOT_LISTED
@@ -957,7 +958,7 @@ def watch_user_input(brain, executor, loop):
 async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
-    from .brain import Brain, BrainConfig, Printer, timing_table
+    from .brain import Brain, BrainConfig, Printer, RunResult, timing_table
     from .capture.backends import make_backend
     from .capture.capturer import Capturer
     from .capture.displays import cursor_position, pick_display
@@ -968,7 +969,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .providers import get_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
-    from .tasks import TaskStore
+    from .tasks import TaskStore, queue
     from .telemetry import Telemetry
 
     live = bool(args.live)
@@ -1033,16 +1034,18 @@ async def _run_async(args, cfg: Config) -> int:
     )
     capturer.start()
 
-    gate = SafetyGate(
-        decider,
-        threshold=cfg.risk_threshold,
-        timeout_s=cfg.risk_timeout_s,
-        mode=cfg.risk_check,
-        confirm=terminal_confirm,
-        live=live,
-        confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
-        fast_path=cfg.risk_fast_path,
-    )
+    def new_gate() -> SafetyGate:
+        return SafetyGate(
+            decider,
+            threshold=cfg.risk_threshold,
+            timeout_s=cfg.risk_timeout_s,
+            mode=cfg.risk_check,
+            confirm=terminal_confirm,
+            live=live,
+            confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+            fast_path=cfg.risk_fast_path,
+        )
+
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
@@ -1051,50 +1054,58 @@ async def _run_async(args, cfg: Config) -> int:
     from .known_values import parse as known_values_parse
     from .privacy_route import make_router
 
-    brain = Brain(
-        provider=provider,
-        decider=decider,
-        ring=ring,
-        executor=executor,
-        gate=gate,
-        clock=clock,
-        telemetry=tele,
-        tasks=tasks,
-        killswitch=killswitch,
-        printer=out,
-        cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
-        # Keyboard lines after a terminal confirmation go back to the target
-        # app first (issue #236). Live only: dry-run never asks.
-        front_app=make_front_app() if live else None,
-        # Without an element table (the terminal run reads none) gate 1
-        # cannot check a screen, so every step goes to the local route.
-        router=make_router(cfg.privacy_route, cfg),
-        config=BrainConfig(
-            max_turns=cfg.turns_for("drive" if live else "dry-run"),
-            max_seconds=cfg.max_seconds,
-            max_tokens=cfg.max_tokens,
-            frames_per_turn=cfg.frames_per_turn,
-            redact_screen=cfg.redact_screen,
-            mask_personal_fields=cfg.mask_personal_fields,
-            allowed_hosts=list(cfg.allowed_hosts),
-            known_values=known_values_parse(cfg.known_values) or None,
-            receipts_dir=receipts_dir(cfg.data_dir) if cfg.receipts else "",
-            evidence_retention_days=cfg.evidence_retention_days,
-            app_response_timeout_s=cfg.app_response_timeout_s,
-            coordinate_space=cfg.coordinate_space,
-            language=cfg.stt_language,
-            dry_run=not live,
-            show_events=not args.quiet,
-        ),
-    )
+    def new_brain() -> Brain:
+        # One brain and one safety gate per task of a task list, as the app
+        # session does: what one task was allowed never counts for the next,
+        # and each task is checked exactly as a single task is. What it sent
+        # does count (carry_sends in run_one below).
+        return Brain(
+            provider=provider,
+            decider=decider,
+            ring=ring,
+            executor=executor,
+            gate=new_gate(),
+            clock=clock,
+            telemetry=tele,
+            tasks=tasks,
+            killswitch=killswitch,
+            printer=out,
+            cursor=cursor_position,
+            ax_chain=None if sys.platform == "win32" else element_chain,
+            # Keyboard lines after a terminal confirmation go back to the target
+            # app first (issue #236). Live only: dry-run never asks.
+            front_app=make_front_app() if live else None,
+            # Without an element table (the terminal run reads none) gate 1
+            # cannot check a screen, so every step goes to the local route.
+            router=make_router(cfg.privacy_route, cfg),
+            config=BrainConfig(
+                max_turns=cfg.turns_for("drive" if live else "dry-run"),
+                max_seconds=cfg.max_seconds,
+                max_tokens=cfg.max_tokens,
+                frames_per_turn=cfg.frames_per_turn,
+                redact_screen=cfg.redact_screen,
+                mask_personal_fields=cfg.mask_personal_fields,
+                allowed_hosts=list(cfg.allowed_hosts),
+                known_values=known_values_parse(cfg.known_values) or None,
+                receipts_dir=receipts_dir(cfg.data_dir) if cfg.receipts else "",
+                evidence_retention_days=cfg.evidence_retention_days,
+                app_response_timeout_s=cfg.app_response_timeout_s,
+                coordinate_space=cfg.coordinate_space,
+                language=cfg.stt_language,
+                dry_run=not live,
+                show_events=not args.quiet,
+            ),
+        )
+
+    brain = new_brain()
+    current = _Current(brain)  # the input monitor reaches the task running now
 
     monitor = None
     if not args.no_tap:
         from .act.interrupt import UserInputMonitor
 
         loop = asyncio.get_running_loop()
-        on_user_input = watch_user_input(brain, executor, loop)
+        on_user_input = watch_user_input(current, executor, loop)
         monitor = UserInputMonitor(
             killswitch,
             on_user_input=on_user_input if live else None,
@@ -1117,7 +1128,9 @@ async def _run_async(args, cfg: Config) -> int:
                 + ("; your input pauses the agent" if live else "")
             )
 
-    task_text = args.text
+    texts = _task_texts(args)
+    task_text = texts[0] if len(texts) == 1 else "\n".join(texts)
+    listed = queue.from_texts(texts)
     voice_task = None
     try:
         if args.voice or args.voice_file:
@@ -1143,22 +1156,47 @@ async def _run_async(args, cfg: Config) -> int:
                 out("no utterance addressed to the agent; nothing to do")
                 return 1
             voice_task = brain._voice_task  # type: ignore[attr-defined]
+            listed = queue.TaskList([task_text])  # a spoken request is one task (its follow-ups go to this brain)
         if not task_text:
             out("nothing to do: pass --text or --voice/--voice-file")
             return 2
-        # The database outlives this process. A new request owns its notes,
-        # even if a previous command left an unfinished task active.
-        request = tasks.add(task_text, activate=True)
-        brain.note_task_id = request.id
-        out(f"task: {task_text}")
-        result = await brain.run(task_text)
+        n = len(listed.items)
+        if n > 1:
+            out(
+                f"task list: {n} tasks, one after another"
+                + ("; the next one starts even if one fails" if listed.keep_going else "; a failed task stops the list")
+            )
+        results = []
+
+        async def run_one(i: int, text: str) -> str:
+            nonlocal brain
+            if i:
+                earlier, brain = brain, new_brain()
+                # What the tasks before it sent counts as sent: the planner
+                # asks before sending again (public #95), as within one task.
+                brain.carry_sends(earlier)
+                brain.user_idle = monitor.idle_for if monitor else None
+                current.brain = brain
+            # The database outlives this process. A new request owns its notes,
+            # even if a previous command left an unfinished task active.
+            request = tasks.add(text, activate=True)
+            brain.note_task_id = request.id
+            out(f"task {i + 1}/{n}: {text}" if n > 1 else f"task: {text}")
+            result = await brain.run(text)
+            results.append(result)
+            # The planner can activate another task or finish this one explicitly.
+            if result.status == "done" and (record := tasks.get(request.id)) and record.status != "done":
+                tasks.done(request.id)
+            if n > 1:
+                _print_result(out, result)
+            # Dry-run cannot verify a done: it counts as done for the list, as for the exit code.
+            return "done" if result.status == "unverified" and not live else result.status
+
+        ended = await queue.run_list(listed, run_one, stopped=lambda: killswitch.stopped)
+        result = results[-1] if results else RunResult("stopped", summary=killswitch.reason or "stopped")
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
         raise
-    else:
-        # The planner can activate another task or finish this one explicitly.
-        if result.status == "done" and (record := tasks.get(request.id)) and record.status != "done":
-            tasks.done(request.id)
     finally:
         executor.release_all()
         capturer.stop()
@@ -1168,6 +1206,38 @@ async def _run_async(args, cfg: Config) -> int:
             voice_task.cancel()
         await aclose_all()
 
+    if n > 1:
+        out(queue.report(ended, n))
+    else:
+        _print_result(out, result)
+    print(
+        "\nPer-action clocks (ms): obs=observation net=transport inf=inference line=writing the line "
+        "disp=dispatch app=app response fb=feedback"
+    )
+    print(timing_table([t for r in results for t in r.timings]))
+    cs = capturer.stats
+    print(
+        f"\ncapture: {cs['grabs']} grabs, {cs['kept']} kept by change gate, last grab {cs['grab_ms']} ms, "
+        f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
+    )
+    print(f"log: {tele.path}")
+    tele.close()
+    tasks.close()
+    ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
+    if n > 1:
+        # Every task of the list ran and ended well (a question for the user ends the list early).
+        return 0 if not ended.not_run and all(r.status in ok for r in results) else 1
+    return 0 if result.status in ok else 1
+
+
+def _task_texts(args) -> list[str]:
+    """`--text` once per task (a task list), or one text."""
+    text = getattr(args, "text", None)
+    texts = text if isinstance(text, list) else [text] if text else []
+    return [t for t in texts if t and t.strip()]
+
+
+def _print_result(out, result) -> None:
     if result.status == "unverified":
         out(
             f"result: unverified after {result.turns} turn(s), {result.commands} command(s); "
@@ -1180,21 +1250,33 @@ async def _run_async(args, cfg: Config) -> int:
             + (f": {result.summary}" if result.summary else "")
             + (f" [{result.error}]" if result.error else "")
         )
-    print(
-        "\nPer-action clocks (ms): obs=observation net=transport inf=inference line=writing the line "
-        "disp=dispatch app=app response fb=feedback"
-    )
-    print(timing_table(result.timings))
-    cs = capturer.stats
-    print(
-        f"\ncapture: {cs['grabs']} grabs, {cs['kept']} kept by change gate, last grab {cs['grab_ms']} ms, "
-        f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
-    )
-    print(f"log: {tele.path}")
-    tele.close()
-    tasks.close()
-    ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
-    return 0 if result.status in ok else 1
+
+
+class _TextAction(argparse.Action):
+    """`--text`: one task is the text as given (a str, as before); given again,
+    the tasks of a task list (a list, in order)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        before = getattr(namespace, self.dest, None)
+        if before is None:
+            setattr(namespace, self.dest, values)
+        else:
+            setattr(namespace, self.dest, (before if isinstance(before, list) else [before]) + [values])
+
+
+class _Current:
+    """The brain of the task running now: a task list runs a fresh brain per
+    task, and the input monitor (Esc twice, a takeover) reaches that one."""
+
+    def __init__(self, brain):
+        self.brain = brain
+
+    def interrupt(self, *args):
+        return self.brain.interrupt(*args)
+
+    @property
+    def takeovers(self) -> int:
+        return self.brain.takeovers
 
 
 async def _voice_start(args, cfg: Config, decider, brain, out):
@@ -1332,8 +1414,13 @@ def cmd_run(args) -> int:
             print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
             return 2
     # Before the live confirmation and before capture starts.
-    if not (args.voice or args.voice_file or (args.text or "").strip()):
+    if not (args.voice or args.voice_file or _task_texts(args)):
         print("nothing to do: pass --text or --voice/--voice-file")
+        return 2
+    from .tasks.queue import MAX_ITEMS
+
+    if len(_task_texts(args)) > MAX_ITEMS:
+        print(f"a task list has at most {MAX_ITEMS} tasks; nothing was run")
         return 2
     if args.live:
         cfg.dry_run = False
@@ -1564,7 +1651,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--decider",
         help="local | openai:gpt-6-luna | gemini-decision[:gemini-decision-2] | structured:<provider> | jev | nemotron",
     )
-    r.add_argument("--text", help="task text")
+    r.add_argument(
+        "--text",
+        action=_TextAction,
+        help="task text; give it once per task for a task list, run one after another",
+    )
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
     r.add_argument(
@@ -1683,13 +1774,20 @@ def build_parser() -> argparse.ArgumentParser:
     speech.set_defaults(func=cmd_speech_model)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
-    mcp.add_argument(
+    # cmd_mcp makes "neither" supervised: with default="" argparse would let a bare --supervised join --all-tools.
+    tools = mcp.add_mutually_exclusive_group()
+    tools.add_argument(
         "--supervised",
         nargs="?",
         const="",
         metavar="EXECUTOR",
-        help="the client only directs a model on this computer (EXECUTOR, e.g. ollama:qwen3.5:9b; default: the "
-        "app's model) and never sees the screen or private text",
+        help="the default mode: the client only directs a model on this computer (EXECUTOR, e.g. ollama:qwen3.5:9b; "
+        "default: the app's model) and never sees the screen or private text",
+    )
+    tools.add_argument(
+        "--all-tools",
+        action="store_true",
+        help="give the client every tool instead: it sees the screen and sends commands itself",
     )
     mcp.set_defaults(func=cmd_mcp)
     from .update import add_parser as add_update_parser
@@ -1811,21 +1909,23 @@ def _notes_json(args, cfg, store) -> int:
     return 0 if out["ok"] else 1
 
 
+# Speech-to-text a planner's own key can pay for, used by an app-started
+# brain when the configured one (OpenAI by default) has no key.
+PLANNER_STT = {"deepseek": "deepseek:asr", "gemini": "gemini:gemini-3.5-flash-lite"}
+
+
 def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
     notes = list(cfg.kept_local)  # public #1220, applied by load_config
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
-    if (
-        not _vendor_has_key(cfg, cfg.stt)
-        and _key_vendor(cfg.provider) == "deepseek"
-        and _vendor_has_key(cfg, cfg.provider)
-    ):
-        # Only when DeepSeek is the planner: it already gets the screen, so
+    own_stt = PLANNER_STT.get(_key_vendor(cfg.provider) or "")
+    if own_stt and not _vendor_has_key(cfg, cfg.stt) and _vendor_has_key(cfg, cfg.provider):
+        # Only the planner's own company: it already gets the screen, so
         # voice never goes to a company the app did not name.
-        notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
-        cfg.stt = "deepseek:asr"
+        notes.append(f"speech-to-text {cfg.stt} has no key, using {own_stt}")
+        cfg.stt = own_stt
     if not _vendor_has_key(cfg, cfg.stt):
         # As the checker above: a speech-to-text without its key is never
         # reported in session.created as a company the app must name (public
@@ -1893,8 +1993,10 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
     prefix = prefix or sys.prefix
     base_prefix = base_prefix or sys.base_prefix
     p = Path(prefix)
-    if p.name == "python" and p.parent.name == "brain" and (p.parent / "manifest.json").exists():
-        origin = "bundled in Freefall.app"
+    if p.name == "python" and p.parent.name == "brain":
+        # The macOS app ships a manifest beside its brain; the Windows MSI
+        # ships the same brain/python layout without one (#1048).
+        origin = "bundled in Freefall.app" if (p.parent / "manifest.json").exists() else "bundled"
     elif prefix != base_prefix:
         origin = f"venv {prefix}"
     elif p.name == "python" and (p.parent / "AppRun").is_file() and (p.parent / "usr/bin/freefall-linux").is_file():
@@ -1969,19 +2071,25 @@ def cmd_serve(args):
     if not 0 <= args.port <= 65535:
         print(f"error: port must be 0-65535, got {args.port}", file=sys.stderr)
         return 2
-    print(
-        f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
-        flush=True,
-    )
+
+    def listening():
+        # Printed only once the port is bound: a port already in use used to
+        # print "listening" first and the error after it (#1048).
+        print(
+            f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
+            flush=True,
+        )
+
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        asyncio.run(serve(args.host, args.port, cfg, on_listening=listening))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
             print(
-                f"error: port {args.port} is already in use. Another brain may be running "
-                f"(check with: {check}), or pass --port.",
+                f"error: port {args.port} is in use by another program (another brain, or an app such as "
+                f"Docker Desktop; check with: {check}). Start the brain with --port {args.port + 1} "
+                "and point the client at the same port.",
                 file=sys.stderr,
             )
             return 2
@@ -2051,7 +2159,7 @@ def cmd_speech_model(args):
 def cmd_mcp(args):
     from .mcp import run
 
-    run(args.http, args.supervised)
+    run(args.http, None if args.all_tools else args.supervised or "")
 
 
 def main(argv: list[str] | None = None) -> int:

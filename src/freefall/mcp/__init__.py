@@ -272,7 +272,12 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, supervised=No
         reaches local planner turns only. Added to the configured list.
         known_values: the user's own names, addresses and numbers as salted hashes, never the values
         ({salt, hashes, lengths}; normalization and hashing in freefall/known_values.py). A screen
-        holding one counts as personal information. Added to the configured entries."""
+        holding one counts as personal information. Added to the configured entries.
+        A task list: `text` with one numbered or bulleted line per task (two or more) runs them
+        one after another, each checked and confirmed on its own and all under these arguments;
+        `list` holds every task_id. A failed task stops the list unless a line says "keep going if
+        one fails"; the tasks that did not start end "stopped" with a note. While a task runs this
+        refuses as busy."""
         return await bridge.call(
             "run_task",
             text=text,
@@ -350,7 +355,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, supervised=No
     return m
 
 
-def run(http, supervised=None):
+def run(http, supervised=""):
     if not http:
         return build(supervised=supervised).run()
     host, port = http.rsplit(":", 1)
