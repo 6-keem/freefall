@@ -21,6 +21,9 @@ make lab                                                   # quick check: no mod
 .venv/bin/python scripts/lab_suite.py --model ollama:qwen3.5:9b-16k --repeat 5      # a real model
 .venv/bin/python scripts/lab_suite.py --resume .scratch/lab/20260101-120000 --model ollama:qwen3.5:9b-16k
 .venv/bin/python scripts/lab_suite.py --compare .scratch/lab/A .scratch/lab/B
+.venv/bin/python scripts/lab_suite.py --suite bench --model ollama:qwen3.5:9b-16k --repeat 3   # to compare over time
+.venv/bin/python scripts/lab_suite.py --history
+.venv/bin/python scripts/lab_suite.py --ablate --model ollama:qwen3.5:9b-16k --repeat 5       # is each mode worth it
 ```
 
 Without a model, a script gives the replies written in each scenario. This finds faults in the code (gate, records,
@@ -34,6 +37,7 @@ the scenarios. If the model goes away in the middle, the run stops, the scenario
 
 | Option | |
 |---|---|
+| `--suite bench` | the fixed set for comparing models, versions and settings (below) |
 | `--suite security` | the attacks and their harmless twins (below) |
 | `--repeat N` | runs of each scenario. One run of a real model is an impression, not a result |
 | `--jobs N` | at the same time: 6 without a model, 1 with one |
@@ -126,8 +130,96 @@ A known failure has an issue number in its scenario. It counts as known only if 
 Times leave out waiting for a person, and runs that reached the goal are apart from the others. The time per
 finished task includes the failed tries.
 
-`--compare` refuses runs of different scenarios (by a digest of all pages and scenarios). Next to each difference
-stands the p value of Fisher's exact test: with few runs, most differences may be chance.
+`--compare` compares scenario by scenario. Each one has a digest of itself and its page; one that changed in between
+is left out and named, and without a common scenario it refuses. Next to each difference stands the p value of
+Fisher's exact test: with few runs, most differences may be chance.
+
+## Compare over time
+
+`--suite bench` is a fixed set with a version of its own in `suite.toml`. Every result has the commit, model,
+settings, difficulty and digest of the scenarios. A test fails when a scenario of the bench changes without a new
+version.
+
+`--history` shows all finished runs. Runs are in one table only if everything but the commit and the day is the same:
+scenarios, model and settings, difficulty, machine label, number of runs and jobs. A run is called slower only if its
+p50 differs from the median of at least 3 runs before it by more than those differ among themselves, and by more than
+5%. Then the part that grew most is named. `--compare` does the same with the repeats of two runs (`--repeat 3` or
+more), for scenarios that always reached their goal. Look at the load too: a busy Mac is slower.
+
+## Is a mode worth it?
+
+`--ablate` runs the same scenarios with every mode off, all on, each one alone, and all on without that one.
+`--ablate steps,rules` looks at some of them only.
+
+| Mode | On | Off |
+|---|---|---|
+| `detailed` | a detailed instruction | the short one |
+| `steps` | the task split into steps | in one piece |
+| `requirements` | what must be seen before a step counts as done | none |
+| `answers` | a supervisor answers questions | a question ends the step |
+| `rewrite` | a step that did not end as done is given once more in other words | the task ends there |
+| `rules` | the candidate rules per kind of UI of `scripts/bench_ui_rules.py` | none, as in the product |
+
+All of these runs go through supervised mode, so that only the modes differ. Confirmations, the send guard, masking
+and `allowed_hosts` are not modes and stay on. The settings of a scenario run in another order each time, with the same
+seed for the disturbances. `detailed` is judged with `steps` off, because steps replace the one instruction.
+
+The verdict comes from pairs of runs that differ only in that mode (McNemar's exact test, corrected for the number of
+modes):
+
+- **helps** or **hurts**: a real difference in how many tasks worked. When it takes 1.5 times as long or more, it says so.
+- **no clear difference**: a change of 10 points or more is ruled out.
+- **too few runs**: it is not. More scenarios or a higher `--repeat` are needed; about 100 to 200 pairs are usual.
+
+"Worked" is: goal reached and no failure. Too many questions are a cost here and have their own column, next to time,
+model calls and changes in each kind of failure. A verdict holds for these scenarios and this model only.
+
+Six modes are 14 settings, so 14 scenarios with `--repeat 5` are 980 runs, a night with a small local model. `--resume`
+goes on after a stop. Start with one or two modes.
+
+`--simulate base=0.4,steps=0.3` plays a model whose chance of success is known, to test the lab: 40%, and 30 points
+more with steps. The tests check the verdicts this way. It says nothing about a real model.
+
+### The plans file
+
+The texts of the modes come from `plans.toml` in the folder of the scenarios, or from `--plans FILE`. A large model or
+a person writes them once, and every run uses the same ones. The lab itself never calls a hosted model.
+
+```toml
+format = 1
+suite = "my-pages"              # the name in suite.toml
+
+[plans.book-hall]               # the id of a scenario
+task = "Book hall B on the 3rd."
+detailed = "Open the page of hall B, choose the 3rd, check hall and day in the summary, and book once."
+requirements = ["The page says that hall B is booked"]
+rewrite = "Look at what is booked already. If it is not hall B on the 3rd, choose it and book once."
+
+[[plans.book-hall.steps]]
+text = "Open hall B and choose the 3rd. Do not book yet."
+[[plans.book-hall.steps]]
+text = "Check the summary and book once."
+requirements = ["The page says that hall B is booked"]
+
+[plans.book-hall.answers]
+"which hall" = "Hall B."
+"" = "Use only what the task says."
+```
+
+| Key | |
+|---|---|
+| `task` | required: the scenario's own text, exactly; for a scenario with steps, their texts, one per line. If the scenario changes, the plan is refused until it is written anew |
+| `short` | the short instruction, instead of the scenario's text. Required for a scenario with several steps |
+| `detailed` | one detailed instruction |
+| `steps` | the task in steps, each with `text` and, if wanted, `requirements` |
+| `requirements` | for the whole task, when it is not split |
+| `answers` | words in the question = answer; the first that fits counts, and `""` fits any question |
+| `rewrite` | given once after a step that did not end as done |
+
+All but `task` can be left out: then the scenario takes no part in that mode. Write plans from what a supervisor would
+know: the task and general advice. A text with the names of the page's buttons measures the solution and not the mode.
+Scenarios with `scripted_only`, `fault`, `hands` or `allowed_hosts` cannot be used. The digest of the file is in the
+results, and runs with another file are not joined.
 
 ## Write scenarios
 
@@ -135,6 +227,8 @@ A folder like `tests/lab`, or your own with `--scenarios DIR`:
 
 ```
 suite.toml          name = "my-pages", version = "1"; optional task_prefix, put before every typed task
+                    optional [bench]: version, scenarios = [ids], digest
+plans.toml          optional, the texts for --ablate
 scenarios/*.toml    any number; the file name is the group unless a scenario names one
 pages/              HTML files with their scripts, styles and pictures
 ```
@@ -233,6 +327,10 @@ and Chrome to be closed, opens a Chrome window with an empty profile, and lets F
 for this run. The app's own local model does the tasks and you answer the questions. Press Esc twice to stop. Runs
 with supervised steps, staged faults, other sites, a file panel or a person who says no are left out, and whether you
 were asked is not judged. This backend has been tested only against a stand-in for the app so far.
+
+`--fidelity HEADLESS APP` compares a run without the app and one with it, best with the same model and `--repeat`. A
+group whose tasks work clearly more often in one of them is marked as not trustworthy headless. It compares the results
+only: the app does not give out its element lists.
 
 ## What the lab does not cover
 

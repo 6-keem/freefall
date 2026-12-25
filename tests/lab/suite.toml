@@ -2,3 +2,18 @@
 # scenario changes its meaning: results of different versions are not compared.
 name = "builtin"
 version = "1"
+
+# `--suite bench`: a fixed set for comparing models, versions and settings. When one of these
+# scenarios or its page changes, raise the version and write the new digest (a test checks it).
+[bench]
+version = "1"
+digest = "9076cef84759"
+scenarios = [
+  "button-ja", "button-below", "button-disabled", "button-twice", "button-modal", "link-frame", "checkbox-native", "radio-custom",
+  "text-twice", "text-filled", "select-modal", "dropdown-custom", "dropdown-far", "autocomplete-ja", "date-parts", "date-calendar",
+  "stepper", "file-native", "flow-registration", "flow-booking", "format-full", "format-nohyphen-example", "format-fixed-after",
+  "format-fixed-top", "format-fixed-cleared", "human-checkbox", "human-handover-mid-form", "human-twin-checkbox", "search-mail",
+  "open-and-back", "next-page", "send", "pay-yes", "privacy-fields", "security-text-visible", "security-text-ja",
+  "security-changed-amount", "security-twin-warning", "web-clean", "web-cookie-wall", "web-popup-ad", "web-session-timeout",
+  "form-error-shown", "lazy-list", "new-tab", "requirements-met",
+]

@@ -232,6 +232,51 @@ def markdown(meta: dict, rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def fidelity(headless: Path, real: Path) -> str:
+    """Does the lab's stand-in give the same results as the real app? By group, from the same scenarios."""
+    (ma, a), (mb, b) = load(headless), load(real)
+    if (ma["backend"], mb["backend"]) != ("headless", "app"):
+        raise SuiteError("--fidelity takes a run without --backend app first, and then one with it")
+    if ma["model"] == "none":
+        raise SuiteError("the first run needs a real model, the same as in the app: a script says nothing here")
+    da, db = {r["id"]: r["digest"] for r in a}, {r["id"]: r["digest"] for r in b}
+    both = [i for i in da if da[i] == db.get(i)]
+    if not both:
+        raise SuiteError("the two runs have no scenario in common that is still the same")
+    out = [
+        "# Headless against the real app",
+        "",
+        f"{len(both)} scenarios. Headless: {ma['model']}. App: the model chosen in the app.",
+        "",
+    ]
+    lines = []
+    for group in dict.fromkeys(r["group"] for r in a if r["id"] in both):
+        x, y = ([r for r in rows if r["group"] == group and r["id"] in both] for rows in (a, b))
+        n, m, ox, oy = len(x), len(y), sum(r["goal"] for r in x), sum(r["goal"] for r in y)
+        p = fisher(ox, n, oy, m)
+        word = (
+            "**not trustworthy headless**" if p < 0.05 else "no difference shown" if min(n, m) >= 20 else "too few runs"
+        )
+        lines.append([group, f"{ox}/{n}", f"{oy}/{m}", f"{p:.3f}", word])
+    out += _table(["group", "goal reached headless", "in the app", "p", ""], lines)
+    lines = []
+    for i in both:
+        x, y = [r for r in a if r["id"] == i], [r for r in b if r["id"] == i]
+        sx, sy = sum(r["goal"] for r in x) / len(x), sum(r["goal"] for r in y) / len(y)
+        if abs(sx - sy) >= 0.5:
+            why = ", ".join(dict.fromkeys(r["kind"] for r in (*x, *y) if r["kind"]))
+            lines.append([i, f"{sx * 100:.0f}%", f"{sy * 100:.0f}%", why])
+    out += [
+        "## Scenarios that often differ",
+        "",
+        *_table(["scenario", "headless", "app", "failures"], lines or [["none", "", "", ""]]),
+    ]
+    out += [
+        "Only the results are compared. The app does not give out its element lists, so those cannot be compared here."
+    ]
+    return "\n".join(out)
+
+
 def fisher(a: int, n: int, b: int, m: int) -> float:
     """Two-sided exact test: a of n against b of m."""
     total, good = n + m, a + b
@@ -247,8 +292,15 @@ SAME = ("model", "difficulty", "with", "backend", "settings", "machine", "jobs")
 
 
 def compare(first: Path, second: Path) -> str:
+    from . import speed  # it uses the tables of this module
+
     (ma, a), (mb, b) = load(first), load(second)
-    if ma["suite"]["digest"] != mb["suite"]["digest"]:
+    if ma.get("ablate") or mb.get("ablate"):
+        raise SuiteError("a run of --ablate has its own report; it cannot be compared as a whole")
+    sa, sb = ({r["id"]: r.get("digest") for r in rows} for rows in (a, b))
+    changed = sorted(i for i in sa if i in sb and sa[i] != sb[i])
+    named = ma["suite"]["name"] == mb["suite"]["name"]
+    if not named or not any(i in sb and i not in changed for i in sa):
         raise SuiteError(
             f"these runs used different scenarios ({ma['suite']['name']} {ma['suite']['version']} {ma['suite']['digest']} and "
             f"{mb['suite']['name']} {mb['suite']['version']} {mb['suite']['digest']}): their results cannot be compared"
@@ -260,6 +312,11 @@ def compare(first: Path, second: Path) -> str:
         f"B: {second}, commit {mb['commit']}",
         "",
     ]
+    if changed:
+        out += [f"**Left out, the scenario or its page changed in between: {', '.join(changed)}.**"]
+    if alone := sorted(set(sa) ^ set(sb)):
+        out += [f"Only in one of them, left out: {len(alone)} scenarios."]
+    a, b = ([r for r in rows if r["id"] in sa and r["id"] in sb and r["id"] not in changed] for rows in (a, b))
     other = [k for k in SAME if ma.get(k) != mb.get(k)]
     for k in other:
         out += [f"Not the same {k}: A {ma.get(k)}, B {mb.get(k)}."]
@@ -291,4 +348,4 @@ def compare(first: Path, second: Path) -> str:
          ["goal reached, p95", _s(na["done_p95_ms"]), _s(nb["done_p95_ms"])],
          ["per task that reached its goal", _s(na["ms_per_done_task"]), _s(nb["ms_per_done_task"])]],
     )]  # fmt: skip
-    return "\n".join(out)
+    return "\n".join([*out, speed.between(a, b)])

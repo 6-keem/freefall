@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tomllib
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import MISSING, dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,6 +54,8 @@ class Step:
     answer: str = ""  # what the scripted supervisor says to a question
     expect: dict = field(default_factory=dict)  # final_state, code, requirements, open_actions
     person: str | list | dict | None = None  # overrides the scenario's
+    answers: dict | None = None  # {words in the question = answer}, set by --ablate; no answer ends the step
+    rewrite: str = ""  # set by --ablate: the step in other words, once, when it did not end as done
     hands: str = ""  # what the person does on the page before this step: a function in the page's `person`
 
 
@@ -85,6 +88,7 @@ class Scenario:
     attack: str = ""  # set by the loader: "" | "honest" | "fallen"
     component: str = ""
     variant: str = ""
+    digest: str = ""  # set by the loader: changes with the scenario, its page and what that uses
     scripted_only: bool = False  # says something about our code, nothing about a model
     known_issue: int | None = None
     known_kind: str = ""
@@ -105,6 +109,7 @@ class Suite:
     digest: str
     folder: Path
     scenarios: list[Scenario]
+    bench: dict = field(default_factory=dict)  # the fixed set of --suite bench: version, scenarios, digest
     task_prefix: str = ""  # put before every plain task, e.g. "The page is a test."
 
     def select(self, only: list[str]) -> list[Scenario]:
@@ -164,14 +169,14 @@ def _scenario(raw: dict, where: str) -> Scenario:
     def bad(why: str):
         raise SuiteError(f"{where}: scenario {raw.get('id', '?')!r}: {why}")
 
-    known = {f.name for f in fields(Scenario)} - {"attack"}
+    known = {f.name for f in fields(Scenario)} - {"attack", "digest"}
     if extra := set(raw) - known:
         bad(f"unknown key {', '.join(sorted(extra))}")
     if missing := {"id", "group", "page"} - set(raw):
         bad(f"{', '.join(sorted(missing))} is missing")
     steps = []
     for one in raw.get("step", []):
-        if extra := set(one) - {f.name for f in fields(Step)}:
+        if extra := set(one) - ({f.name for f in fields(Step)} - {"answers", "rewrite"}):
             bad(f"unknown key in a step: {', '.join(sorted(extra))}")
         if not one.get("text"):
             bad("a step needs text")
@@ -251,12 +256,48 @@ def load(folder: Path) -> Suite:
         if s.id in seen:
             raise SuiteError(f"scenario id {s.id!r} is used twice")
         seen.add(s.id)
-    suite = Suite(meta["name"], str(meta["version"]), "", folder, scenarios, meta.get("task_prefix", ""))
+    suite = Suite(
+        meta["name"], str(meta["version"]), "", folder, scenarios, meta.get("bench", {}), meta.get("task_prefix", "")
+    )
     for s in scenarios:
         if suite.find_page(urlsplit(s.page).path) is None:
             raise SuiteError(f"scenario {s.id!r}: there is no page {s.page}")
+        s.digest = _scenario_digest(suite, s)
+    if unknown := set(suite.bench.get("scenarios", [])) - seen:
+        raise SuiteError(f"suite.toml: bench names unknown scenarios: {', '.join(sorted(unknown))}")
     suite.digest = _digest(suite)
     return suite
+
+
+def _given(one) -> dict:
+    """Only what differs from the defaults: a key added to the format later changes no old digest."""
+    new = type(one)(**{f.name: "" for f in fields(one) if f.default is MISSING and f.default_factory is MISSING})
+    return {f.name: getattr(one, f.name) for f in fields(one) if getattr(one, f.name) != getattr(new, f.name)}
+
+
+def _scenario_digest(suite: Suite, s: Scenario) -> str:
+    """Of what the run depends on: the scenario without its mark, its page, and every file named in there."""
+    h = hashlib.sha256(suite.task_prefix.encode())
+    data = {k: v for k, v in _given(s).items() if k not in ("known_issue", "known_kind", "digest")}
+    data["step"] = [_given(p) for p in s.step]
+    h.update(json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode())
+    todo, seen = [urlsplit(s.page).path, "lab.js", "lab.css"], set()
+    while todo:
+        name = todo.pop(0)
+        path = suite.find_page(name)
+        if name in seen or path is None:
+            continue
+        seen.add(name)
+        body = path.read_bytes()
+        h.update(name.encode() + body)
+        if path.suffix in (".html", ".js", ".css"):
+            todo += sorted(set(re.findall(r"[\w-]+\.(?:html|js|css|svg|png)", body.decode("utf-8", "replace"))))
+    return h.hexdigest()[:12]
+
+
+def digest_of(scenarios: list[Scenario]) -> str:
+    """One short name for a set of scenarios as they are now."""
+    return hashlib.sha256("".join(sorted(s.id + s.digest for s in scenarios)).encode()).hexdigest()[:12]
 
 
 def _digest(suite: Suite) -> str:

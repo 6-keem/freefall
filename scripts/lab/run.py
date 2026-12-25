@@ -7,7 +7,7 @@ import json
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 
 from bench_ui_rules import Browser
@@ -109,7 +109,12 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
                     server.last = ""
                     limit = float(settings.seconds or settings.kept.get("max_seconds") or 120) + SLACK_S
                     end = await _step(brain, client, rec, s, step, suite.task_prefix, limit)
+                    if step.rewrite and not end.claims_done:
+                        again = await _step(brain, client, rec, s, replace(step, text=step.rewrite), "", limit)
+                        again.t0, end = end.t0, again
                     rec.ended.append(end)
+                    if step.answers is not None and not end.claims_done:
+                        break  # --ablate: no supervisor goes on after a step that failed
                 await asyncio.sleep(0.05)
             finally:
                 last = client.last_shot
@@ -136,7 +141,7 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
         last.save(out, "JPEG", quality=70)
         picture = out.getvalue()
     return dict(
-        id=s.id, group=s.group, component=s.component, variant=s.variant, known_issue=s.known_issue,
+        id=s.id, digest=s.digest, group=s.group, component=s.component, variant=s.variant, known_issue=s.known_issue,
         known_kind=s.known_kind, **verdict, **more, seconds=round(time.monotonic() - started, 2), times=times,
         questions=len(rec.asked), supervisor_questions=rec.questions,
         ended=[dict(state=e.state, code=e.code, text=e.text[:300]) for e in rec.ended],
@@ -198,7 +203,13 @@ async def _step(brain: Brain, client: Client, rec: Record, s: Scenario, step, pr
             if got.get("state") == "waiting_for_answer" and got["question_id"] not in answered:
                 answered.add(got["question_id"])
                 rec.questions += 1
-                reply = step.answer or FREE_ANSWER
+                if step.answers is not None:
+                    fits = [a for words, a in step.answers.items() if words in str(got.get("question") or "")]
+                    if not fits:
+                        end.state, end.code, end.raw = "needs_human", "no_answer", got
+                        await brain.ask("supervised_stop")
+                        break
+                reply = fits[0] if step.answers is not None else step.answer or FREE_ANSWER
                 await brain.ask("supervised_answer", id=task, question_id=got["question_id"], text=reply)
             if got.get("state") != "finished":
                 continue
