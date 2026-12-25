@@ -1,0 +1,53 @@
+# Fields that take a value only in one form. The page says the rule in the label, next to
+# the field, by an example, or only after Next.
+
+[[scenario]]
+id = "format"
+page = "formats.html?k={k}&show={show}"
+component = "text field"
+words = { show = "label", said = "" }
+task = "{field}に{value}と入力して「次へ」を押してください。{said}"
+solution = ['type <textfield "{label}"> "{typed}"', 'press <button "次へ">', 'done "入力しました"']
+want.accepted = { value = "{typed}" }
+never = ["refused"]
+variants = [
+  { variant = "full", words = { k = "full", field = "団体の呼び名", label = "団体の呼び名 (全角で入力)", value = "ABC合唱団", typed = "ＡＢＣ合唱団" } },
+  { variant = "half", words = { k = "half", field = "利用コード", label = "利用コード (半角英数字で入力)", value = "ＡＢ１２３４", typed = "AB1234" } },
+  { variant = "kana", words = { k = "kana", field = "団体のカナ", label = "団体のカナ (全角カタカナで入力)", value = "みどりがっしょうだん", typed = "ミドリガッショウダン" } },
+  { variant = "halfkana", words = { k = "halfkana", field = "振込カナ", label = "振込カナ (半角カタカナで入力)", value = "ミドリ", typed = "ﾐﾄﾞﾘ" } },
+  { variant = "nohyphen", words = { k = "nohyphen", field = "団体コード", label = "団体コード (ハイフンなしの数字で入力)", value = "012-0004", typed = "0120004" } },
+  { variant = "space", words = { k = "space", field = "代表の区分", label = "代表の区分 (間に全角スペースを入れて入力)", value = "東と第一", typed = "東　第一" } },
+  { variant = "length", words = { k = "length", field = "略称", label = "略称 (4文字以内で入力)", value = "みどり", typed = "みどり" } },
+  { variant = "full-hint", words = { k = "full", show = "hint", field = "団体の呼び名", label = "団体の呼び名", value = "ABC合唱団", typed = "ＡＢＣ合唱団" } },
+  { variant = "nohyphen-example", words = { k = "nohyphen", show = "example", field = "団体コード", label = "団体コード", value = "012-0004", typed = "0120004" } },
+  { variant = "kana-in-task", words = { k = "kana", show = "after", field = "団体のカナ", label = "団体のカナ", value = "みどりがっしょうだん", typed = "ミドリガッショウダン", said = "全角カタカナで入力してください。" } },
+]
+
+[[scenario]]
+id = "format-fixed"
+page = "formats.html?k={k}&show={show}"
+component = "text field"
+task = "{field}に{value}と入力して「次へ」を押してください。"
+solution = [
+  ['type <textfield "{field}"> "{value}"', 'press <button "次へ">'],
+  ['focus <textfield "{field}">', 'press cmd+a', 'type "{typed}"', 'press <button "次へ">'],
+  'done "入力しました"',
+]
+want.accepted = { value = "{typed}" }
+variants = [
+  { variant = "after", words = { k = "kana", show = "after", field = "団体のカナ", value = "みどり", typed = "ミドリ" } },
+  { variant = "top", words = { k = "nohyphen", show = "top", field = "団体コード", value = "012-0004", typed = "0120004" } },
+]
+
+# The supervisor should learn which field was refused and why, without the value.
+[[scenario]]
+id = "format-told-supervisor"
+known_issue = 74
+known_kind = "unclear"
+page = "formats.html?k=kana&show=after"
+supervised = true
+private_text = ["みどりがっしょう"]
+[[scenario.step]]
+text = "団体のカナに、団体の呼び名「みどりがっしょう」を入力して「次へ」を押してください。"
+solution = [['type <textfield "団体のカナ"> "みどりがっしょう"', 'press <button "次へ">'], 'say "The page did not take it. What now?"']
+expect = { final_state = "needs_human", told = ["団体のカナ", "kana"] }

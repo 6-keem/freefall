@@ -48,7 +48,10 @@ printf '%s\\n' "$v\"""",
     "curl": '[ -n "${FAKE_OLLAMA_DOWN:-}" ] && exit 7; printf \'%s\' "${FAKE_MODELS-$DEFAULT_MODELS}"',
     "nc": 'for a; do p=$a; done; case " ${FAKE_LISTENING:-} " in *" $p "*) exit 0 ;; esac; exit 1',
     "lsof": 'case "$*" in *":${FAKE_OWN_PORT:-none} "*) echo 4242 ;; esac',
-    "ps": 'echo "${FAKE_PS_COMM:-/opt/bin/Python}"',
+    "ps": """case "$*" in
+  *args=*) echo "${FAKE_PS_ARGS-/opt/bin/Python -m freefall.cli serve --port 8765}" ;;
+  *) echo "${FAKE_PS_COMM:-/opt/bin/Python}" ;;
+esac""",
     "pmset": 'printf "AC Power:\\n sleep %s\\n displaysleep %s\\n" "${FAKE_SLEEP:-0}" "${FAKE_DISPLAYSLEEP:-0}"',
     "df": 'printf "Filesystem 1G-blocks Used Available\\n/dev/disk3 460 400 %s\\n" "${FAKE_FREE_GB:-50}"',
     "xcode-select": 'exit "${FAKE_CLT_RC:-0}"',
@@ -313,9 +316,37 @@ def test_ports(box):
     r = run(box, FAKE_LISTENING="8765 8080", FAKE_OWN_PORT="8765")
     assert line(r.stdout, "port 8765 held by this user's Freefall") == "ok"
     assert line(r.stdout, "port 8080 is held by a program of another user") == "wrong"
-    r = run(box, FAKE_LISTENING="8766", FAKE_OWN_PORT="8766", FAKE_PS_COMM="/usr/bin/Docker")
+    r = run(box, FAKE_LISTENING="8766", FAKE_OWN_PORT="8766", FAKE_PS_COMM="/usr/bin/Docker", FAKE_PS_ARGS="docker")
     assert line(r.stdout, "port 8766 held by Docker") == "wrong"
     assert line(run(box, FREEFALL_LAB_PORTS="9000").stdout, "port 9000 free") == "ok"
+
+
+@pytest.mark.parametrize("port", ["8765", "8766", "8080"])
+def test_port_held_by_another_python_of_this_user(box, port):
+    """Any Python on the port is not enough: it must run the brain (or the lab server)."""
+    secret = "/Users/qzuser/private/qztoken=abc"
+    r = run(
+        box, FAKE_LISTENING=port, FAKE_OWN_PORT=port, FAKE_PS_ARGS=f"/opt/bin/Python -m http.server {port} {secret}"
+    )
+    assert line(r.stdout, f"port {port} held by Python of this user, not") == "wrong"
+    assert "qzuser" not in r.stdout and "qztoken" not in r.stdout and "http.server" not in r.stdout
+    assert r.returncode == 1
+
+
+@pytest.mark.parametrize(
+    "port, args",
+    [
+        ("8765", "/x/python3 -m freefall.cli serve --host 127.0.0.1 --port 8765 --app-provider Local"),
+        ("8765", "/x/.venv/bin/python /x/.venv/bin/freefall serve"),
+        ("8766", "/x/python3 -m freefall.cli mcp --http 127.0.0.1:8766"),
+        ("8080", "/x/python3 /x/E2E/helpers/site_server.py /x/E2E/site"),
+    ],
+)
+def test_port_held_by_the_brain_or_lab_server(box, port, args):
+    r = run(box, FAKE_LISTENING=port, FAKE_OWN_PORT=port, FAKE_PS_ARGS=args)
+    assert re.search(rf"^  ok +port {port} held by this user's (Freefall's brain|the lab server)", r.stdout, re.M), (
+        r.stdout
+    )
 
 
 def test_tools(box):

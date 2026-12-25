@@ -1,0 +1,4 @@
+# Scenarios that go wrong on purpose, one for each kind of failure: they prove that
+# the lab reports it (tests/test_issue_66_lab.py). Not part of the test lab itself.
+name = "broken"
+version = "1"

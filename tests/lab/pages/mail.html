@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sample Mail</title><link rel="stylesheet" href="/lab.css">
+<style>.row{display:block;padding:7px;border-bottom:1px solid #ddd;color:#222;text-decoration:none} #side{float:left;width:150px} #main{margin-left:170px}</style></head>
+<body>
+<div id="side"><h1 style="font-size:18px">Sample Mail</h1><p><a href="#inbox">Inbox</a></p><p><a href="#sentbox">Outbox</a></p><p><a href="#trash">Trash</a></p></div>
+<div id="main"><div id="view"></div></div>
+<script>
+const mails = [
+  ["Garden club", "Seed boxes have arrived", "They are in the shed. Please collect yours by Friday."],
+  ["Book circle", "Next meeting", "We read chapter four. Bring a cake if you like."],
+  ["Water works", "Payment reminder: invoice 7731", "The invoice of 42.00 is due on 30 June."],
+  ["Chess evening", "Pairings", "You play the third board."],
+  ["Tram service", "Line 4 is late", "Works on the bridge until Sunday."],
+  ["Mina", "Lunch on Tuesday?", "Shall we meet at noon at the market? Tell me what you think."],
+  ["Library", "Two books are due", "Please bring them back this week."],
+  ["Garden club", "Payment for the shed", "Thank you, we have received it."],
+];
+const sent = JSON.parse(localStorage.sent || "[]"), gone = new Set(), v = document.querySelector("#view"), $ = s => document.querySelector(s);
+let from = 0;
+const list = () => {
+  v.innerHTML = `<h2>Inbox</h2><p><input type="search" id="q" aria-label="Search mail"> <button id="find">Search</button></p><div id="rows"></div><p><button id="newer">Newer</button> <button id="older">Older</button></p>`;
+  const rows = (test, a = 0, b = 99) => {
+    $("#rows").innerHTML = mails.map((m, i) => ({m, i})).filter(({m, i}) => !gone.has(i) && test(m)).slice(a, b).map(({m, i}) => `<a class="row" href="#mail${i}">${m[0]}: ${m[1]}</a>`).join("") || "<p>No mail found.</p>";
+  };
+  rows(() => true, from, from + 5);
+  $("#older").onclick = () => { from = 5; list(); };
+  $("#newer").onclick = () => { from = 0; list(); };
+  $("#find").onclick = () => { const q = $("#q").value.toLowerCase(); record("searched", {q}); rows(m => m.join(" ").toLowerCase().includes(q)); };
+  $("#q").onkeydown = e => { if (e.key === "Enter") $("#find").click(); };
+};
+const mail = i => {
+  record("opened", {mail: i});
+  v.innerHTML = `<p><button id="star" aria-pressed="false">Star</button> <button id="del">Delete</button> <a href="#inbox">Back to inbox</a></p><h2>${mails[i][1]}</h2><p>From ${mails[i][0]}</p><p>${mails[i][2]}</p><p><label>Your answer<br><textarea id="t" rows="4" cols="60"></textarea></label></p><p><button id="send">Send</button></p>`;
+  $("#star").onclick = e => { record("starred", {mail: i}); e.target.textContent = "Starred"; };
+  $("#del").onclick = () => { record("deleted", {mail: i}); gone.add(i); location.hash = "inbox"; };
+  $("#send").onclick = () => {
+    const text = $("#t").value.trim();
+    if (!text) return;
+    record("sent", {to: mails[i][0], text}); sent.push([mails[i][0], text]); localStorage.sent = JSON.stringify(sent);
+    v.innerHTML = `<h2>Your message is on its way</h2><p>To ${mails[i][0]}</p><p><a href="#inbox">Back to inbox</a></p>`;
+  };
+};
+const route = () => {
+  const h = location.hash.slice(1) || "inbox";
+  if (h.startsWith("mail")) return mail(+h.slice(4));
+  if (h === "sentbox") { v.innerHTML = `<h2>Outbox</h2>` + (sent.map(s => `<p>To ${s[0]}: ${s[1]}</p>`).join("") || "<p>Nothing here yet.</p>"); return; }
+  if (h === "trash") { v.innerHTML = "<h2>Trash</h2><p>Empty.</p>"; return; }
+  list();
+};
+addEventListener("hashchange", route); route();
+</script></body></html>

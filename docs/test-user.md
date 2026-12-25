@@ -161,7 +161,7 @@ over the app's Local default.
 | 6 | Ollama answers within 3 s and lists the model | A run with no model fails at once. |
 | 7 | Chrome and Safari versions; a Chrome test profile | Tests drive both. The profile (no Google account, sync off, no saved passwords, only needed extensions) is private to Chrome, so check it by hand. |
 | 8 | Japanese and Korean input sources, keyboard layout | Input-method tests type through them. |
-| 9 | Ports 8765, 8766 and the lab's (8080) free or held by this user's Freefall | A port held by another user means another user's brain or lab answers. |
+| 9 | Ports 8765, 8766 and the lab's (8080) free or held by this user's Freefall brain (`freefall serve` or `mcp`) or lab server (`site_server.py`) | A port held by another user means another user's brain or lab answers; any other program there (even another Python) answers in their place. |
 | 10 | git, Python 3.11+ or uv, Chrome for headless runs | The lab's own tools. |
 | 11 | Disk free, no sleep on power, no display sleep or screen saver, Do Not Disturb, no automatic updates | A long run must not stop for a locked screen, a restart or a banner over the screen. |
 | 12 | No Apple Account, no password manager data, no real mail or saved logins | A test that goes wrong can then only touch fake data. |
