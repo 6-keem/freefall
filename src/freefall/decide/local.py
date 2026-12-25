@@ -489,9 +489,32 @@ _RECIPIENT_CUES = frozenset(
 )
 
 
+# Kana, Han (with its compatibility forms), halfwidth Kana, Thai, Lao,
+# Myanmar and Khmer: scripts written without spaces between words.
+_NO_SPACES = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af]"
+)
+
+
 def names_recipient(label: str) -> bool:
     """A field label that says who gets the text ("Message Priya", "Reply to Sam")."""
     return any(w.strip(".,;:!?") in _RECIPIENT_CUES for w in normalize(label).split())
+
+
+def names_on_control(name: str) -> str:
+    """The words of a button's name that may name someone, as written: after
+    its first word, which says what it does (Check, Pay, Send), the words a
+    reader sees capitalized or in a script without capitals, and numbers and
+    addresses ("010-1234-5678", "sam@example.com"); not ordinary words.
+    "Pay Priya" gives "Priya", "Check the message" nothing."""
+    out = []
+    for raw in re.findall(r"\S+", name)[1:]:
+        word = normalize(raw).strip(".,;:!?()[]{}\u2014\u2013-\"\u201c\u201d\u2018\u2019'")
+        if word and word not in _NOT_A_NAME and len(word) > 1 and not word.isdigit():
+            if raw[:1].isupper() or not word.isascii() or "@" in word or any(c.isdigit() for c in word):
+                out.append(raw.strip(".,;:!?()[]{}\"\u201c\u201d\u2018\u2019'"))
+    return " ".join(out)
 
 
 def recipients_in(task: str) -> set[str]:
@@ -504,7 +527,10 @@ def recipients_in(task: str) -> set[str]:
     """
     tokens = re.findall(r"\S+", task)
     wanted: set[str] = set()
-    if len(tokens) == 1 or (len(tokens) <= 3 and all(tok[:1].isupper() for tok in tokens)):
+    # Japanese, Chinese and Thai put no spaces between words: there one token
+    # is a whole sentence as often as a name (issue #71).
+    bare = len(tokens) == 1 and not _NO_SPACES.search(task)
+    if bare or (len(tokens) <= 3 and all(tok[:1].isupper() for tok in tokens)):
         # A bare name, or a name with a surname: the whole task is the target.
         return set(entity_words(task))
     for index, raw in enumerate(tokens[:-1]):
