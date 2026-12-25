@@ -360,8 +360,7 @@ async def _run(s, text, mode=None, executor="") -> dict:
         return refused("mode_unavailable")
     # Named, so it is always the executor that acts, never an instant command.
     provider = executor or s.cfg.provider
-    # Ollama runs its cloud models elsewhere, behind the address on this computer.
-    if not egress.is_local("provider", provider, s.cfg) or provider.strip().lower().endswith(("-cloud", ":cloud")):
+    if not egress.is_local("provider", provider, s.cfg):  # nor one of Ollama's cloud models
         return refused("executor_not_local")
     sup = Supervision(s, text)
     try:

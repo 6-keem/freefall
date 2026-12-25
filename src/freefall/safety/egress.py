@@ -11,8 +11,9 @@ the user's own configuration instead of taking the caller's word:
 - the specs the user lists in `allowed_providers` / `allowed_deciders`
   (user config or environment only: a cloned repo's config cannot add any,
   config.CWD_CONFIG_UNTRUSTED). An entry without a model (`openrouter`)
-  allows any model of that vendor, and `*` allows any spec (the user opts
-  out of the check);
+  allows any model of that vendor except an Ollama cloud tag, which passes
+  only on its exact entry (`ollama:gemma4:cloud`); `*` allows any spec (the
+  user opts out of the check);
 - local ones that send nothing off this computer: the offline deciders, the
   scripted `fake` provider, and self-hosted servers (Ollama, LM Studio,
   vLLM, OpenAI-compatible, Nemotron) whose configured address is loopback or
@@ -24,6 +25,7 @@ never replaced by another backend.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 from ..config import Config, ConfigError, split_spec
@@ -49,7 +51,11 @@ def _loopback_server(cfg: Config, vendor: str) -> bool:
 
 
 def is_local(kind: str, spec: str, cfg: Config) -> bool:
-    """True when `spec` keeps everything on this computer."""
+    """True when `spec` keeps everything on this computer. An Ollama cloud tag
+    never does, whatever server answers it: a caller may then pick it only
+    when the user configured it (check)."""
+    if _ollama_cloud(spec):
+        return False
     vendor, rest = split_spec(spec)
     if kind == "decider":
         if vendor in OFFLINE_DECIDERS:
@@ -108,7 +114,40 @@ def _pointer_is_local(spec: str, cfg: Config) -> bool:
 
     try:
         return host_is_local(urlsplit(pointer_url(spec, cfg)).hostname, cfg.local_networks)
-    except Exception:
+    except Exception:  # anything unclear is remote; never break session.created
+        return False
+
+
+def _ollama_cloud(spec: str) -> bool:
+    """An Ollama cloud model (`gemma4:cloud`, `qwen3-vl:235b-cloud`): the server
+    on this computer passes its requests on to Ollama's servers. Ollama also
+    answers as `openai-compatible`, so the tag counts for every vendor."""
+    return spec.strip().lower().endswith((":cloud", "-cloud"))
+
+
+def screen_stays_local(cfg: Config) -> bool:
+    """True when, outside Live, no frame or app text leaves this computer
+    (public #2045): every planner and decider in use or open to an MCP caller
+    is local, and so is the pointer. Only the brain can say this: a server's
+    address may come from the shell it was started in. Unsure means False.
+    A server on the user's network (`local_networks`) counts as local
+    elsewhere, but the frames do leave this computer: False here.
+    It only reports: it changes nothing in `cfg` and no gate reads it."""
+    try:
+        here = replace(cfg, local_networks=["127.0.0.0/8", "::1/128"])
+        planners = [s for s in configured("provider", cfg) if isinstance(s, str) and s.strip()]
+        deciders = [s for s in configured("decider", cfg) if isinstance(s, str) and s.strip()]
+        planners += [s for s in [cfg.privacy_route] if s.strip()]
+        deciders += [s for s in (cfg.privacy_route_decider, cfg.privacy_check_model) if s.strip()]
+        pointer = (cfg.pointer or "").strip()
+        return (
+            all(is_local("provider", s, here) for s in planners)
+            and all(is_local("decider", s, here) for s in deciders)
+            and (pointer.lower() in ("", "off", "none") or _pointer_is_local(pointer, here))
+            # A caller may also pick any server on the user's network (check).
+            and all(_loopback_server(here, v) or not _loopback_server(cfg, v) for v in SELF_HOSTED)
+        )
+    except Exception:  # unsure: say the screen may leave
         return False
 
 
@@ -158,6 +197,11 @@ def keep_unnamed_local(cfg: Config, why: str, voice_hint: str = "--stt parakeet:
 def _same(spec: str, allowed: str) -> bool:
     if allowed.strip() == "*":
         return True
+    if _ollama_cloud(spec):
+        # A bare vendor entry (`ollama`) is about a server the user runs: it
+        # never lets a caller pick a model that server sends off this computer.
+        # A cloud tag passes only on the user's exact entry.
+        return spec == allowed.strip()
     vendor, rest = split_spec(spec)
     a_vendor, a_rest = split_spec(allowed)
     if not a_vendor or vendor != a_vendor:
