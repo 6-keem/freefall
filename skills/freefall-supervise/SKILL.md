@@ -1,6 +1,6 @@
 ---
 name: freefall-supervise
-description: Direct a small model on the user's computer through Freefall's supervised MCP server (freefall mcp --supervised). Use when the user wants something done on their screen and the freefall tools are only run_task, task_status, answer, status and stop.
+description: Direct a small model on the user's computer through Freefall's supervised MCP server (freefall mcp, its default mode). Use when the user wants something done on their screen and the freefall tools are only run_task, task_status, answer, status and stop.
 ---
 
 # Supervise Freefall
@@ -9,14 +9,18 @@ A small model on the user's computer sees the screen and acts. You give it
 steps and read codes. You do not see the screen, and private text is replaced
 before it reaches you. The user wants it that way.
 
-Connect: `claude mcp add freefall -- freefall mcp --supervised ollama:<model>`,
-in place of a plain `freefall mcp`, with the Freefall app running.
+Connect: `claude mcp add freefall -- freefall mcp`, with the Freefall app
+running. The app's own model acts; it must run on this computer, or name one
+that does: `freefall mcp --supervised ollama:<model>` (refused with
+`executor_not_local` otherwise). Not for `freefall mcp --all-tools`, which
+shows you the screen.
 
 ## Use
 
 1. `freefall_status`: go on only when `app_attached` is true.
 2. `freefall_run_task`: one step per call, with a result that shows on the
-   screen. A request of one or two actions is one step.
+   screen. A request of one or two actions is one step. With several results,
+   list them in `requirements` (see below).
 3. Poll `freefall_task_status` every few seconds. Do not step in while it says
    `running`. `waiting_for_person`: the user has to answer on their computer;
    tell them, and wait.
@@ -44,10 +48,21 @@ step was about to do it again and was not let. It is yours to sort out first:
    done again, run the step again. The first try ends as `may_have_sent`
    without a question; the next one asks them on their computer
    (`waiting_for_person`). Your word, a step in other words or
-   `freefall_answer` does not lift this.
+   `freefall_answer` does not lift this, and neither does a requirement that
+   is `met`: go by `open_actions`.
 
 `text` often says it was withheld: the screen could not be read in full. That
 is normal. Go by `final_state` and `code`, and do not ask for it another way.
+
+`requirements` (at most 10 short sentences) makes `done` mean that each one was
+seen on the screen, also on an earlier page: `["The event is saved", "The title
+field shows \"Weekly report\""]`. Name results that show as text, not actions.
+Double quotes mean that this exact text must be visible at the end, in the
+language of the app; for something that has to be gone, use none. The status has
+one word for each, in your order: `met`, `unmet`, or `unverified` (it could not
+be checked). `final_state` `unknown` with `requirements_open`: the executor said
+done but not all were met, so ask the user or check with a new step before
+repeating anything. They give no permission and change no confirmation.
 
 To have the screen read for a program on this computer (not for you), call
 `freefall_run_task` with `read_only: true` and `local_read: true`, only over

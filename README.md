@@ -7,11 +7,13 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg?branch=main&amp;event=push" alt="CI on main"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases/latest"><img src="https://img.shields.io/github/v/release/walidboulanouar/freefall?label=release" alt="Latest release"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/github/downloads/walidboulanouar/freefall/total?label=downloads" alt="Downloads of all releases"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/walidboulanouar/freefall" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
-  <img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview">
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview"></a>
 </p>
 
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
@@ -21,6 +23,11 @@
 </p>
 
 Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Linux in preview) that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
+
+> **Official links**
+> - Website: [freefall.run](https://freefall.run), the only Freefall website we own.
+> - Code: [https://github.com/walidboulanouar/freefall](https://github.com/walidboulanouar/freefall). Downloads: only from its [Releases page](https://github.com/walidboulanouar/freefall/releases).
+> - Not ours: freefall.site, freefall.sh and look-alike repos. Do not download from them or trust them.
 
 ## Install
 
@@ -186,7 +193,7 @@ flowchart LR
 - **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini Computer Use are supported providers.
 - **Live mode (preview).** An always-on voice and screen session: one realtime model hears you, watches the screen and acts through tools while you talk. See [Live mode](#live-mode-preview).
 - **Six clocks.** Every action logs observation, transport, inference, dispatch, app response and feedback time to local JSONL. `freefall replay` prints the table; `freefall bench` measures capture and provider latency.
-- **MCP server.** `freefall mcp` lets other agents (Claude Code, Codex, Cursor) watch the screen, start tasks and send commands through the same safety gate. See [Use it from other agents](#use-it-from-other-agents-mcp).
+- **MCP server.** `freefall mcp` lets other agents (Claude Code, Codex, Cursor) direct a model on your computer without seeing the screen; with `--all-tools` they watch the screen and send commands themselves. Both go through the same safety gate. See [Use it from other agents](#use-it-from-other-agents-mcp).
 - **Brain server.** `freefall serve` runs the planner, decision model, safety gate and task list behind a local WebSocket. The macOS app streams frames and audio to it.
 - **Out of your way.** The app acts in Background mode by default and asks only before sending, deleting, paying or entering a password. Esc twice stops everything. The command line stays dry-run unless you pass `--live`. See [Safety](#safety).
 
@@ -396,7 +403,11 @@ Cursor (`.cursor/mcp.json`):
 { "mcpServers": { "freefall": { "command": "freefall", "args": ["mcp"] } } }
 ```
 
-Tools:
+These start supervised mode, the default. For a client that should see the screen and act itself, add `--all-tools` (`claude mcp add freefall -- freefall mcp --all-tools`, or `args = ["mcp", "--all-tools"]`); it cannot be combined with `--supervised`. Both work with `--http` too. A client you registered before this was the default needs `--all-tools` to keep its tools.
+
+**Supervised mode.** The client directs a model on your computer: the app's own, or the one you name, as in `freefall mcp --supervised ollama:qwen3.5:9b`. It must run on this computer: when the app uses a hosted model, name a local one, or every task is refused (`executor_not_local`). The app has to be connected. The client gets only `freefall_run_task`, `freefall_task_status`, `freefall_answer`, `freefall_status` and `freefall_stop`: states, command verbs, reason codes and one short text with private parts replaced, never the screen, an element, typed text or a receipt. When the local model is stuck it can ask up to 3 questions per task, masked the same way; the answer is advice and never replaces your confirmation. The mode is read once at the start and no tool changes it. Do not register a server with `--all-tools` next to it, and copy `skills/freefall-supervise` to `~/.claude/skills`. Text and questions are sent only when the app captures one target app, not the whole screen, and its controls could be read in full; the limits are in [PATCHES.md](PATCHES.md) (issue #15). A client that can also run programs or read files on your computer can still go around the server: do not allow it to.
+
+Tools with `--all-tools`:
 
 | Tool | What it does |
 |---|---|
@@ -409,9 +420,7 @@ Tools:
 | `freefall_stop` | Stop the planner and cancel pending commands |
 | `freefall_set_mode` | Switch between `dry-run`, `background`, `drive` and `guide` while idle |
 
-**Supervised mode.** `freefall mcp --supervised ollama:qwen3.5:9b` is for a hosted model that directs one on your computer. The client gets only `freefall_run_task`, `freefall_task_status`, `freefall_answer`, `freefall_status` and `freefall_stop`: states, command verbs, reason codes and one short text with private parts replaced, never the screen, an element, typed text or a receipt. When the local model is stuck it can ask up to 3 questions per task, masked the same way; the answer is advice and never replaces your confirmation. The flag is read once at the start and no tool changes it. Register it instead of the plain server, not next to it, and copy `skills/freefall-supervise` to `~/.claude/skills`. Text and questions are sent only when the app captures one target app, not the whole screen, and its controls could be read in full; the limits are in [PATCHES.md](PATCHES.md) (issue #15). A client that can also run programs or read files on your computer can still go around the server: do not allow it to.
-
-Run `freefall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
+Run `freefall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, `--all-tools` captures the screen itself and runs in dry-run only.
 
 ## Use any model
 

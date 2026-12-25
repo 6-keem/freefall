@@ -14,14 +14,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall.brain.loop import NO_ACKNOWLEDGEMENT
+from freefall.brain.loop import NO_ACKNOWLEDGEMENT, RunResult
+from freefall.brain.send_guard import SendGuard
 from freefall.commands import parse_line
+from freefall.decide.base import Answer
+from freefall.decide.local import LocalDecider
+from freefall.decide.structured import StructuredDecider
 from freefall.evidence import CODES
 from freefall.open_sends import CODE, KINDS, OpenSends, sends_dir
 from freefall.safety import acting
 
 from test_issue_15_supervised import SCREEN, _clean, el, finished, step, supervised, tool
 from test_repeat_sends import _brain, _returns
+from test_routine_steps import SEND as SEND_BUTTON
+from test_routines import app, send_plan
+from test_task_list import cli_run
 
 assert _clean  # the autouse fixture of issue 15 applies here too
 
@@ -280,20 +287,22 @@ def asked(events):
 
 
 def with_answer(monkeypatch, p):
-    from freefall.decide.local import LocalDecider
-
+    """The offline checker says done; what happened is asked of the executor's model, which says `p`."""
     decide = LocalDecider.decide
 
     async def patched(self, questions, **kw):
+        assert "already_happened" not in [q.name for q in questions]  # 0.5 to everything: no answer
         out = await decide(self, questions, **kw)
         for a in out:
-            if a.name == "already_happened":
-                a.probability = p
-            elif a.name == "step_done":
+            if a.name == "step_done":
                 a.probability = 0.9
         return out
 
+    async def model(self, questions, text="", images=None):
+        return [Answer(q.name, q.kind, probability=p) for q in questions]
+
     monkeypatch.setattr(LocalDecider, "decide", patched)
+    monkeypatch.setattr(StructuredDecider, "decide", model)
 
 
 def test_a_lost_answer_in_a_running_task_ends_it_and_the_record_stays(monkeypatch, store):
@@ -385,6 +394,79 @@ def test_supervised_a_check_step_runs_and_can_settle_the_record(monkeypatch, sto
             assert got.get("open_actions", []) == ["submit"] * left and len(store.all()) == left
 
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("before", ["a lost answer", "an earlier step"])
+def test_a_requirement_is_not_called_unmet_when_the_send_may_have_happened(monkeypatch, store, before):
+    if before == "an earlier step":
+        lost(store, "Submit the form", kind="submit", supervised=True)
+
+    async def go():
+        async with supervised(monkeypatch, [PRESS], screen=SCREEN59, setup=unanswered, approve=True) as (mcp, s, ev):
+            got = await step(mcp, "Submit the form", requirements=["The form is submitted"])
+            assert got["final_state"] == "unknown" and got["code"] in (CODE, "not_acknowledged")
+            assert got["open_actions"] == ["submit"] and got["requirements"] == ["unverified"]
+
+    asyncio.run(go())
+
+
+def test_may_have_sent_comes_before_an_open_requirement(store):
+    brain, *_ = _brain([SEND], open_sends=store)
+    brain._reqs = SimpleNamespace(refused=True, open=lambda: [1], hide=lambda v: v)
+    for unknown, code in [(False, "requirements_open"), (True, CODE)]:
+        brain.send_guard.unknown = unknown
+        brain._receipt(TASK, RunResult("unverified"))
+        assert (brain.outcome.state, brain.outcome.code) == ("unknown", code)
+
+
+def test_a_routine_leaves_a_record_and_asks_once_when_it_runs_again(tmp_path, monkeypatch, store):
+    async def go():
+        async with app(tmp_path / "data", monkeypatch, mode="background") as client:
+            await client.register(send_plan())
+            client.reply = None  # the app takes the line and never answers
+            await client.receive("input.text.append", text="run weekly report")
+            await asyncio.wait_for(client.blocked.wait(), 2)
+            assert [r.kind for r in store.all()] == ["send"]
+            await client.receive("computer.input.nack", scope="escape", cmd_ids=[], released=[])
+            client.reply = {"ok": True}
+            client.frame(SEND_BUTTON)
+            before = len(client.data("confirm.request"))
+            assert (await client.ask())["state"] == "done"
+            [again] = client.data("confirm.request")[before:]  # one question, for both reasons
+            assert "may already have sent it" in again["summary"] and store.all() == []
+
+    asyncio.run(go())
+
+
+def test_one_question_when_both_checks_find_the_same_send(store):
+    first = run(store).brain
+    lost(store)
+    brain, backend, asked, _ = _brain([SEND], answers=[True], step_done=0.9, open_sends=store)
+    brain.carry_sends(first)
+    asyncio.run(brain.run(TASK))
+    assert len(asked) == 1 and _returns(backend) == 1
+    assert "may already have sent it" in asked[0][1]
+
+
+def test_what_the_screen_showed_counts_for_the_next_task_of_a_list(store):
+    lost(store)
+    first = run(store, script='done "it was already sent"\n', happened=0.95).brain
+    brain, backend, asked, _ = _brain([SEND], step_done=0.9, open_sends=store)
+    brain.carry_sends(first)
+    asyncio.run(brain.run(TASK))
+    assert _returns(backend) == 0 and "already sent it" in asked[0][1]
+
+
+def test_the_tasks_of_a_cli_list_share_the_records(monkeypatch, tmp_path, capsys):
+    stores, init = [], SendGuard.__init__
+
+    def noted(self, brain, store):
+        stores.append(store)
+        init(self, brain, store)
+
+    monkeypatch.setattr(SendGuard, "__init__", noted)
+    cli_run(monkeypatch, tmp_path, ["first job", "second job"], ['done "one"\n', 'done "two"\n'], capsys)
+    assert len(stores) == 2 and stores[0] is stores[1] is not None
 
 
 def test_after_a_restart_the_task_is_unknown_with_its_own_code(monkeypatch, store):

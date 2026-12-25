@@ -31,6 +31,7 @@ from ..decide.base import Question
 from ..decide.commits import commits
 from ..evidence import consequential
 from ..open_sends import KINDS, OpenSend, OpenSends
+from ..requirements import judge
 from ..safety.gate import Verdict
 
 if TYPE_CHECKING:
@@ -203,7 +204,10 @@ class SendGuard:
     async def _shows(self, text: str, frame) -> bool:
         if frame is None or self.b._frames_held_now():
             return False
-        answers = await self.b._decide([already_happened()], text=f"Task: {text}", images=[frame])
+        checker, timeout = judge(self.b)
+        answers = await self.b._decide(
+            [already_happened()], text=f"Task: {text}", images=[frame], decider=checker, timeout=timeout
+        )
         p = answers[0].probability if answers else None
         self.b._log("send_check", p=p)
         return p is not None and p >= SHOWN_THRESHOLD
