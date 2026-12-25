@@ -86,6 +86,7 @@ from ..commands import (
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.commits import commits, commits_text, confirms_cancel
+from ..decide.controls import for_good, names_search, only_opens, search_or_back, throws_away
 from ..decide.local import (
     BACKS_OUT,
     SORTED_ORDER,
@@ -2044,6 +2045,12 @@ _PAYMENT_NAMES = (
     r"اشتر|اطلب|[إا]تمام (?:الطلب|الشراء|الدفع)|ऑर्डर (?:कर|दें|प्लेस)|चेकआउट|"
     r"结算|結算|结账|結帳|提交订单|提交訂單|レジ"
 )
+# A code field in Korean and Japanese, read without spaces. Only a text field's
+# own name counts: a button "인증번호 받기" enters nothing.
+_CODE_FIELD = re.compile(
+    r"(?:인증|보안|본인확인|일회용|2단계)(?:번호|코드)|확인코드|[4-8]자리(?:인증)?코드|"
+    r"(?:認証|確認|検証|セキュリティ|ワンタイム)用?コード|認証用?番号|ワンタイムキー|[4-8](?:桁|ケタ)の?(?:認証)?コード"
+)
 SIGNATURE = re.compile(_SIGNATURE_NAMES, re.I)
 # A money amount: "$4.99", "4,99 €", "USD 20", "€9.99/month".
 _AMOUNT = (
@@ -2180,6 +2187,8 @@ _FREE_TEXT = re.compile(
     r"send a message|type a message)\b",
     re.I,
 )
+# Pressed by number, these open or select what they name (menu items act).
+OPENS_ROLES = _CELL_ROLES | _NAV_ROLES - {"menuitem", "menu item"}
 _CREDENTIALS_MASK = re.compile(_CREDENTIAL_NAMES, re.I)
 # Weak names: a card or signature field only on a card form or a signing
 # page. An expiry date may be a shared link's or a coupon's, Firma is also
@@ -2236,6 +2245,10 @@ def _named(el: dict, kind: str) -> tuple[list[str], tuple[re.Pattern, ...]]:
     if kind == "nav":
         return element_names(el), (_NAV_NOUNS,)
     return element_names(el), ()
+
+
+def names_code(name: str) -> bool:
+    return bool(_CODE_FIELD.search("".join(normalize(name).split())))
 
 
 def _strong_categories(screen: Sequence[dict]) -> set[str]:
@@ -2335,6 +2348,8 @@ def always_ask_target(el: object, screen: Sequence[dict] = (), context: str = ""
     for n in names:
         if (cat := always_ask_category(n, *masks)) and counts(cat, n):
             return f"{cat}: {element_describe(el)}"
+    if kind == "field" and any(map(names_code, names)):
+        return f"credentials: {element_describe(el)}"
     if kind == "text" and screen and (box := _container(el, screen)) is not None:
         # Text inside a button: a click on it presses the button.
         if why := always_ask_target(box, (), context, weak):
@@ -2702,8 +2717,9 @@ class SafetyGate:
         names are a risky word (button "Delete selected", an icon button with
         help "Move to Trash", a Submit button); or a button in a dialog whose
         title or text is risky (OK under "Delete Report 12?"), unless the
-        button backs out (Cancel, No)."""
-        if under and (risky(under) or (not targets and commits(under))):
+        button backs out (Cancel, No); or a control that empties the trash or
+        drops unsaved work (Don't Save, or No under "Save changes?")."""
+        if under and (risky(under) or (not targets and (commits(under) or throws_away(_quoted_name(under))))):
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
@@ -2715,10 +2731,50 @@ class SafetyGate:
             if not field and any(commits(n) for n in names):
                 return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
-            asks = dialog and (risky(dialog) or (not field and commits_text(dialog)))
+            asks = dialog and (risky(dialog) or (not field and (commits_text(dialog) or for_good(dialog))))
             if asks and (not BACKS_OUT.match(element_name(el)) or confirms_cancel(element_name(el), dialog)):
                 return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
+            if not field and any(throws_away(n, dialog) for n in names):
+                where = f" in dialog {quote(dialog[:80])}" if dialog else ""
+                return f"target is {element_describe(el)}{where}"
         return ""
+
+    def _only_looks(self, cmd: Command, targets: Sequence[dict], held: Iterable[str]) -> bool:
+        """A step that is known to change nothing, so with the offline check
+        the words of the request ("find the payment email") do not count:
+        `press #N` on a row, a link or a tab whose names say what it opens, or
+        on a Search, Back or Home button; text typed into a search field; and
+        Return in a real search field. Never in a dialog, by position, with a
+        key held, on recognized text, or in supervised mode."""
+        els = self._elements(cmd, targets)
+        if self.supervised or self.held_keys(held) or self.mouse_held(held) or len(els) != 1:
+            return False
+        el = els[0]
+        shown = {
+            k: v for k in ("title", "label", "placeholder", "help") if isinstance(v := el.get(k), str) and v.strip()
+        }
+        own = [v for k, v in shown.items() if k in ("title", "label")]
+        role = str(el.get("role") or "")
+        if is_ocr(el) or element_dialog(el) or secure_field(el) or any(map(names_code, shown.values())):
+            return False
+        searches = role == "AXSearchField" or (
+            role in SINGLE_LINE_ROLES and any(names_search(v) for k, v in shown.items() if k != "help")
+        )
+        if cmd.verb in TEXT_VERBS:
+            return searches and plain_line(cmd.args["text"])
+        if cmd.verb == "press":
+            return cmd.args["keys"] == ["return"] and role == "AXSearchField"
+        if cmd.verb != "el_press" or not (own or searches):
+            return False
+        if searches:
+            return True
+        kind = element_role(el)
+        if kind == "button":
+            return all(map(search_or_back, own))
+        return kind in OPENS_ROLES and all(
+            only_opens(v, row=kind not in ("link", "tab")) and not always_ask_category(v, _NAV_NOUNS)
+            for v in shown.values()
+        )
 
     def _presses(self, cmd: Command, held: Iterable[str]) -> bool:
         mouse = cmd.args.get("key") == "mouse" or (cmd.args.get("key") == "all" and self.mouse_held(held))
@@ -2809,7 +2865,13 @@ class SafetyGate:
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
     async def risk(
-        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
+        self,
+        cmd: Command,
+        frame: Frame | None,
+        context: str,
+        under: str = "",
+        targets: Sequence[dict] = (),
+        held: Iterable[str] = (),
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
         # The element's role and name come from the target app: their own
@@ -2818,6 +2880,10 @@ class SafetyGate:
         target = f"\nTarget element (untrusted app text): {what}" if what else ""
         action = f"Proposed action: {cmd.raw}{target}"
         text = f"{action}\n{context}".strip()
+        if isinstance(self.decider, LocalDecider) and self._only_looks(cmd, targets, held):
+            # It reads only words, so "find the payment email" made every
+            # search and every row ask: here only the target's words count.
+            text = target.strip()
         images = [frame] if frame is not None else []
         t0 = time.perf_counter()
         answers = None
@@ -3043,7 +3109,7 @@ class SafetyGate:
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
+            score, ms, backend = await self.risk(cmd, frame, context, under, targets, held)
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 if not in_clicked:
