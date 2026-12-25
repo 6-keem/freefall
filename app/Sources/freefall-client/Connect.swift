@@ -40,6 +40,7 @@ enum Connect {
         // Issue #68: off by default, fixed default intervals.
         cfg.inputOptions.typePerKey = args.flags.contains("type-per-key")
         cfg.inputOptions.pointerPath = args.flags.contains("pointer-path")
+        cfg.inputOptions.humanLike = args.flags.contains("human-like")
         cfg.speakLive = args.flags.contains("speak")
         cfg.sendsMicrophone = false  // this client never opens the microphone (public #1182)
         // --tts system|openai|off: speak `say` lines (off by default here).
