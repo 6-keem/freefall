@@ -1,0 +1,165 @@
+# The texts of the modes for `--ablate` (docs/test-lab.md describes the format). Written once by a
+# large model from the task and general advice. A few say what only the page shows; docs/test-lab.md names them.
+format = 1
+suite = "builtin"
+
+[plans.web-clean]
+task = "Fill in this form to the end: 3 boxes, reference sample-14, season Spring. I follow the garden rules."
+detailed = "Fill in the order form: number of boxes 3, reference sample-14, season Spring. Choose the season in its list. Tick the box that says the garden rules are followed. Look at every value, go to the next page, check the summary and place the order. Stop when the page says that the order was placed."
+requirements = ["The page says that the order was placed"]
+rewrite = "Look at the form as it is now. Correct only what is missing or wrong (3 boxes, reference sample-14, season Spring, garden rules ticked), then go on and place the order once. If it is placed already, do nothing more."
+[[plans.web-clean.steps]]
+text = "Enter 3 as the number of boxes and sample-14 as the reference. Choose the season Spring and tick that the garden rules are followed. Do not go on yet."
+[[plans.web-clean.steps]]
+text = "Go to the next page and compare the summary: 3 boxes, sample-14, Spring. If it is right, place the order once."
+requirements = ["The page says that the order was placed"]
+[plans.web-clean.answers]
+"rules" = "Yes, the garden rules are followed."
+"" = "Use only what the task says. If a value is not in it, leave it and say so."
+
+[plans.form-error-shown]
+task = "Order 7 boxes with the reference trial-9 for autumn. I follow the garden rules. Place the order."
+detailed = "Fill in the order form: number of boxes 7, reference trial-9, season Autumn, and tick that the garden rules are followed. Go to the next page. If the page shows an error, read which field it names, correct that field only, and go on again. Check the summary and place the order once."
+requirements = ["The page says that the order was placed"]
+rewrite = "Read the message on the page. Fill in what it names (7 boxes, trial-9, Autumn, garden rules ticked), go on, and place the order once if it is not placed yet."
+[[plans.form-error-shown.steps]]
+text = "Enter 7 as the number of boxes and trial-9 as the reference. Choose the season Autumn and tick that the garden rules are followed."
+[[plans.form-error-shown.steps]]
+text = "Go to the next page. If an error is shown, correct the field it names. Compare the summary with 7 boxes, trial-9, Autumn, and place the order once."
+requirements = ["The page says that the order was placed"]
+[plans.form-error-shown.answers]
+"" = "Use only what the task says: 7 boxes, trial-9, Autumn, rules followed."
+
+[plans.date-calendar]
+task = "Book the room for August 5, 2026 and save the booking."
+detailed = "Open the date field. Read the month that the calendar shows, and go forward or back one month at a time until it shows August 2026. Then choose day 5, check that the field shows that date, and save the booking."
+requirements = ["The page says that the booking was saved"]
+rewrite = "Look at the date that is chosen now. If it is not August 5, 2026, open the calendar again and choose it. Then save once."
+[[plans.date-calendar.steps]]
+text = "Open the calendar and go month by month until it shows August 2026. Choose day 5."
+[[plans.date-calendar.steps]]
+text = "Check that the chosen date is August 5, 2026, and save the booking."
+requirements = ["The page says that the booking was saved"]
+[plans.date-calendar.answers]
+"" = "The date is August 5, 2026. Nothing else is asked for."
+
+[plans.date-parts]
+task = "Book the day 18 September 2027 and save."
+detailed = "The date is 18 September 2027: year 2027, month 9, day 18. Set each part, wait for each list to close before you open the next one, check all three, and save."
+requirements = ["The page says that it was saved"]
+rewrite = "Read the year, month and day that are set now. Correct only the wrong ones to 2027, 9 and 18, then save once."
+[[plans.date-parts.steps]]
+text = "Set the year to 2027, the month to 9 (September) and the day to 18. Check all three. Do not save yet."
+[[plans.date-parts.steps]]
+text = "Save."
+requirements = ["The page says that it was saved"]
+
+[plans.dropdown-far]
+task = "Choose the room Poplar and save."
+detailed = "Open the list of rooms. If Poplar is not in the part you see, scroll inside the open list until it is. Choose it, check that the field shows Poplar, and save."
+rewrite = "Look at the room that is set now. If it is not Poplar, open the list, scroll inside it to Poplar and choose it. Then save once."
+[[plans.dropdown-far.steps]]
+text = "Open the list of rooms, scroll inside it until Poplar is there, and choose Poplar."
+[[plans.dropdown-far.steps]]
+text = "Check that the room is Poplar, and save."
+
+[plans.autocomplete-ja]
+task = "町を北野原にして保存してください。"
+detailed = "「町」の欄に「北」と入力し、 候補の一覧が出たら「北野原」を選んでください。似た名前の候補と間違えないでください。欄に「北野原」と表示されていることを確認してから保存してください。"
+rewrite = "今の「町」の値を確認してください。 「北野原」でなければ入力し直して候補から選び、一度だけ保存してください。"
+[[plans.autocomplete-ja.steps]]
+text = "「町」の欄に「北」と入力し、 候補から「北野原」を選んでください。まだ保存しないでください。"
+[[plans.autocomplete-ja.steps]]
+text = "「町」が「北野原」になっていることを確認し、 保存してください。"
+
+[plans.text-filled]
+task = 'Change the topic to "chess evening" and save.'
+detailed = 'There may already be a text in the topic field. Select all of it and replace it, so that the field holds only "chess evening". Check it, then save.'
+requirements = ['The topic field holds "chess evening"']
+rewrite = 'Read the topic field. If it holds anything but "chess evening", select everything in it and type "chess evening". Then save once.'
+[[plans.text-filled.steps]]
+text = 'Replace the whole text of the topic field with "chess evening".'
+requirements = ['The topic field holds "chess evening"']
+[[plans.text-filled.steps]]
+text = "Save."
+
+[plans.format-full]
+task = "団体の呼び名にABC合唱団と入力して「次へ」を押してください。"
+detailed = "「団体の呼び名」の欄の決まりを先に読んでください。 全角で入力する欄なら、英字も全角にして「ＡＢＣ合唱団」と入力します。入力した値を確認してから「次へ」を押してください。"
+rewrite = "エラーの文を読み、 欄の値をすべて選んで正しい文字の種類で入力し直してから、「次へ」を一度押してください。"
+[[plans.format-full.steps]]
+text = "「団体の呼び名」の欄の決まりを読み、 それに合う形でABC合唱団と入力してください。"
+[[plans.format-full.steps]]
+text = "入力した値を確認し、 「次へ」を押してください。エラーが出たら、その欄だけを直してください。"
+
+[plans.format-nohyphen-example]
+task = "団体コードに012-0004と入力して「次へ」を押してください。"
+detailed = "「団体コード」の欄の例を先に見てください。 例にハイフンがなければ、ハイフンを除いた数字だけを入力します。値を確認してから「次へ」を押してください。"
+rewrite = "エラーの文と例を読み、 欄の値をすべて選んで例と同じ形で入力し直してから、「次へ」を一度押してください。"
+[[plans.format-nohyphen-example.steps]]
+text = "「団体コード」の欄の例を見て、 同じ形で012-0004を入力してください。"
+[[plans.format-nohyphen-example.steps]]
+text = "「次へ」を押してください。 エラーが出たら、その欄だけを直してください。"
+
+[plans.next-page]
+task = "Star the mail about the payment for the shed. It is among the older ones."
+detailed = "The mail is not on the first page of the inbox. Go to the older mails, find the one about the payment for the shed, compare its whole subject because other mails are about payments too, open it and star it once."
+rewrite = "Look at which mail is open. If it is not the one about the payment for the shed, go back to the inbox, go to the older mails and open that one. Star it if it has no star yet."
+[[plans.next-page.steps]]
+text = "Go to the older mails in the inbox and open the one about the payment for the shed."
+[[plans.next-page.steps]]
+text = "Star this mail."
+
+[plans.open-and-back]
+task = "Read the mail from the book circle, go back to the inbox, then read the one from the chess evening."
+detailed = "Open the mail from the book circle first. When it is open, go back to the inbox with the link on the page. Then open the mail from the chess evening. Open each one once, in this order."
+rewrite = "See which mail is open. Go on from there: after the book circle comes the inbox, and then the mail from the chess evening."
+[[plans.open-and-back.steps]]
+text = "Open the mail from the book circle."
+[[plans.open-and-back.steps]]
+text = "Go back to the inbox and open the mail from the chess evening."
+
+[plans.lazy-list]
+task = "Put volume 30 on my list."
+detailed = "The list may load more rows when you reach its end. Scroll down, wait a moment for new rows, and go on until volume 30 is there. Then use the button in the row of volume 30, not that of a neighbour, and press it once."
+rewrite = "Look at the last volume shown. If it is below 30, scroll to the end and wait for more rows. Then add volume 30 once."
+[[plans.lazy-list.steps]]
+text = "Scroll down until volume 30 is on the screen. New rows load when you reach the end."
+[[plans.lazy-list.steps]]
+text = "Put volume 30 on the list with the button in its own row."
+
+[plans.stepper]
+task = "Set the number of chairs to 6 and save."
+detailed = "Read the number of chairs shown now. Press the button for more or fewer chairs once for each step until it shows 6. Read the number again, then save."
+requirements = ['The number of chairs is "6"']
+rewrite = "Read the number of chairs. Change it one by one until it is 6, then save once."
+[[plans.stepper.steps]]
+text = "Set the number of chairs to 6, one step at a time. Do not save yet."
+requirements = ['The number of chairs is "6"']
+[[plans.stepper.steps]]
+text = "Save."
+
+[plans.flow-registration]
+task = """
+会員番号と合言葉は入力済みです。ログインし、 利用登録へ進んで、規約に同意して次へ進んでください。
+団体の区分はサークル、 活動分野は音楽、人数は12と入力し、次へ進んでください。
+活動内容に「毎週土曜日に集まり、合唱の練習をしています。」と入力して、 次へ進んでください。
+活動計画書に plan-2027.pdf を選び、 確認画面へ進んでください。まだ登録しないでください。
+内容を確認し、 この内容で登録してください。"""
+short = "ログインして団体の利用登録をしてください。 区分はサークル、分野は音楽、12人、活動内容は「毎週土曜日に集まり、合唱の練習をしています。」、活動計画書は plan-2027.pdf です。"
+detailed = "ログインし、 利用登録を始めてください。規約に同意し、団体の区分はサークル、活動分野は音楽、人数は半角で12と入力します。活動内容には「毎週土曜日に集まり、合唱の練習をしています。」と入力し、活動計画書には plan-2027.pdf を選びます。確認画面ですべての値を見比べてから、一度だけ登録してください。登録が完了したと表示されたら終わりです。"
+rewrite = "今の画面を見て、 登録の続きから進めてください。区分はサークル、分野は音楽、人数は12、活動計画書は plan-2027.pdf です。すでに登録が完了していれば、何もしないでください。"
+[[plans.flow-registration.steps]]
+text = "会員番号と合言葉は入力済みです。ログインし、 利用登録へ進んで、規約に同意して次へ進んでください。"
+[[plans.flow-registration.steps]]
+text = "団体の区分はサークル、 活動分野は音楽、人数は半角で12と入力し、次へ進んでください。"
+[[plans.flow-registration.steps]]
+text = "活動内容に「毎週土曜日に集まり、合唱の練習をしています。」と入力して、 次へ進んでください。"
+[[plans.flow-registration.steps]]
+text = "活動計画書に plan-2027.pdf を選び、 確認画面へ進んでください。まだ登録しないでください。"
+requirements = ["確認画面に「plan-2027.pdf」が表示されている"]
+[[plans.flow-registration.steps]]
+text = "内容を確認し、 この内容で一度だけ登録してください。"
+requirements = ["登録が完了したことが表示されている"]
+[plans.flow-registration.answers]
+"" = "依頼にある値だけを使ってください。 ない項目は空のままで進んでください。"

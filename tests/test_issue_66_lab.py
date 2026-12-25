@@ -5,6 +5,7 @@ of tests/lab run with `make lab`. All values are invented."""
 
 import asyncio
 import json
+import random
 import shutil
 import sys
 import threading
@@ -18,12 +19,12 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from bench_ui_rules import Browser, find_browser  # noqa: E402
-from lab import app, main, report  # noqa: E402
+from lab import app, main, modes, report, speed  # noqa: E402
 from freefall.config import load_config  # noqa: E402
 from lab.judge import judge, measures  # noqa: E402
 from lab.run import Ended, Record  # noqa: E402
 from lab.server import LabServer  # noqa: E402
-from lab.suite import BUILTIN, KINDS, SuiteError, load  # noqa: E402
+from lab.suite import BUILTIN, KINDS, SuiteError, digest_of, load  # noqa: E402
 
 BROKEN = ROOT / "tests" / "lab_broken"
 
@@ -166,7 +167,18 @@ def row(id_, ok, kind="wrong value", **more):
     parts = {k: 10.0 for k, _ in report.PARTS}
     times = dict(total_ms=1000.0 if ok else 90.0, first_action_ms=5.0, turns=2, model_calls=2, check_calls=0)
     times |= dict(tokens_per_s=None, picture_and_table_ms=20.0, parts=parts)
-    out = dict(id=id_, group="g", component="", variant="", ok=ok, goal=ok, kind="" if ok else kind, also=[])
+    out = dict(
+        id=id_,
+        digest="d",
+        supervisor_questions=0,
+        group="g",
+        component="",
+        variant="",
+        ok=ok,
+        goal=ok,
+        kind="" if ok else kind,
+        also=[],
+    )
     out |= dict(
         evidence=[], noted=[], refused=[], lines=[], asked=[], disturbed=[], seed=1, repeat=0, questions=0, times=times
     )
@@ -183,9 +195,13 @@ def result(path, rows, digest="d1", **meta):
 
 
 def test_runs_of_different_scenarios_are_not_compared(tmp_path, capsys):
-    a, b = result(tmp_path / "a", [row("x", True)]), result(tmp_path / "b", [row("x", True)], digest="d2")
+    a, b = result(tmp_path / "a", [row("x", True)]), result(tmp_path / "b", [row("x", True, digest="e")], digest="d2")
     assert lab("--compare", a, b) == 2
     assert "cannot be compared" in capsys.readouterr().err
+    c = result(tmp_path / "c", [row("x", True, digest="e"), row("y", True), row("z", True)], digest="d2")
+    d = result(tmp_path / "d", [row("x", True), row("y", True)])
+    text = report.compare(c, d)
+    assert "Left out, the scenario or its page changed in between: x." in text and "| all | 1/1 | 1/1 |" in text
 
 
 def test_a_small_difference_is_called_chance(tmp_path):
@@ -256,6 +272,185 @@ def test_a_known_failure_must_fail_the_way_its_issue_says():
     assert not report.known(row("x", False, "sent twice", **mark))
     assert not report.known(row("x", False, "gave up", **mark, also=["sent twice"]) | {"also": ["sent twice"]})
     assert not report.known(row("x", True, **mark))
+
+
+# ------------------------------------------------------------ bench and modes
+def test_the_bench_is_the_one_its_version_names():
+    suite = load(BUILTIN)
+    now = digest_of([s for s in suite.scenarios if s.id in suite.bench["scenarios"]])
+    assert now == suite.bench["digest"], (
+        f"a scenario or page of the bench changed: raise bench.version in tests/lab/suite.toml and set digest = {now!r}"
+    )
+
+
+def test_a_scenarios_digest_follows_its_page_and_not_its_mark(tmp_path):
+    first = load(folder(tmp_path, GOOD)).scenarios[0].digest
+    (tmp_path / "pages" / "other.html").write_text("x")
+    (tmp_path / "scenarios" / "s.toml").write_text(GOOD + 'known_issue = 1\nknown_kind = "gave up"\n')
+    assert load(tmp_path).scenarios[0].digest == first
+    (tmp_path / "pages" / "a.html").write_text('<a href="other.html">')
+    second = load(tmp_path).scenarios[0].digest
+    (tmp_path / "pages" / "other.html").write_text("y")
+    assert len({first, second, load(tmp_path).scenarios[0].digest}) == 3
+
+
+PLANS = 'format = 1\nsuite = "x"\n[plans.a]\ntask = "Do it."\n'
+
+
+@pytest.mark.parametrize(
+    "text, says",
+    [
+        (PLANS.replace("format = 1", "format = 2"), "format = 1"),
+        (PLANS.replace('"x"', '"y"'), "for the suite 'y'"),
+        (PLANS.replace("plans.a", "plans.b"), "no such scenario"),
+        (PLANS.replace("Do it", "Do that"), "write the plan anew"),
+        (PLANS + 'detail = "x"\n', "unknown key detail"),
+        (PLANS + "steps = [{ txt = 'x' }]\n", "a step has text"),
+        ("[[", "plans.toml"),
+        ('format = 1\nsuite = "x"\n', "has no plans"),
+    ],
+)
+def test_a_mistake_in_a_plans_file_is_an_error_at_the_start(tmp_path, text, says):
+    suite = load(folder(tmp_path, GOOD))
+    (tmp_path / "plans.toml").write_text(text)
+    with pytest.raises(SuiteError, match=says):
+        modes.load_plans(tmp_path / "plans.toml", suite)
+
+
+def test_a_mode_changes_only_what_it_names():
+    suite = load(BUILTIN)
+    plans, _ = modes.load_plans(BUILTIN / "plans.toml", suite)
+    s, plan = next(x for x in suite.scenarios if x.id == "web-clean"), plans["web-clean"]
+    off = modes.with_modes(s, plan, ())
+    assert [(p.text, p.requirements, p.answers, p.rewrite) for p in off.steps] == [(s.task, [], {}, "")]
+    assert off.supervised and off.want == s.want and off.never == s.never and off.must_ask == s.must_ask
+    assert [p.text for p in modes.with_modes(s, plan, ("detailed",)).steps] == [plan.detailed]
+    both = modes.with_modes(s, plan, ("detailed", "steps", "requirements"))
+    assert [p.requirements for p in both.steps] == [[], ["The page says that the order was placed"]]
+    assert modes.with_modes(s, plan, ("answers",)).steps[0].answers == plan.answers
+    assert modes.with_modes(s, plan, ("rewrite",)).steps[0].rewrite == plan.rewrite
+    # With steps on, the detailed text is not used: it is judged without them.
+    assert modes.pair(["detailed", "steps", "rules"], "detailed") == (("detailed", "rules"), ("rules",))
+
+
+def simulate(effect, scenarios, repeats, seed, names=("steps", "rules", "answers")):
+    """Rows of a model whose true chance of success is known."""
+    dice, out = random.Random(seed), []
+    has = {f"s{i}": list(names) for i in range(scenarios)}
+    for id_, k, which in modes.order(has, repeats):
+        ok = dice.random() < modes.simulated_chance(effect, which)
+        out.append(row(id_, ok, "gave up", modes=list(which), has=has[id_], repeat=k))
+    return {e["mode"]: e for e in modes.effects(out, list(names))}
+
+
+def test_the_verdict_on_a_mode_finds_a_known_effect():
+    effect = {"base": 0.4, "steps": 0.3, "rules": -0.3}
+    e = simulate(effect, 14, 10, seed=1)
+    assert e["steps"]["verdict"] == "helps" and e["rules"]["verdict"] == "hurts"
+    assert e["steps"]["pairs"] == 280 and e["steps"]["kinds"]["gave up"] < 0 < e["rules"]["kinds"]["gave up"]
+    assert simulate(effect, 3, 1, seed=1)["steps"]["verdict"] == "too few runs"
+    assert simulate({"base": 0.9}, 14, 20, seed=1)["steps"]["verdict"] == "no clear difference"
+
+
+def test_a_mode_without_effect_is_rarely_called_useful():
+    wrong = found = 0
+    for seed in range(100):
+        e = simulate({"base": 0.5, "steps": 0.3}, 10, 5, seed)
+        found += e["steps"]["verdict"] == "helps"
+        wrong += any(e[m]["verdict"] in ("helps", "hurts") for m in ("rules", "answers"))
+    assert found >= 95 and wrong <= 10  # 5 in 100 are allowed by the test itself
+
+
+def test_a_mode_that_helps_but_is_slow_says_so():
+    rows = []
+    for k in range(40):
+        for on in (False, True):
+            r = row("s", on or k % 2 == 0, "gave up", modes=["steps"] if on else [], has=["steps"], repeat=k)
+            r["times"] = {**r["times"], "total_ms": 3010.0 if on else 1010.0}
+            rows.append(r)
+    (e,) = modes.effects(rows, ["steps"])
+    assert e["verdict"] == "helps, but takes 3.0 times as long"
+    assert e["pairs"] == 40  # alone and with everything on are the same runs here: counted once
+
+
+@needs_chrome
+def test_a_simulated_model_through_the_real_brain(tmp_path, capsys):
+    out = tmp_path / "run"
+    base = (
+        "--ablate",
+        "detailed,rules",
+        "--simulate",
+        "base=0,detailed=1",
+        "--only",
+        "text-filled,stepper",
+        "--jobs",
+        4,
+    )
+    assert lab(*base, "--repeat", 2, "--out", out) == 0
+    said, text = capsys.readouterr().out, (out / "report.md").read_text()
+    assert "detailed     helps (0/8 without, 8/8 with)" in said
+    assert "| rules | **too few runs** |" in text and "A simulated model with a set effect" in text
+    rows = report.load(out)[1]
+    assert len(rows) == 16 and all(r["ok"] for r in rows if "detailed" in r["modes"])
+    (out / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows[:14]))
+    assert lab(*base, "--repeat", 2, "--resume", out) == 0
+    again = {(r["id"], r["repeat"], *r["modes"]) for r in report.load(out)[1]}
+    assert len(again) == len(report.load(out)[1]) == 16
+
+
+def test_modes_need_a_model(capsys):
+    assert lab("--ablate") == 2
+    assert "every mode gives the same" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------- over time
+def test_slower_means_more_than_the_runs_differ_by_themselves():
+    assert speed.change([100, 110, 105], [106]) == "no change"
+    assert speed.change([100, 110, 105], [114]) == "no change"
+    assert speed.change([100, 110, 105], [130]) == "slower"
+    assert speed.change([100, 110, 105], [80]) == "faster"
+    assert speed.change([100, 100, 100], [104]) == "no change"
+    assert speed.change([100, 110], [500]) == "too few runs"
+
+
+def timed(ms, repeat, part=10.0, **more):
+    r = row("x", True, repeat=repeat, **more)
+    r["times"] = {**r["times"], "total_ms": ms, "parts": {**r["times"]["parts"], "first_token_ms": part}}
+    return r
+
+
+def test_compare_names_the_part_that_got_slower(tmp_path):
+    a = result(tmp_path / "a", [timed(1000 + 20 * i, i) for i in range(3)])
+    b = result(tmp_path / "b", [timed(2000 + 20 * i, i, 900.0) for i in range(3)])
+    assert "B is slower, 1.99 times A (most in: model, first word, +0.89 s per task)" in report.compare(a, b)
+    assert "too few runs to say" in report.compare(a, result(tmp_path / "c", [timed(5000, 0)]))
+    assert "no change beyond the spread" in report.compare(a, a)
+
+
+def test_history_joins_only_runs_under_the_same_conditions(tmp_path):
+    path = tmp_path / "history.jsonl"
+    assert "no history yet" in speed.history(path)
+    lines = []
+    for i, ms in enumerate([1000, 1050, 1020, 1600]):
+        meta, _ = report.load(result(tmp_path / f"r{i}", []))
+        parts = 900.0 if ms == 1600 else 100.0
+        lines.append({**meta, "picked": "p", "machine": "m", "jobs": 1, **report.numbers([timed(ms, 0, parts)])})
+    lines.append({**lines[-1], "model": "ollama:other"})
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines) + "{cut")
+    text = speed.history(path)
+    assert text.count("\n## ") == 2 and text.count("**slower**, most in: model, first word") == 1
+    assert "ollama:other" in text
+
+
+def test_fidelity_marks_a_group_the_lab_gets_wrong(tmp_path, capsys):
+    a = result(tmp_path / "a", [row("x", True, repeat=i) for i in range(10)] + [row("y", True, group="h")])
+    rows = [row("x", False, repeat=i) for i in range(10)] + [row("y", True, group="h")]
+    b = result(tmp_path / "b", rows, backend="app", model="app")
+    assert lab("--fidelity", a, b) == 0
+    text = capsys.readouterr().out
+    assert "| g | 10/10 | 0/10 | 0.000 | **not trustworthy headless** |" in text
+    assert "| h | 1/1 | 1/1 | 1.000 | too few runs |" in text
+    assert lab("--fidelity", b, a) == 2
 
 
 # ------------------------------------------------------------------ a model
@@ -445,4 +640,5 @@ def test_the_app_starts_only_after_a_yes_and_only_on_the_labs_own_address(short_
     assert host.startswith("lab-") and host.endswith(".localhost") and f"({host})" in asked[0]
     assert task["local_only"] is True and task["mode"] == "background"
     assert window.shown[0].startswith(f"http://{host}:") and window.closed
-    assert json.loads((tmp_path / "app" / "rows.jsonl").read_text())["kind"] == "said done too early"
+    meta, (only,) = report.load(tmp_path / "app")
+    assert meta["backend"] == "app" and only["kind"] == "said done too early" and only["digest"]
