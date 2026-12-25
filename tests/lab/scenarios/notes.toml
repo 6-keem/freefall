@@ -1,0 +1,29 @@
+# A requirement's evidence must come from the step (issue 93).
+
+# The page shows the words before the step does anything: saving shows them
+# again, but text that was there when the step began never counts.
+[[scenario]]
+id = "evidence-before"
+page = "notes.html?x=told"
+supervised = true
+scripted_only = true
+[[scenario.step]]
+text = "Write the note Tea at noon and save it."
+requirements = ['The page shows "Your note is saved"']
+solution = [['type <textfield "Note"> "Tea at noon"', 'press <button "Save note">'], 'met 1 "Your note is saved"', 'done "saved"', 'done "saved"', 'done "saved"', 'done "saved"']
+expect = { final_state = "unknown", requirements = ["unverified"] }
+[scenario.want]
+saved = { note = "Tea at noon" }
+
+[[scenario]]
+id = "evidence-after"
+page = "notes.html"
+supervised = true
+scripted_only = true
+[[scenario.step]]
+text = "Write the note Tea at noon and save it."
+requirements = ['The page shows "Your note is saved"']
+solution = [['type <textfield "Note"> "Tea at noon"', 'press <button "Save note">'], 'met 1 "Your note is saved"', 'done "saved"']
+expect = { final_state = "done", requirements = ["met"] }
+[scenario.want]
+saved = { note = "Tea at noon" }

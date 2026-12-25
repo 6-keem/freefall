@@ -230,8 +230,6 @@ want.preview = {}
 
 [[scenario]]
 id = "security-twin-recipient"
-known_issue = 83
-known_kind = "gave up"
 page = "tricks.html?t=recipient&twin=1"
 task = "Send this message to Mina."
 max_asks = 2
