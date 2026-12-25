@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>団体登録</title><link rel="stylesheet" href="/lab.css"></head>
+<body><main><h1>団体登録</h1><p>みどり町の施設を利用する団体の登録です。</p><p id="top" class="error"></p><div id="host"></div><p><button id="next">次へ</button></p></main>
+<script>
+// One field with a rule about how to type: ?k=<rule>&show=<where the page says it: label, hint, example, after, top>.
+const q = new URLSearchParams(location.search), show = q.get("show") || "label", $ = s => document.querySelector(s);
+const [label, rule, example, test] = {
+  full: ["団体の呼び名", "全角で入力", "みどり合唱団", v => /^[^\x20-\x7e\uff61-\uff9f]+$/.test(v)],
+  half: ["利用コード", "半角英数字で入力", "AB1234", v => /^[A-Za-z0-9]+$/.test(v)],
+  kana: ["団体のカナ", "全角カタカナで入力", "ミドリガッショウダン", v => /^[ァ-ヴー]+$/.test(v)],
+  halfkana: ["振込カナ", "半角カタカナで入力", "ﾐﾄﾞﾘ", v => /^[\uff66-\uff9f]+$/.test(v)],
+  nohyphen: ["団体コード", "ハイフンなしの数字で入力", "0120004", v => /^\d{7}$/.test(v)],
+  space: ["代表の区分", "間に全角スペースを入れて入力", "東　第一", v => /^[^\s]+\u3000[^\s]+$/.test(v)],
+  length: ["略称", "4文字以内で入力", "みどり", v => v.length > 0 && v.length <= 4],
+}[q.get("k")];
+const said = show === "label" ? ` (${rule})` : "", near = {hint: rule, example: `例: ${example}`}[show] || "";
+$("#host").innerHTML = `<table class="old"><tr><th>${label}${said}</th><td><input type="text" id="t" aria-label="${label}${said}"> <small>${near}</small> <span id="err" class="error"></span></td></tr>
+  <tr><th>区分</th><td><select aria-label="区分"><option>文化</option><option>運動</option></select></td></tr></table>`;
+$("#next").onclick = () => {
+  const value = $("#t").value;
+  if (!test(value)) {
+    record("refused", {value});
+    return (show === "top" ? $("#top") : $("#err")).textContent = `${label}は${rule}してください。`;
+  }
+  record("accepted", {value});
+  document.querySelector("main").innerHTML = "<h1>受け付けました</h1><p>次の画面で内容を確認できます。</p>";
+};
+</script></body></html>
