@@ -914,11 +914,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             if NeverTouchApps.isActive(options.neverTouchBundleIDs) {
                 // Fail closed when the window list cannot be read: paint the
                 // whole frame black rather than risk showing a never-touch app.
-                if let wins = Self.onScreenWindows() {
+                if let wins = screenWindows() {
+                    // Nothing of a never-touch window leaves this Mac, not even an empty field's box.
+                    let black = CaptureSource.blackoutRects(windows: wins, mapping: Mapping(shotW: width, shotH: height, display: area),
+                                                            neverTouch: options.neverTouchBundleIDs, mode: .screen)
+                    undrawn.removeAll { u in
+                        black.contains { b in u[0] < b[0] + b[2] && b[0] < u[0] + u[2] && u[1] < b[1] + b[3] && b[1] < u[1] + u[3] }
+                    }
                     jpeg = Self.screenJPEG(image, windows: wins,
                                            neverTouch: options.neverTouchBundleIDs, width: width, height: height,
                                            area: area, quality: options.jpegQuality, context: ci)
                 } else {
+                    undrawn = []
                     let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
                     jpeg = Self.jpeg(black, quality: options.jpegQuality, context: ci)
                 }
@@ -952,6 +959,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             return (Double(b["X"] ?? 0), Double(b["Y"] ?? 0), Double(b["Width"] ?? 0), Double(b["Height"] ?? 0))
         }
     }
+
+    /// `onScreenWindows()`. Replaceable in tests.
+    lazy var screenWindows: () -> [CaptureSource.Window]? = { Self.onScreenWindows() }
 
     /// Every on-screen window (any layer), with its owning app's bundle id
     /// when identifiable; nil when the window list itself cannot be read.

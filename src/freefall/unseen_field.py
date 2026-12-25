@@ -18,7 +18,8 @@ nothing drawn under them (Capture.swift); a field there asks too. Without
 that (older clients, Windows, Linux), a black box over such a field is left
 to the client's own checks.
 
-Not seen here: a field on a frame its table was not read for, a frame with
+Not seen here: a field on a frame its table was not read for, a field whose
+box is not in the current table (focus planned before the page moved), a frame with
 nothing drawn on it at all (a page that shows nothing, full screen), a field
 over other drawn content (text, a picture, a patterned background), and a
 field the page draws but makes unreadable in other ways (text in the page's
@@ -63,6 +64,8 @@ def blank(frame, table, el: dict) -> bool:
         return False
     try:
         x, y, w, h = (int(el[k]) for k in ("x", "y", "w", "h"))
+        if not any((e.get("x"), e.get("y"), e.get("w"), e.get("h")) == (x, y, w, h) for e in table.elements.values()):
+            return False  # a box of an earlier table (focus from a click before the page moved)
         masked = el.get("role") in SECURE_ROLES or is_personal(el)  # the client may black it out
         cx, cy = x + w // 2, y + h // 2
         undrawn = (getattr(frame, "meta", None) or {}).get("undrawn") or ()
