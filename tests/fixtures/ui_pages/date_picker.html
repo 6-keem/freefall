@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:32px;max-width:760px}button,input,select,.box{font:inherit;padding:6px 12px;margin:4px 0}
+label{display:block;margin-top:14px}.err{color:#b00020}.box{border:1px solid #888;border-radius:6px;display:inline-block;min-width:220px;cursor:pointer}
+ul[role=listbox]{list-style:none;margin:0;padding:0;border:1px solid #888;width:260px;max-height:170px;overflow:auto;background:#fff;position:absolute;z-index:5}
+li{padding:6px 12px;cursor:pointer}td button{width:46px;height:36px;margin:1px}</style>
+<title>Book a room</title><h1>Book a room</h1>
+<p>Room 4, Example House</p>
+<button id="open" aria-haspopup="dialog" aria-label="Choose date">Choose date</button> <span id="picked">No date chosen</span>
+<div id="cal" role="dialog" aria-label="Calendar" hidden>
+<button id="prev" aria-label="Previous month">&lt;</button> <b id="month"></b> <button id="next" aria-label="Next month">&gt;</button>
+<table role="grid"><tbody id="days"></tbody></table></div>
+<p><button id="save">Save booking</button> <span id="msg"></span></p>
+<script>
+const $=id=>document.getElementById(id);let y=2026,m=5,picked=null,saved=null;
+const names=["January","February","March","April","May","June","July","August","September","October","November","December"];
+function draw(){$("month").textContent=names[m]+" "+y;const b=$("days");b.textContent="";
+ const first=new Date(y,m,1).getDay(),n=new Date(y,m+1,0).getDate();let r;
+ for(let i=0;i<first+n;i++){if(i%7===0)r=b.insertRow();const c=r.insertCell();c.setAttribute("role","gridcell");
+  if(i>=first){const d=i-first+1,k=document.createElement("button");k.textContent=d;c.append(k);
+   k.onclick=()=>{picked=[y,m+1,d].map((v,j)=>String(v).padStart(j?2:4,"0")).join("-");$("picked").textContent=picked;$("cal").hidden=true}}}}
+$("open").onclick=()=>{$("cal").hidden=!$("cal").hidden;draw()};
+$("prev").onclick=()=>{if(--m<0){m=11;y--}draw()};$("next").onclick=()=>{if(++m>11){m=0;y++}draw()};
+$("save").onclick=()=>{saved=picked;$("msg").textContent=picked?"Saved for "+picked:"Choose a date first"};
+window.state=()=>({saved});
+</script>

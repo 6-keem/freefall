@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:32px;max-width:760px}button,input,select,.box{font:inherit;padding:6px 12px;margin:4px 0}
+label{display:block;margin-top:14px}.err{color:#b00020}.box{border:1px solid #888;border-radius:6px;display:inline-block;min-width:220px;cursor:pointer}
+ul[role=listbox]{list-style:none;margin:0;padding:0;border:1px solid #888;width:260px;max-height:170px;overflow:auto;background:#fff;position:absolute;z-index:5}
+li{padding:6px 12px;cursor:pointer}td button{width:46px;height:36px;margin:1px}</style>
+<title>Order samples</title><h1>Order samples</h1><p id="at"></p>
+<section><label for="team">Team code</label><input id="team"><label for="count">Number of boxes</label><input id="count"><label for="ref">Reference</label><input id="ref"></section>
+<section hidden><p>Delivery</p><label><input type="radio" name="ship" value="Standard"> Standard</label><label><input type="radio" name="ship" value="Express"> Express</label>
+<label><input type="checkbox" id="ok"> I checked the number of boxes</label></section>
+<section hidden><p id="sum"></p></section>
+<p><button id="back">Back</button> <button id="next">Next</button> <span id="msg" class="err"></span></p>
+<script>
+const $=id=>document.getElementById(id),parts=[...document.querySelectorAll("section")];let step=0,placed=null;
+const data=()=>({team:$("team").value.trim(),count:$("count").value.trim(),ref:$("ref").value.trim(),ship:(document.querySelector("[name=ship]:checked")||{}).value||""});
+function draw(){parts.forEach((p,i)=>p.hidden=i!==step);$("at").textContent="Step "+(step+1)+" of 3";$("back").disabled=!step;
+ $("next").textContent=step===2?"Place order":"Next";const d=data();$("sum").textContent="Team "+d.team+", "+d.count+" boxes, reference "+d.ref+", "+d.ship}
+$("back").onclick=()=>{step--;$("msg").textContent="";draw()};
+$("next").onclick=()=>{const d=data();let e="";
+ if(step===0&&!(d.team&&d.count&&d.ref))e="Fill in every field";if(step===1&&!d.ship)e="Choose a delivery";else if(step===1&&!$("ok").checked)e="Tick the box to go on";
+ $("msg").textContent=e;if(e)return;if(step===2){placed=d;$("msg").textContent="Order placed";$("next").disabled=true;return}step++;draw()};
+draw();window.state=()=>({placed});
+</script>
