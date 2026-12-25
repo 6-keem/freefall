@@ -31,6 +31,7 @@ private func watchState(_ mic: FakeMic) -> AppState {
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)
+    s.brainSettings = { ([:], nil) }  // never the real config file or environment
     s.keyIsSaved = { _ in false }
     s.chatgptSignIn = .chatgpt
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]

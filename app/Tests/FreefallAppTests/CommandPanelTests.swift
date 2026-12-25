@@ -26,9 +26,11 @@ private func makeCommandPanelState() throws -> (AppState, UserDefaults, String) 
 }
 
 @MainActor
-private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
+private func waitUntil(_ condition: () -> Bool) async -> Bool {
+    // Turns of the main actor, not seconds: the tests running next to this one
+    // share it, and on a busy Mac 5 seconds went by after one or two checks,
+    // before the panel had its turn to lay out. 200 turns are 5 seconds when idle.
+    for _ in 0..<200 {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(25))
     }
