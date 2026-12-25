@@ -151,16 +151,68 @@ public enum ElementContext {
     /// "Delete account? This cannot be undone." dialog keeps that text for
     /// the gate. "" when no ancestor up to the window is a dialog.
     public static func inheritedDialogText<N: ContextNode>(_ n: N, maxDepth: Int = 32) -> String {
+        inheritedDialog(n, maxDepth: maxDepth)?.text ?? ""
+    }
+
+    /// That dialog itself, with its text.
+    public static func inheritedDialog<N: ContextNode>(_ n: N, maxDepth: Int = 32) -> (node: N, text: String)? {
         var p = n.parent
         var depth = 0
         while let a = p, depth < maxDepth {
             depth += 1
             let own = a.title.isEmpty ? a.label : a.title
-            if isDialog(role: a.role, subrole: a.subrole, title: own) { return dialogText(of: a, title: own) }
-            if a.role == "AXWindow" || a.role == "AXApplication" { return "" }
+            if isDialog(role: a.role, subrole: a.subrole, title: own) { return (a, dialogText(of: a, title: own)) }
+            if a.role == "AXWindow" || a.role == "AXApplication" { return nil }
             p = a.parent
         }
-        return ""
+        return nil
+    }
+
+    /// Which item a list row shows: its identifier and its first text (never
+    /// under a password field). Kept on this Mac, for the check before a
+    /// numbered control in the row is used; never sent.
+    public static func rowText<N: ContextNode>(of row: N, maxNodes: Int = 30) -> String {
+        var stack = [row]
+        var seen = 0
+        while let n = stack.popLast(), seen < maxNodes {
+            seen += 1
+            let role = n.role
+            if isSecure(role: role, subrole: n.subrole) { continue }
+            if role == "AXStaticText", let v = n.value, !v.isEmpty {
+                return row.identifier + "\u{1F}" + String(v.prefix(nameLimit))
+            }
+            stack.append(contentsOf: n.children.reversed())
+        }
+        return row.identifier + "\u{1F}"
+    }
+
+    static let secondsLeft = try! NSRegularExpression(
+        pattern: #"(?<![\d:.,])(?:(\d{1,2}):([0-5]\d)|(\d{1,4})\s?(?:seconds?|secs?|s|초|秒钟|秒鐘|秒)(?![a-z]))(?![\d:])"#,
+        options: .caseInsensitive)
+
+    /// The same text, or one that only counted down: every number that
+    /// changed is a count of seconds ("in 59 seconds", "0:59", "59초") that
+    /// went down by the time that passed. Any other number is another
+    /// question ("Delete 3 files?").
+    public static func sameText(_ then: String, _ now: String, elapsed: Double) -> Bool {
+        if then == now { return true }
+        func split(_ s: String) -> (rest: String, seconds: [Double]) {
+            let ns = s as NSString
+            var rest = "", seconds: [Double] = [], end = 0
+            for m in secondsLeft.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+                func part(_ i: Int) -> Double { m.range(at: i).location == NSNotFound ? 0 : Double(ns.substring(with: m.range(at: i))) ?? 0 }
+                rest += ns.substring(with: NSRange(location: end, length: m.range.location - end)) + "\u{0}"
+                seconds.append(part(1) * 60 + part(2) + part(3))
+                end = m.range.location + m.range.length
+            }
+            return (rest + ns.substring(from: end), seconds)
+        }
+        let a = split(then), b = split(now)
+        guard !a.seconds.isEmpty, a.seconds.count == b.seconds.count else { return false }
+        // Fewer digits let one more letter in under the dialog text's cap.
+        let capped = then.count >= dialogLimit || now.count >= dialogLimit
+        guard a.rest == b.rest || (capped && (a.rest.hasPrefix(b.rest) || b.rest.hasPrefix(a.rest))) else { return false }
+        return zip(a.seconds, b.seconds).allSatisfy { $0 == $1 || ($0 > $1 && abs($0 - $1 - elapsed) <= 3) }
     }
 }
 
@@ -171,7 +223,43 @@ public protocol ContextNode {
     var subrole: String { get }
     var title: String { get }
     var label: String { get }
+    var identifier: String { get }
     var value: String? { get }
     var children: [Self] { get }
     var parent: Self? { get }
+}
+
+extension ContextNode {
+    public var identifier: String { "" }
+}
+
+/// The dialog and the list row a listed control sits in, as they read when
+/// it was listed. A button can keep its name and place while the question
+/// above it, or the item in its row, becomes another one.
+public struct ElementSurroundings<N: ContextNode> {
+    public var dialog: (node: N, text: String)?
+    public var row: (node: N, text: String)?
+    public var readAt: Double
+
+    public init(dialog: (node: N, text: String)?, row: (node: N, text: String)?, readAt: Double) {
+        self.dialog = dialog
+        self.row = row
+        self.readAt = readAt
+    }
+
+    /// nil when both still read the same; otherwise what changed (reported
+    /// as `stale_target`, never with the text). `answers`: the line answers
+    /// the dialog. Filling a field in it does not, and a form's own hints
+    /// change while it is filled.
+    public func changed(answers: Bool, now: Double) -> String? {
+        if answers, let (node, text) = dialog {
+            let title = node.title
+            let current = ElementContext.dialogText(of: node, title: title.isEmpty ? node.label : title)
+            if !ElementContext.sameText(text, current, elapsed: now - readAt) { return "dialog changed" }
+        }
+        if let (node, text) = row, !ElementContext.sameText(text, ElementContext.rowText(of: node), elapsed: now - readAt) {
+            return "row changed"
+        }
+        return nil
+    }
 }
