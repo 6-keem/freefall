@@ -946,6 +946,7 @@ class Brain:
         self._ui_kinds: tuple[str, ...] = ()  # the kinds of UI on this turn's screen (ui_rules.py)
         self._human_check: str | None = None  # a check for a person on this turn's screen (human_check.py)
         self._human_refused = False  # a line was refused for one
+        self._limit_waited = False  # a wait ran on a "too many requests" page since the last try there
         self._shown = None  # the element table as this turn's planner read it (_for_models)
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`), and whether the router
@@ -2905,7 +2906,11 @@ class Brain:
         person on it (human_check.py); "" otherwise."""
         newest = getattr(self.elements, "latest", None) if self.elements else None
         kind = human_check.find(newest if newest is not None else self.table)
-        why = human_check.refusal(cmd, kind)
+        why = human_check.refusal(cmd, kind, self._limit_waited)
+        if kind == "limit" and cmd.verb == "wait":
+            self._limit_waited = True
+        elif kind == "limit" and human_check.refusal(cmd, kind):
+            self._limit_waited = False  # this was the try: the next one waits again
         self._human_refused = self._human_refused or bool(why and kind != "browser")
         return why
 

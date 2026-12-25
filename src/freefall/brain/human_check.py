@@ -64,6 +64,10 @@ TELL = (
 )
 # What the run tells the person when the planner was refused and said nothing.
 ASK = "The page asks for a check that a person is there. Please do it yourself, then ask me to go on."
+LIMIT = (
+    "{line} was not run: the page says there were too many requests. Wait as long as it says (wait 5000 at "
+    'most), then you may try once more. If it asks to wait minutes or longer, tell the user with say "..." and stop.'
+)
 WAIT = (
     "{line} was not run: the page is checking the browser by itself. Do not press or reload anything: write "
     "wait 3000 and look again."
@@ -88,8 +92,10 @@ def find(table: ElementTable | None) -> str | None:
     return next((kind for kind, words in KINDS.items() if words.search(text)), None)
 
 
-def refusal(cmd: Command, kind: str | None) -> str:
-    """Why `cmd` must not run while a check of `kind` is on screen, or ""."""
-    if kind is None or cmd.verb not in MUTATING or cmd.verb in _FREE:
+def refusal(cmd: Command, kind: str | None, waited: bool = False) -> str:
+    """Why `cmd` must not run while a check of `kind` is on screen, or "".
+    `waited`: a wait ran on a "too many requests" page since the last try
+    there, so one try may go out: that page asks for time, not a person."""
+    if kind is None or cmd.verb not in MUTATING or cmd.verb in _FREE or (kind == "limit" and waited):
         return ""
-    return (WAIT if kind == "browser" else TELL).format(line=cmd.as_written)
+    return {"browser": WAIT, "limit": LIMIT}.get(kind, TELL).format(line=cmd.as_written)
