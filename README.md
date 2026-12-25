@@ -364,6 +364,13 @@ In Background mode, Freefall checks that Cmd+A selected the entire text field be
 
 On macOS, use Freefall’s own controls directly. Background input to the Freefall process and Accessibility actions on its own controls are refused.
 
+**Input options** (Settings > Input, both off by default). For pages that react to each key or to the pointer passing over them:
+
+- **Type one key at a time**: `type` sends one character after another, 30 ms apart (10 to 200 ms), to the focused field: in Background to the target app only, in Drive to the app in front (Private mode: to the shared app while it stays in front). Without it, Background inserts the whole text through Accessibility and Drive sends it in pieces of up to 20 characters. Text with a character that needs an input method (Hangul, kana including half-width kana, kanji or hanzi) is typed the usual way, whole, so this option does not help a suggestion list that follows kana or kanji as they are typed. Full-width letters and digits have no such character and go one at a time. Password fields, the typed-text check and the confirmations work as without it. The result says `typing: per_key` (or `input_method`).
+- **Move the pointer through the way** (Drive only): before a click, drag or hover the pointer goes to the point in a straight line, one step every 15 ms (5 to 50 ms), at most 300 ms a move. Background never moves the pointer.
+
+Intervals are fixed and the way is a straight line. Stop, Esc twice and, in Drive, your own input end typing and moving at once, and held keys and buttons are let go. Both make tasks slower. Typing one key at a time can go wrong with input methods and in some apps, and sites can still tell automated input apart. Use them only where a page needs them and where the site allows automated use: that is your responsibility. `freefall-client connect` takes `--type-per-key` and `--pointer-path`. The Windows and Linux clients do not have these options.
+
 Background mode is tested end to end against `FixtureApp`, a small test app in the package: Freefall typed into its search field and pressed Search, the result label read back "Results for Jev" through Accessibility, and the frontmost app stayed the same.
 
 For scripts and CI there is a headless client with the same stack and no UI:

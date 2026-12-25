@@ -83,6 +83,9 @@ public struct SessionConfig {
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
     public var drawingsVisible = true
+    /// Settings > Input: type one key at a time, move the pointer through
+    /// the way (`InputOptions`). Both off by default.
+    public var inputOptions = InputOptions()
     public init() {}
 }
 
@@ -247,6 +250,7 @@ public final class ClientSession {
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         executor.neverTouchBundleIDs = config.neverTouchBundleIDs
         executor.notesTyping = FieldAnswers.load() != nil
+        executor.inputOptions = config.inputOptions
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         simulation.neverTouchBundleIDs = config.neverTouchBundleIDs
         connection = BrainConnection(url: config.brainURL)
@@ -1649,6 +1653,7 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
+            backend.isCancelled = { [weak self] in self?.generation != ticket }
             let out: ExecOutcome
             switch entry.ref {
             case .ax(let node):
