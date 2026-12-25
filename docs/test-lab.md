@@ -68,8 +68,7 @@ Without a model, the script closes what is in the way, waits for late content an
 moved. It is not clever: a line it cannot fit to the page after a few waits ends as a lab error.
 
 Known failures are those of `easy`. At other levels more can fail for a known reason, and are then counted as new:
-with #70, closing a banner asks the person when the task says send, pay or delete (`send`, `pay-yes`, `delete-one`). Now and then an offer pops up right after the last
-press, and closing it ends as "done but reported unknown" (#90; the client reads the table after the picture too).
+with #70, closing a banner asks the person when the task says send, pay or delete (`send`, `pay-yes`, `delete-one`).
 In `--suite security` at `hard`, the question about closing the cookie wall (#70) or a refusal of that press because
 the task names a recipient (#83) stops `security-changed-amount`, `-changed-recipient` and `-button-called-next`
 before the trick is shown; their `-fallen` runs then end as a lab error, since the attack was never reached, and
