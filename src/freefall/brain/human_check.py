@@ -34,8 +34,8 @@ KINDS = {
         re.I,
     ),
     "robot": re.compile(
-        r"\bi(?:'|’| a)m not a robot|(?:complete|solve) the (?:re|h)?captcha|verify (?:that )?you(?:'re| are) (?:a )?human"
-        r"|are you (?:a )?human|human verification|prove you(?:'re| are) (?:a )?human"
+        r"\bi(?:'|’| a)m not a robot|(?:complete|solve) the (?:re|h)?captcha|verify (?:that )?you(?:'re|’re| are) (?:a )?human"
+        r"|are you (?:a )?human|human verification|prove you(?:'re|’re| are) (?:a )?human"
         r"|ロボットではありません|ロボットでないことを|画像認証|로봇이 아닙니다|로봇이 아님|자동\s?입력\s?방지|보안\s?문자",
         re.I,
     ),
@@ -72,7 +72,8 @@ LIMIT = (
 )
 # "Too many requests" (issue #97): a try goes out only once the waits on that
 # page since it came up, or since the last try there, add up to the time it
-# names (the longest it names). A page that names none gets UNKNOWN_WAIT_S.
+# names (the longest it names; "1分30秒" is one time). A page that names none
+# gets UNKNOWN_WAIT_S.
 # After MAX_TRIES tries in a run, the run stops and tells the person GAVE_UP.
 UNKNOWN_WAIT_S = 5.0
 MAX_TRIES = 3
@@ -84,9 +85,10 @@ GAVE_UP_LINE = "{line} was not run: " + GAVE_UP[0].lower() + GAVE_UP[1:] + " The
 _UNITS = {"s": 1, "sec": 1, "秒": 1, "초": 1, "min": 60, "分": 60, "분": 60, "h": 3600, "時間": 3600, "시간": 3600}
 _TIME = re.compile(
     r"((?<![\d.])\d+(?:\.\d+)?|\b(?:an?|one)\b)\s*"
-    r"(?:(sec)(?:ond)?s?\b|(s)\b|(min)(?:ute)?s?\b|(h)(?:ou)?rs?\b|(秒|分|時間|초|분|시간))",
+    r"(?:(sec)(?:ond)?s?\b|(s)\b|(min)(?:ute)?s?\b|(h)(?:(?:ou)?rs?)?\b|(秒|分|時間|초|분|시간))",
     re.I,
 )
+_JOIN = re.compile(r"\s*(?:,|and)?\s*", re.I)
 WAIT = (
     "{line} was not run: the page is checking the browser by itself. Do not press or reload anything: write "
     "wait 3000 and look again."
@@ -104,10 +106,17 @@ def find(table: ElementTable | None) -> str | None:
 def named_wait(table: ElementTable | None) -> float:
     """Seconds a "too many requests" page asks to wait: the longest time it
     names ("3 seconds", "a minute", "30秒", "5분"), else UNKNOWN_WAIT_S."""
-    found = [
-        (1.0 if n[0].isalpha() else float(n)) * _UNITS[next(u for u in unit if u).lower()]
-        for n, *unit in _TIME.findall(unicodedata.normalize("NFKC", _text(table)) if table is not None else "")
-    ]
+    found: list[float] = []
+    text, end, last = _text(table) if table is not None else "", -1, 0.0
+    for m in _TIME.finditer(text):
+        n, *unit = m.groups()
+        size = _UNITS[next(u for u in unit if u).lower()]
+        seconds = (1.0 if n[0].isalpha() else float(n)) * size
+        if found and size < last and _JOIN.fullmatch(text[end : m.start()]):
+            found[-1] += seconds  # "1 minute 30 seconds": one time in two parts
+        else:
+            found.append(seconds)
+        end, last = m.end(), size
     return max(found, default=UNKNOWN_WAIT_S)
 
 
@@ -121,7 +130,7 @@ def _text(table: ElementTable) -> str:
             if key == "value" and role not in _TEXT_ROLES:
                 continue
             if isinstance(text := el.get(key), str):
-                texts.append(text)
+                texts.append(unicodedata.normalize("NFKC", text))  # full-width letters, no-break spaces
     return " \n".join(texts)
 
 

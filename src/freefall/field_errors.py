@@ -50,8 +50,10 @@ def _norm(text: str) -> str:
 
 
 def label(el: dict) -> str:
-    """The field's name without a hint in brackets after it: 団体の呼び名 (全角で入力) -> 団体の呼び名."""
-    return re.sub(r"\s*[(（\[［].*$", "", element_name(el)).strip()
+    """The field's name without a hint in brackets after it: 団体の呼び名 (全角で入力) -> 団体の呼び名,
+    or a mark in brackets before it: 【必須】氏名 -> 氏名."""
+    name = re.sub(r"^\s*[(（\[［【][^)）\]］】]*[)）\]］】]", "", element_name(el))
+    return re.sub(r"\s*[(（\[［【].*$", "", name).strip()
 
 
 def kind(message: str) -> str:
@@ -70,6 +72,11 @@ def _complaints(table: ElementTable):
 def messages(table: ElementTable | None) -> set[str]:
     """The texts on this screen that complain about a value."""
     return {text for _, text in _complaints(table)} if table is not None else set()
+
+
+def _names(name: str, text: str) -> bool:
+    """`text` has `name`, not inside a longer Latin word: "Age" is not in "message"."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text) is not None
 
 
 def _near(text_el: dict, fields: list[dict]) -> dict | None:
@@ -99,7 +106,7 @@ def refused(table: ElementTable | None, before: set[str]) -> list[tuple[str, str
         if el in fields:
             field = el  # its own help text
         else:
-            named = [f for f in fields if len(label(f)) >= 2 and _norm(label(f)) in _norm(text)]
+            named = [f for f in fields if len(label(f)) >= 2 and _names(_norm(label(f)), _norm(text))]
             field = max(named, key=lambda f: len(label(f))) if named else _near(el, fields)
         if field is not None:
             out.setdefault(label(field), kind(text))

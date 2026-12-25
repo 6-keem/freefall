@@ -257,11 +257,11 @@ class Requirements:
         content = _texts(el)
         tests = [lambda texts: texts == content]
         tests += [lambda texts, w=w: any(_within(w, t) for t in texts) for w in words]
-        start, here = self._seen[0][0], self.view.idents
+        here = self.view.idents
         for shows in tests:
             for acts, shown in self._seen:
                 had = {ident for ident, texts in shown if shows(texts)}
-                if acts == start and had and (had & here or not self._left({ident for ident, _ in shown})):
+                if acts == 0 and had and (had & here or not self._left({ident for ident, _ in shown})):
                     return False  # there when the step began, or it came before any action
         return True
 

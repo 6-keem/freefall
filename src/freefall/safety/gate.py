@@ -2527,7 +2527,8 @@ _COMMIT_WORDS = re.compile(
     r"send|submit|delete|remove|share|publish|post|confirm|sure|complete|finish|done|donat|trade|deposit|book|rent|"
     r"subscri|sign|execute|charg|refund|top[\s-]?up|request|claim|redeem|reserv|regist|enrol|apply|join\b|"
     r"approv|authori[sz]|allow|grant|install|upload|reply|respond|forward|invite|"
-    r"vote|report\b|ship\b|dispatch|leave\b|deactivat|close (?:\w+ )?account|clear\b|reset\b|empty\b)"
+    r"vote|report\b|ship\b|dispatch|leave\b|deactivat|close (?:\w+ )?account|clear\b|reset\b|empty\b|"
+    r"transmit|broadcast|destroy|purge)"
     r"|이체|송금|출금|입금|매수|매도|구매|구입|결제|납부|지불|지급|충전|환불|청구|주문|장바구니|카드|삭제|제거|지우|비우|"
     r"초기화|공유|게시|전송|발송|보내|전달|답장|회신|업로드|초대|제출|신청|요청|가입|구독|예매|참여|참가|승인|"
     r"허용|설치|투표|기부|후원|신고|차단|탈퇴|해지|나가기|받지|그만|확인|확정|완료|예약|등록|실행|"
@@ -2548,13 +2549,18 @@ _AGREES = re.compile(r"\b(?:accept|agree|consent)|동의|수락|同意|承諾|�
 def _commits_word(text: str, words: re.Pattern = _COMMIT_WORDS) -> bool:
     """A word of _COMMIT_WORDS in `text` (or in it as an id in camelCase),
     read every way `risky` reads it (lookalike letters as Latin), with
-    underscores and spaces as word breaks and without spaces ("S e n d")."""
+    underscores and spaces as word breaks, without spaces or punctuation
+    ("S e n d", "S-e-n-d") and without a "re" in front ("Reshare")."""
     for t in dict.fromkeys((text, split_id(text))):
         for r in readings(t):
             r = r.replace("_", " ")
-            if words.search(r) or words.search("".join(r.split())):
+            if any(words.search(s) for s in (r, _GAPS.sub("", r), _AGAIN.sub("", r))):
                 return True
     return False
+
+
+_GAPS = re.compile(r"[\W_]+")
+_AGAIN = re.compile(r"\bre-?(?=\w)", re.I)
 
 
 _TO = re.compile(r"\bto\b")
