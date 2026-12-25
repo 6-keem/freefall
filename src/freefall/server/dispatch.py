@@ -712,6 +712,10 @@ class SessionBrain(Brain):
             if held_back(error, s, frame):
                 pass  # the next turn waits for the pictures, at most frames_held_max_s
             elif error == "stale_target":
+                if len(self._turn_actions) == 1:
+                    # The turn's only action never went out: the loop guard
+                    # (`_visits`) must not count it as a click that did nothing.
+                    self._turn_points.clear()
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (why := covered(error, cmd, s)) and self._recoveries < MAX_RECOVERIES:

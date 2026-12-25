@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from freefall.act.executor import ExecResult
-from freefall.brain.loop import NO_ACKNOWLEDGEMENT
+from freefall.brain.loop import NO_ACKNOWLEDGEMENT, RunResult
 from freefall.clock import ActionTiming
 from freefall.commands import parse_line
 from freefall.config import Config
@@ -116,6 +116,15 @@ def test_a_line_taken_back_takes_its_click_point_with_it():
     assert brain._turn_points
     brain._unrecord(click)
     assert brain._turn_actions == [] and brain._turn_points == []
+
+
+def test_a_turn_whose_click_never_went_out_is_no_visit_for_the_loop_guard():
+    brain, *_ = brain_with([table(*PLAIN)])
+    brain._turn_frame = brain.ring.newest()
+    for ran in (True, False):
+        brain._turn_actions, brain._turn_points = ["click 20 20"], [(20, 20)] if ran else []
+        brain._after_repeat(None, RunResult("max_turns"))
+    assert len(brain._visits) == 1
 
 
 def test_only_reading_mcp_operations_have_a_deadline():
