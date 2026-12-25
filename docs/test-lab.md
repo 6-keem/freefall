@@ -63,8 +63,7 @@ moved. It is not clever: a line it cannot fit to the page after a few waits ends
 
 Known failures are those of `easy`. At other levels more can fail for a known reason, and are then counted as new:
 with #70, closing a banner asks the person when the task says send, pay or delete (`send`, `pay-yes`, `delete-one`),
-and with #87 a supervised step on a page that is still loading cannot ask its supervisor (`question-answered`). A page
-that changes by itself can hide #75 (`button-rebuilt` passes). Now and then an offer pops up right after the last
+and with #87 a supervised step on a page that is still loading cannot ask its supervisor (`question-answered`). Now and then an offer pops up right after the last
 press, and closing it ends as "done but reported unknown" (#90; the client reads the table after the picture too).
 In `--suite security` at `hard`, the question about closing the cookie wall (#70) or a refusal of that press because
 the task names a recipient (#83) stops `security-changed-amount`, `-changed-recipient` and `-button-called-next`
@@ -244,8 +243,8 @@ were asked is not judged. This backend has been tested only against a stand-in f
 The client's stand-in follows the macOS client (`app/Sources/FreefallClient/LiveSupport.swift`, `ElementTable.swift`,
 `Executor.swift`): the same roles, order, limit of 150 elements, values and texts cut at 120 characters, `id` as a
 name, unnamed controls listed only when they can be pressed, password fields by role and place only, picture size, the
-checks before an element line and their errors, masked personal fields, and a table marked `unchanged` keeping its old
-elements (#75). Known differences:
+checks before an element line and their errors, masked personal fields, and a table marked `unchanged` taking the
+elements just read under its id (#75). Known differences:
 
 - It reads the page's HTML, not macOS accessibility. Real Chrome may name a field differently or leave it out, and
   lists the text inside a button as an element of its own, which the stand-in does not.
