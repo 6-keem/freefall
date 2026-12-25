@@ -7,11 +7,13 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg?branch=main&amp;event=push" alt="CI on main"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases/latest"><img src="https://img.shields.io/github/v/release/walidboulanouar/freefall?label=release" alt="Latest release"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/github/downloads/walidboulanouar/freefall/total?label=downloads" alt="Downloads of all releases"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/walidboulanouar/freefall" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
-  <img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview">
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases"><img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview"></a>
 </p>
 
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
@@ -21,6 +23,11 @@
 </p>
 
 Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Linux in preview) that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
+
+> **Official links**
+> - Website: [freefall.run](https://freefall.run), the only Freefall website we own.
+> - Code: [https://github.com/walidboulanouar/freefall](https://github.com/walidboulanouar/freefall). Downloads: only from its [Releases page](https://github.com/walidboulanouar/freefall/releases).
+> - Not ours: freefall.site, freefall.sh and look-alike repos. Do not download from them or trust them.
 
 ## Install
 

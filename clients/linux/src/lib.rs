@@ -239,6 +239,10 @@ pub fn main() -> i32 {
     }
     let a = match runner::parse_args(&args) {
         Ok(a) => a,
+        Err(e) if e == runner::USAGE => {
+            println!("{e}\n{MAX_WIDTH_USAGE}\n{STOP_USAGE}");
+            return 0;
+        }
         Err(e) => {
             eprintln!("{e}");
             if e.starts_with("usage:") || e.contains("\nusage:") {

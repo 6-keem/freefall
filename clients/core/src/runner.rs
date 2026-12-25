@@ -1,9 +1,9 @@
 //! The command line both client binaries share.
 //!
 //! ```text
-//! freefall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
-//!                  [--show-password-managers]
+//! freefall-windows [--fake] [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+//!                  [--mode dry-run|background|guide] [--private NAME] [--seconds N]
+//!                  [--yes] [--show-password-managers]
 //! ```
 //!
 //! Password manager windows are blacked out of every frame unless
@@ -114,7 +114,23 @@ fn startup_private_display(
     private_display(binding, displays, windows).or_else(|| (platform == Some("linux")).then_some(1))
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers]";
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--show-password-managers]
+Without --text, check the brain connection and exit. The default mode is dry-run.
+--fake uses a simulated desktop. It does not select an offline model.";
+
+/// Handle help and argument errors before opening any desktop backend.
+pub fn cli_args() -> Result<Args, i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    parse_args(&args).map_err(|message| {
+        if message == USAGE {
+            println!("{message}");
+            0
+        } else {
+            eprintln!("{message}");
+            2
+        }
+    })
+}
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -156,13 +172,9 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
 pub const ANOTHER_FREEFALL_EXIT: i32 = 3;
 
 pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match parse_args(&args) {
+    let a = match cli_args() {
         Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            return 2;
-        }
+        Err(code) => return code,
     };
     let backends = if a.fake {
         fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0
@@ -273,9 +285,26 @@ pub fn run_with_output(
         };
     }
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
+    let windows_probe = a.fake && a.text.is_none() && cfg.platform.as_deref() == Some("windows");
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
+    // The Windows Start menu check shows its stdout: only the missing key
+    // hint, nothing else, and like any bare launch it sends no frame.
+    if windows_probe {
+        if let Some(env) = created.missing_key_env.as_deref() {
+            let name =
+                if !env.is_empty() && env.len() <= 128 && env.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                    env
+                } else {
+                    "the model API key"
+                };
+            output(format!(
+                "Missing model key. Set {name} in your user environment variables, then restart the brain and Freefall."
+            ));
+        }
+        return Ok(());
+    }
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
         output("brain verified: it is the brain this launch started".into());
