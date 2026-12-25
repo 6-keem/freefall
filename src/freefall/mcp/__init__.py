@@ -185,6 +185,9 @@ def supervised_tools(m, bridge, executor, caller_local=True):
         question_for_person a short text with private parts replaced. fields: after the executor ran
         `check fields`, match, mismatch, empty or unverified per kind of personal field, compared on
         the user's computer with values the user registered there; gone once the executor acts again.
+        field_errors: fields the page complained about in this step, each {field, kind}: kind is
+        required, width, kana, digits, hyphen, length, format or unknown; field is the label when your
+        step named it, else [HIDDEN]; never the value or the page's message.
         requirements: met, unmet or unverified for each one you sent, in your order; code
         requirements_open (final_state unknown): the executor said done, but not all were met.
         open_actions: kinds of actions (send, submit, return, open) that went out with no known result:
