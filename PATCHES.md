@@ -76,6 +76,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | issue #45 | Past lines and refusal reasons are masked | Past lines, feedback, notes, task titles, hints and the questions to a checker that is a model get the labels the element list has; pieces of a private value in a refusal become `[private]`. With `privacy_route`, a hosted planner or checker gets only the action and a fixed word (`type #2 (error)`) of a turn planned on this computer, no notes, titles or feedback from it and no zoom into its screen; the end of such a task is told to later tasks as its status only. Run logs (when values are masked) and receipts are labelled too. The gate, the offline checker and the person's confirmation read the real text | this fork | patches 3 and 6 are dropped |
 | issue #43 | App tests do not read this Mac's settings | The consent tests read the real `~/.config/freefall/config.toml` and environment (an Ollama address on another computer failed them and stopped the run); `AppState.brainSettings` is replaced in tests, the app reads the same as before. The command box test waits by turns of the main thread, not seconds | this fork | upstream isolates them |
 | issue #32 | Throwing work away asks; a search does not | Asks now, with any checker: emptying the trash (휴지통 비우기, ゴミ箱を空にする, Empty Recycle Bin), dropping unsaved work (저장 안 함, 保存しない, 変更を破棄, Don't Save, No under "save changes?", OK under "discard changes?"), OK in a dialog that says it cannot be undone, and typing into Korean and Japanese code fields (인증번호, 認証コード, 보안코드; also with confirmations off). With the offline checker, words of the request ("find the payment email") no longer make these ask: `press #N` on a row, link or tab whose name says what it opens, Search, Back and Home buttons, typing into a search field, Return in a real search field. Any other name, a dialog, a click by position, recognized text, a held key and supervised mode ask as before. Words in `decide/controls.py` | ideas from upstream PR 2821 and 2805 (open), written anew | upstream merges those and covers Korean and Japanese |
+| issue #41 | Local read | Supervised mode: `freefall_run_task` with `read_only` and `local_read` (stdio only) runs no model and sends no input; the macOS app reads the target window's text in full (`ax.read` / `ax.text`, not the table's 150 elements of 120 characters), or `region` [x, y, w, h] of it. The supervisor gets the number of chunks; a process on this computer fetches them with `local_read` on the control socket. In memory only (the last 5 reads), never in an MCP reply, run log or receipt. Password managers, never-touch apps and password fields are not read; personal field values are left out as in the table. Windows and Linux clients refuse (`client_cannot_read`) | this fork | upstream adds such a channel |
 
 ## Settings this branch adds
 
@@ -125,6 +126,24 @@ added to the configured entries).
 macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
 `FREEFALL_MASK_PERSONAL_FIELDS=0`) turns field masking off in the client;
 Settings > Privacy > Never touch lists apps it must never act in.
+
+## local_read: how a local program gets the text
+
+The step is started over MCP (`freefall_run_task`, `read_only` and
+`local_read` true) or with `supervised_run` on the control socket. The reply
+has `task_id` and `local_chunks`. Then, on the brain's control socket (one
+JSON line each way; on Windows add the endpoint file's `token`):
+
+```
+{"op": "local_read", "id": <task_id>}
+{"value": {"task_id": ..., "chunk": 1, "chunks": 3, "text": "line\nline",
+           "next": "<token>", "complete": true, "frame": [1280, 800]}}
+{"op": "local_read", "id": <task_id>, "token": "<token>"}
+```
+
+`next` is null on the last chunk. A chunk has at most 4000 characters, a read
+200000; `complete` false: something was not read. Refused: `{"value":
+{"state": "refused", "code": "unknown_read" | "bad_token"}}`.
 
 ## known_values: how a caller makes an entry
 

@@ -134,7 +134,7 @@ class Bridge:
         return await self.local.call(op, **args)
 
 
-def supervised_tools(m, bridge, executor):
+def supervised_tools(m, bridge, executor, caller_local=True):
     """The only tools of `freefall mcp --supervised` (server/supervise.py). The
     executor is fixed when the server starts, and no tool takes a model, a
     receipt folder or a privacy setting."""
@@ -147,12 +147,30 @@ def supervised_tools(m, bridge, executor):
             raise ValueError("Freefall could not answer (is the app running, and as new as this server?)") from None
 
     @m.tool()
-    async def freefall_run_task(text: str, mode: Literal["dry-run", "background", "drive"] | None = None) -> dict:
+    async def freefall_run_task(
+        text: str,
+        mode: Literal["dry-run", "background", "drive"] | None = None,
+        read_only: bool = False,
+        local_read: bool = False,
+        region: list[int] | None = None,
+    ) -> dict:
         """Give the model on the user's computer ONE checkable step in plain words. It sees the
         screen; you do not. Returns task_id: poll freefall_task_status. state "refused" comes with a
         code: app_not_attached, busy, mode_unavailable, executor_not_local, invalid_request, error.
-        Sending, deleting, paying and signing in are confirmed by the person at the computer only."""
-        return await call("supervised_run", text=text, mode=mode, executor=executor)
+        Sending, deleting, paying and signing in are confirmed by the person at the computer only.
+        read_only and local_read (both, and only over stdio): no model runs and nothing is pressed; the
+        app window's text (or `region` [x, y, w, h] in frame pixels) is kept for a program on this
+        computer. You get local_chunks, never the text."""
+        return await call(
+            "supervised_run",
+            text=text,
+            mode=mode,
+            executor=executor,
+            read_only=read_only,
+            local_read=local_read,
+            region=region,
+            caller_local=caller_local,
+        )
 
     @m.tool()
     async def freefall_task_status(id: int) -> dict:
@@ -205,7 +223,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, supervised=No
         lifespan=None if http else lifespan,
     )
     if supervised is not None:
-        supervised_tools(m, bridge, supervised)
+        supervised_tools(m, bridge, supervised, caller_local=not http)
         return m
 
     @m.tool()
