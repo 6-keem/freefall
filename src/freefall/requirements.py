@@ -29,7 +29,8 @@ the claimed text both first showed after an action of the step, as above; it
 judges only whether that shows the requirement, and it cannot tell what caused
 a text any better than the code can. So a page that answers any action of the
 step with a text that claims success is left to that model. A new page after
-an action counts as caused by it. An undo that shows only on another page is not seen. An app with
+an action counts as caused by it, and so does a text the page had out of view
+until an action (a scroll included) brought it in. An undo that shows only on another page is not seen. An app with
 no element table can prove nothing here, so such a task ends as unknown.
 """
 
