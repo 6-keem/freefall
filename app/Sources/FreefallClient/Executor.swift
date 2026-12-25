@@ -576,6 +576,24 @@ public final class Executor {
         return readable ? "mismatch" : nil
     }
 
+    /// A human-like way or miss crossed a never-touch window (issue #69):
+    /// plan the line again without it. True when that plan is not refused, so
+    /// the option never refuses a line that would go without it.
+    func replannedWithoutHumanWay(_ cmd: Command, mapping: Mapping?, held planHeld: inout HeldState, planned: inout [OSEvent],
+                                  cursor: CGPoint?) -> Bool {
+        var options = planOptions
+        guard options.humanLike else { return false }
+        options.humanLike = false
+        var again = held
+        guard let plain = try? EventPlanner.plan(cmd, mapping: mapping, held: &again, options: options,
+                                                 pointer: options.walksPointer ? pointerLocation() : nil),
+              !neverTouchRefusal(cmd: cmd, planned: plain, cursor: cursor)
+        else { return false }
+        planned = plain
+        planHeld = again
+        return true
+    }
+
     func executeUnchecked(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
@@ -604,6 +622,7 @@ public final class Executor {
         // every mode (including Guide, Dry-run, Background and Drive).
         if hasNeverTouch && Self.touchesApps(cmd) && !cmd.isShow
             && neverTouchRefusal(cmd: cmd, planned: planned, cursor: cursor)
+            && !replannedWithoutHumanWay(cmd, mapping: mapping, held: &planHeld, planned: &planned, cursor: cursor)
         {
             return ExecOutcome(ok: false, error: "never_touch_app", via: "none", planned: planned, cursor: cursor)
         }

@@ -93,7 +93,11 @@ public struct HeldState: Equatable, Sendable {
 ///   `maxMoveMs` per move (instead of the straight way). Before a click it
 ///   sometimes stops `humanMissPoints` off the point, waits `humanCorrectMs`,
 ///   then moves onto the point and presses there. It takes the place of the
-///   other two where it applies, so nothing is split or walked twice.
+///   other two where it applies, so nothing is split or walked twice. A
+///   drag's own stroke stays straight (the line is the action there), the
+///   way and the miss stay `humanEdgePoints` inside the display, and one
+///   `type` pauses `humanTypeBudgetMs` at most in all, so a long text is
+///   still acknowledged within the brain's wait.
 ///   `seed` makes it repeatable (tests); nil draws a new one per command.
 public struct InputOptions: Equatable, Sendable {
     public var typePerKey = false
@@ -117,6 +121,18 @@ public struct InputOptions: Equatable, Sendable {
     /// Sideways bow of the way, as a share of its length, and the shake of each step.
     static let humanBow = 0.08...0.22
     static let humanShakePoints = 1.5
+    /// How far inside the display's edges the way and the miss stay.
+    public static let humanEdgePoints = 2.0
+    /// Most pause one human-like `type` takes in all: the brain waits 30 s for a line.
+    public static let humanTypeBudgetMs = 15_000
+
+    /// The pause range between keys for a text of `count` characters: the
+    /// usual one, narrowed so the pauses stay within `humanTypeBudgetMs`.
+    static func humanKeyRange(count: Int) -> ClosedRange<Int> {
+        guard count > 1 else { return humanKeyMs }
+        let hi = min(humanKeyMs.upperBound, max(1, humanTypeBudgetMs / (count - 1)))
+        return min(humanKeyMs.lowerBound, hi)...hi
+    }
 
     public init(typePerKey: Bool = false, keyIntervalMs: Int = 30, pointerPath: Bool = false, pointerStepMs: Int = 15,
                 humanLike: Bool = false, seed: UInt64? = nil) {
@@ -197,7 +213,7 @@ public enum EventPlanner {
     /// slightly shaky line, eased in and out, a random pause after each step,
     /// at most `maxMoveMs` in all.
     static func humanPath(from a: (x: Double, y: Double), to b: (Double, Double), kind: OSEvent.Kind, button: MouseButton = .left,
-                          flags: UInt64, rng: inout InputRandom) -> [OSEvent] {
+                          flags: UInt64, inside: DisplayGeometry, rng: inout InputRandom) -> [OSEvent] {
         let d = hypot(b.0 - a.x, b.1 - a.y)
         guard d >= 1 else { return [] }
         let most = InputOptions.maxMoveMs / InputOptions.humanStepMs.upperBound
@@ -213,11 +229,22 @@ public enum EventPlanner {
             t = t * t * (3 - 2 * t)
             let x = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * cx + t * t * b.0
             let y = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * cy + t * t * b.1
-            evs.append(OSEvent(kind, x: x + Double.random(in: -shake...shake, using: &rng),
-                               y: y + Double.random(in: -shake...shake, using: &rng), button: button, flags: flags))
+            let p = keepInside(x + Double.random(in: -shake...shake, using: &rng),
+                               y + Double.random(in: -shake...shake, using: &rng), inside)
+            evs.append(OSEvent(kind, x: p.x, y: p.y, button: button, flags: flags))
             evs.append(OSEvent(.sleep, ms: Int.random(in: InputOptions.humanStepMs, using: &rng)))
         }
         return evs
+    }
+
+    /// `(x, y)` moved `humanEdgePoints` inside the display, off its edges and
+    /// corners (the Dock, hot corners, the display next to it).
+    static func keepInside(_ x: Double, _ y: Double, _ d: DisplayGeometry) -> (x: Double, y: Double) {
+        let e = InputOptions.humanEdgePoints
+        func clamp(_ v: Double, _ lo: Double, _ size: Double) -> Double {
+            size > 2 * e ? min(max(v, lo + e), lo + size - e) : lo + size / 2
+        }
+        return (clamp(x, d.x, d.widthPt), clamp(y, d.y, d.heightPt))
     }
 
     /// Translate one command into OS events. Mutates `held` for hold/release.
@@ -231,13 +258,19 @@ public enum EventPlanner {
             let p = m.toGlobal(Double(x), Double(y))
             return (p.x, p.y)
         }
+        func display() throws -> DisplayGeometry {
+            guard let m = mapping else { throw PlanError.noMapping }
+            return m.display
+        }
         let from = options.walksPointer ? pointer : nil
         var rng = InputRandom(seed: options.seed)
-        /// The way from `a` to `b`: human-like when that option is on, else straight.
+        /// The way from `a` to `b`: human-like when that option is on, else
+        /// straight. A stroke with a button down stays straight: it is the action.
         func way(_ a: (x: Double, y: Double), _ b: (Double, Double), _ kind: OSEvent.Kind, _ button: MouseButton = .left) -> [OSEvent] {
-            options.humanLike
-                ? humanPath(from: a, to: b, kind: kind, button: button, flags: f, rng: &rng)
-                : path(from: a, to: b, kind: kind, button: button, flags: f, options: options)
+            if options.humanLike, kind == .mouseMove, let d = mapping?.display {
+                return humanPath(from: a, to: b, kind: kind, button: button, flags: f, inside: d, rng: &rng)
+            }
+            return path(from: a, to: b, kind: kind, button: button, flags: f, options: options)
         }
         switch cmd {
         case .move(let x, let y):
@@ -257,7 +290,8 @@ public enum EventPlanner {
                     // A little off the point first, then onto it: the press is on the point.
                     let angle = Double.random(in: 0..<(2 * .pi), using: &rng)
                     let r = Double.random(in: InputOptions.humanMissPoints, using: &rng)
-                    to = (gx + r * cos(angle), gy + r * sin(angle))
+                    let miss = keepInside(gx + r * cos(angle), gy + r * sin(angle), try display())
+                    to = (miss.x, miss.y)
                     evs = way(start, to, .mouseMove)
                     evs.append(OSEvent(.mouseMove, x: to.0, y: to.1, flags: f))
                     evs.append(OSEvent(.sleep, ms: Int.random(in: InputOptions.humanCorrectMs, using: &rng)))
@@ -303,9 +337,10 @@ public enum EventPlanner {
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
         case .type(let text) where options.typesPerKey(text):
             var evs: [OSEvent] = []
+            let human = InputOptions.humanKeyRange(count: text.count)
             for ch in text {
                 if !evs.isEmpty {
-                    let ms = options.humanLike ? Int.random(in: InputOptions.humanKeyMs, using: &rng) : options.keyInterval
+                    let ms = options.humanLike ? Int.random(in: human, using: &rng) : options.keyInterval
                     evs.append(OSEvent(.sleep, ms: ms))
                 }
                 evs.append(OSEvent(.unicode, flags: f, text: String(ch)))

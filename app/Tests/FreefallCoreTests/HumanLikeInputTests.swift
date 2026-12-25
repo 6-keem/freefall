@@ -89,4 +89,42 @@ import Testing
         #expect(down.x == 100.5 && down.y == 100.5 && up.x == 600.5 && up.y == 400.5)
         #expect(evs.suffix(3).map(\.kind) == [.mouseDrag, .sleep, .mouseUp])
     }
+
+    @Test func aStrokeWithAButtonDownStaysStraight() {
+        let evs = plan(.drag(x1: 100, y1: 100, x2: 600, y2: 100), human(4))
+        let down = evs.firstIndex { $0.kind == .mouseDown }!
+        // Every point of the stroke is on the line from the press to the drop.
+        #expect(evs[down...].filter { $0.kind == .mouseDrag }.allSatisfy { $0.y == 100.5 })
+        var held = HeldState()
+        _ = try! EventPlanner.plan(.holdMouse(button: .left), mapping: m, held: &held, options: human(4), pointer: (0.5, 0.5))
+        let moved = try! EventPlanner.plan(.move(x: 800, y: 0), mapping: m, held: &held, options: human(4), pointer: (0.5, 0.5))
+        #expect(moved.filter { $0.kind == .mouseDrag }.allSatisfy { $0.y == 0.5 })
+    }
+
+    @Test func theWayAndTheMissStayInsideTheDisplay() {
+        let e = InputOptions.humanEdgePoints
+        for seed in UInt64(0)..<100 {
+            // From one corner to near another, and a click on the very edge.
+            for (cmd, from) in [(Command.move(x: 1999, y: 0), (0.5, 1999.5)), (.click(x: 1999, y: 1999, button: .left, count: 1), (1000.5, 1999.5))] {
+                let evs = plan(cmd, human(seed), pointer: from)
+                let last = evs.lastIndex { $0.kind == .mouseMove }!
+                for ev in evs[..<last] where ev.kind == .mouseMove {
+                    #expect(ev.x! >= e && ev.x! <= 2000 - e && ev.y! >= e && ev.y! <= 2000 - e, "seed \(seed) \(ev.describe)")
+                }
+            }
+        }
+    }
+
+    @Test func aLongTextPausesAtMostTheBudget() {
+        for count in [2, 50, 107, 108, 500, 2000] {
+            let text = String(repeating: "a", count: count)
+            let sleeps = plan(.type(text: text), human(9)).filter { $0.kind == .sleep }.map(\.ms)
+            #expect(sleeps.count == count - 1)
+            #expect(sleeps.reduce(0, +) <= InputOptions.humanTypeBudgetMs, "\(count)")
+            #expect(sleeps.allSatisfy { $0 >= 1 && $0 <= InputOptions.humanKeyMs.upperBound })
+        }
+        // A short text keeps the whole range.
+        #expect(InputOptions.humanKeyRange(count: 20) == InputOptions.humanKeyMs)
+    }
 }
+
