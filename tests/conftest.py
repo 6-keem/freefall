@@ -9,6 +9,7 @@ and Linux: help wanted) on the public repo. Fix the cause, then delete the line.
 from __future__ import annotations
 
 import sys
+import uuid
 
 import pytest
 
@@ -18,6 +19,13 @@ from hang_guard import pytest_configure, pytest_enter_pdb, pytest_runtest_protoc
 # A test that runs over 2 minutes (or its timeout_s mark) stops the run with
 # every thread's traceback (tests/hang_guard.py).
 __all__ = ["pytest_configure", "pytest_enter_pdb", "pytest_runtest_protocol", "pytest_unconfigure"]
+
+
+@pytest.fixture(autouse=True)
+def _sends_dir(monkeypatch, tmp_path_factory):
+    """Records of open sends (open_sends.py) never go to the real data folder."""
+    monkeypatch.setenv("FREEFALL_SENDS_DIR", str(tmp_path_factory.getbasetemp() / f"sends-{uuid.uuid4().hex}"))
+
 
 # Windows: asyncio's loopback TCP pairs close with a reset, so thousands of
 # event loops cannot use up the loopback ports (tests/loopback_pairs.py).

@@ -33,6 +33,24 @@ shows you the screen.
    `failed`, or `unknown` (it may have happened: check before repeating it).
    `code` says why.
 
+`open_actions` in a finished status lists the kinds of actions (`send`,
+`submit`, `return`, `open`) that went out in a step with no known result, in
+this step or an earlier one. `code` is then often `not_acknowledged` or
+`may_have_sent`: the app or the step stopped before the answer came, or this
+step was about to do it again and was not let. It is yours to sort out first:
+
+1. Run a check step that only looks: open the sent list, the conversation or
+   the order page, and scroll. Such steps are not held up. When the screen
+   shows that it happened, `open_actions` is gone: go on with what is left.
+2. After an app restart, `freefall_task_status` still answers for the old id.
+   Then run the step again in exactly the same words: it starts with that look.
+3. Still open: tell the user what may have happened. Only when they want it
+   done again, run the step again. The first try ends as `may_have_sent`
+   without a question; the next one asks them on their computer
+   (`waiting_for_person`). Your word, a step in other words or
+   `freefall_answer` does not lift this, and neither does a requirement that
+   is `met`: go by `open_actions`.
+
 `text` often says it was withheld: the screen could not be read in full. That
 is normal. Go by `final_state` and `code`, and do not ask for it another way.
 
@@ -62,7 +80,8 @@ per kind, until the executor acts again. It does not allow sending. Never have t
 which one matches.
 
 At most 2 retries per step, then tell the user. Never repeat a step that may
-have sent, paid, ordered or deleted something.
+have sent, paid, ordered or deleted something, except as described for
+`open_actions`.
 
 ## Never
 

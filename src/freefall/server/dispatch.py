@@ -288,6 +288,8 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+        # Called right before a line goes out (SendGuard.before_send): an error means it must not.
+        self.before_send = lambda cmd: None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -349,6 +351,8 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if why := self.before_send(cmd):
+            return ExecResult(cmd, error=why)
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if reply is None:
@@ -545,6 +549,8 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+            self.executor.before_send = self.send_guard.before_send
+            self.send_guard.in_brain = False
 
     def _may_have_sent(self, cmd, error):
         """A line the Windows app refused for another window in front, after
@@ -875,6 +881,7 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"
+        self.send_guard.request = "\n".join(lines)
         self._step_start_t = self.clock.now()  # a `wait` in this batch counts from its own lines
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.

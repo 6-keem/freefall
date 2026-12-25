@@ -61,6 +61,17 @@ _SCREEN_ONLY = (
 _TYPED = "\nThe executor typed this itself: it shows what the field holds, not that anything else happened."
 
 
+def judge(b) -> tuple[Any, float | None]:
+    """(checker, its time limit) for a question the offline checker cannot
+    answer, as it says 0.5 to everything: the run's own model, asked anew.
+    (None, None): the brain's checker as it is."""
+    if b.decider is not None and not isinstance(getattr(b.decider, "inner", b.decider), LocalDecider):
+        return None, None
+    from .decide.structured import StructuredDecider
+
+    return StructuredDecider(b.provider), JUDGE_TIMEOUT_S
+
+
 def parse(given: Any) -> list[str] | None:
     """The supervisor's list as one-line texts, [] for none, None when invalid."""
     if given is None:
@@ -321,11 +332,7 @@ class Requirements:
 
     async def _ask(self, b, asks: str, texts: dict[int, str], frame=None) -> dict[int, float | None]:
         """One call for all of `texts`: number -> probability."""
-        decider, timeout = b.decider, None
-        if decider is None or isinstance(decider, LocalDecider):  # it answers 0.5 to everything
-            from .decide.structured import StructuredDecider
-
-            decider, timeout = StructuredDecider(b.provider), JUDGE_TIMEOUT_S
+        decider, timeout = judge(b)
         questions = [Question(f"requirement_{n}", "predicate", f"{asks.format(n=n)} {_SCREEN_ONLY}") for n in texts]
         text = b._labelled("\n\n".join(texts.values()))
         answers = await b._decide(

@@ -46,6 +46,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..evidence import receipts_dir, task_receipts_dir
 from ..known_values import parse as known_values_parse
+from ..open_sends import CODE, OpenSends, sends_dir
 from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..privacy_route import make_router
 from ..safety import egress, local_keys
@@ -1171,6 +1172,27 @@ class Session:
             origin="user" if t.id in self.user_tasks else "model",
         )
 
+    @property
+    def open_sends(self):
+        """Sends whose result is not known (open_sends.py), of any brain that used this data folder."""
+        data_dir = getattr(self.cfg, "data_dir", "")
+        return OpenSends(sends_dir(data_dir), getattr(self.cfg, "evidence_retention_days", 7.0)) if data_dir else None
+
+    def lost_sends(self, id, supervised=False):
+        """The open sends of task `id`, for a task that has no outcome: the
+        brain stopped, or was restarted, before the result of one came."""
+        try:
+            found = self.open_sends.of_task(f"task-{id}") if self.open_sends else []
+        except OSError:
+            return []
+        return [r for r in found if r.supervised or not supervised]
+
+    LOST_SEND = dict(
+        final_state="unknown",
+        code=CODE,
+        reason="stopped after a send, submit or open went out: it may have happened. Check before repeating it.",
+    )
+
     def record_outcome(self, t, b, result):
         """The verified state (evidence.py) of a finished run, for MCP
         freefall_task_status. A run the model called done that did not
@@ -1213,7 +1235,8 @@ class Session:
         not read the task as done. "completed", "stopped", and None while it
         is active or queued. state, notes and task_id are unchanged."""
         d = self.describe(t)
-        d.update(self.outcomes.get(t.id) or {})  # final_state, reason, receipt once a run ended
+        ended = d["state"] in ("done", "stopped")
+        d.update(self.outcomes.get(t.id) or (self.LOST_SEND if ended and self.lost_sends(t.id) else {}))
         if d["state"] == "stopped":
             d["outcome"] = "stopped"
         elif d["state"] == "done":
@@ -1340,6 +1363,7 @@ class Session:
                 else "",
                 # A folder the MCP client named is its own: nothing in it is pruned.
                 evidence_retention_days=0 if task_receipts_dir else getattr(cfg, "evidence_retention_days", 7.0),
+                open_sends=self.open_sends,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
@@ -1836,6 +1860,7 @@ class Session:
                             # What the routine sent still counts: the planner
                             # asks before sending again (public #95).
                             b.carry_sends(replayed)
+                            b.cfg.receipt_id = replayed.cfg.receipt_id
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
@@ -1978,6 +2003,7 @@ class Session:
             async with self.user_wait.limit(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel(), local_only=local_only)
+                b.cfg.receipt_id = f"task-{t.id}"
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
@@ -2517,6 +2543,8 @@ class Session:
                 return [self.describe_mcp(t) for t in self.tasks.list()]
             case "task_status":
                 t = self.tasks.get(args["id"])
+                if t is None and self.lost_sends(args["id"]):  # started before a restart
+                    return dict(task_id=args["id"], title="", state="unknown", notes=[], outcome=None, **self.LOST_SEND)
                 if t is None:
                     # Ids are unique per brain, and each brain process starts
                     # in its own block, so this is an id from an earlier app
