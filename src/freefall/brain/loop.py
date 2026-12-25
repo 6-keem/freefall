@@ -949,7 +949,11 @@ class Brain:
         self._ui_kinds: tuple[str, ...] = ()  # the kinds of UI on this turn's screen (ui_rules.py)
         self._human_check: str | None = None  # a check for a person on this turn's screen (human_check.py)
         self._human_refused = False  # a line was refused for one
-        self._limit_waited = False  # a wait ran on a "too many requests" page since the last try there
+        # A "too many requests" page (human_check.py, issue #97): seconds waited
+        # on it since it came up or since the last try there, and the tries.
+        self._limit_waited_s = 0.0
+        self._limit_tries = 0
+        self._limit_gave_up = False  # MAX_TRIES were not enough: the run stops
         self._shown = None  # the element table as this turn's planner read it (_for_models)
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`), and whether the router
@@ -2725,7 +2729,10 @@ class Brain:
             self._restore_gate(held, typed_state)
             res = ExecResult(cmd, error=refocus_error)
         elif cmd.verb == "wait":
+            started = self.clock.now()
             res = await self._wait_line(cmd, frame, verdict)
+            if self._limit_page():
+                self._limit_waited_s += self.clock.now() - started  # the time it took, not the time written
         else:
             await self._hold_for_start(cmd)
             if self._stopping():
@@ -2914,14 +2921,26 @@ class Brain:
         """Why `cmd` must not run, while the newest screen has a check for a
         person on it (human_check.py); "" otherwise."""
         newest = getattr(self.elements, "latest", None) if self.elements else None
-        kind = human_check.find(newest if newest is not None else self.table)
-        why = human_check.refusal(cmd, kind, self._limit_waited)
-        if kind == "limit" and cmd.verb == "wait":
-            self._limit_waited = True
-        elif kind == "limit" and human_check.refusal(cmd, kind):
-            self._limit_waited = False  # this was the try: the next one waits again
+        table = newest if newest is not None else self.table
+        kind = human_check.find(table)
+        if kind != "limit":
+            self._limit_waited_s = 0.0  # the next such page is waited on from its start
+            why = human_check.refusal(cmd, kind)
+        elif not human_check.refusal(cmd, kind):
+            why = ""  # a line that changes nothing there
+        elif self._limit_tries >= human_check.MAX_TRIES:
+            why, self._limit_gave_up = human_check.GAVE_UP_LINE.format(line=cmd.as_written), True
+        elif self._limit_waited_s >= (need := human_check.named_wait(table)):
+            why, self._limit_waited_s = "", 0.0  # this is the try: the next one waits again
+            self._limit_tries += 1
+        else:
+            why = human_check.refusal(cmd, kind, need=need)
         self._human_refused = self._human_refused or bool(why and kind != "browser")
         return why
+
+    def _limit_page(self) -> bool:
+        newest = getattr(self.elements, "latest", None) if self.elements else None
+        return human_check.find(newest if newest is not None else self.table) == "limit"
 
     def _ask_for_human_check(self, result: RunResult) -> None:
         """A line was refused for a check for a person that is still on the
@@ -5048,6 +5067,10 @@ class Brain:
                 await self._reqs.judge(self)
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self._limit_gave_up:  # "too many requests" after every try (issue #97)
+                result.status, result.summary = "asked", human_check.GAVE_UP
+                self._log("asked", turn=turn, said=human_check.GAVE_UP)
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
