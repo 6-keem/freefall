@@ -872,6 +872,7 @@ class Brain:
         # Privacy routing (privacy_route.py): gate 1 picks the planner per
         # turn; gate 2 masks whatever goes to the usual (hosted) models.
         self.router = router
+        self._routed_frame: Frame | None = None  # the last frame gate 1 chose a route for
         if router is not None:
             from ..privacy_route import LabellingDecider, MaskingDecider, MaskingProvider, Route
             from ..screen_redact import ScreenRedactor
@@ -1135,7 +1136,7 @@ class Brain:
 
     async def _decide(self, questions, *, text: str, images=(), decider=None, timeout=None) -> list | None:
         self._decide_blip = None
-        decider = decider or self.decider
+        decider = decider or await self._checker_for(images)
         if decider is None:
             return None
         t0 = time.perf_counter()
@@ -1181,11 +1182,26 @@ class Brain:
             res.events = [replace(e, text="[private value]") if e.kind == "unicode" else e for e in res.events]
         return res
 
+    async def _checker_for(self, images) -> Any:
+        """The checker for a question about `images`. With privacy routing, a
+        frame no turn was routed on yet passes gate 1 here first, or a new
+        screen would reach the last turn's checker, which may be a hosted one.
+        Without a table read for that very frame it stays on this computer."""
+        frame = images[-1] if images else None
+        if self.router is None or frame is None or self.router.last == "local" or frame is self._routed_frame:
+            return self.decider
+        table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        if table is not None and table.frame_seq < frame.seq:
+            table = None
+        private = (await self.router.detect(table, frame)).private
+        return (self.router.local if private else self.cloud).decider
+
     async def _route(self, turn: int, frame: Frame) -> None:
         """Gate 1: this turn's planner and decider. Logged without values."""
         d = await self.router.detect(self.table, frame)
         route = self.router.local if d.private else self.cloud
         self.provider, self.decider = route.provider, route.decider
+        self._routed_frame = frame
         if hasattr(self.gate, "decider"):
             self.gate.decider = route.decider
         self.space = coordinate_space(route.provider, self.cfg.coordinate_space)
