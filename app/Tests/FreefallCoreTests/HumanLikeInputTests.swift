@@ -27,7 +27,8 @@ import Testing
         #expect(evs.filter { $0.kind == .unicode }.allSatisfy { $0.text?.count == 1 })
         let sleeps = evs.filter { $0.kind == .sleep }.map(\.ms)
         #expect(sleeps.count == text.count - 1)
-        #expect(sleeps.allSatisfy { InputOptions.humanKeyMs.contains($0) })
+        // The default pace, 85 ms: 42 to 127 ms at random, about a person's.
+        #expect(sleeps.allSatisfy { (42...127).contains($0) })
         #expect(Set(sleeps).count > 3)
         // Text that needs an input method keeps the usual way, as with typePerKey.
         #expect(plan(.type(text: "안녕"), human(3)).map(\.describe) == ["unicode(\"안녕\")"])
@@ -77,7 +78,8 @@ import Testing
         let all = InputOptions(typePerKey: true, keyIntervalMs: 200, pointerPath: true, humanLike: true, seed: 5)
         let typed = plan(.type(text: "abc"), all)
         #expect(typed.filter { $0.kind == .unicode }.count == 3)
-        #expect(typed.filter { $0.kind == .sleep }.allSatisfy { InputOptions.humanKeyMs.contains($0.ms) })
+        // Its own pace (85 ms), not the one-key-at-a-time 200 ms.
+        #expect(typed.filter { $0.kind == .sleep }.allSatisfy { (42...127).contains($0.ms) })
         let moved = plan(.move(x: 800, y: 600), all)
         #expect(moved.filter { $0.kind == .mouseMove }.count == plan(.move(x: 800, y: 600), human(5)).filter { $0.kind == .mouseMove }.count)
     }
@@ -115,16 +117,39 @@ import Testing
         }
     }
 
+    /// Issue #103: the speed is set, the pace varies around it.
+    @Test func thePaceVariesAroundTheSetSpeed() {
+        // 40 characters: within the time limit even at 200 ms (39 x 300 ms).
+        let text = String(repeating: "a", count: 40)
+        for interval in [30, 85, 100, 200] {
+            let o = InputOptions(keyIntervalMs: 10, humanLike: true, humanKeyIntervalMs: interval, seed: 2)
+            let sleeps = plan(.type(text: text), o).filter { $0.kind == .sleep }.map(\.ms)
+            let lo = Int(Double(interval) * InputOptions.humanKeyShare.lowerBound)
+            let hi = Int(Double(interval) * InputOptions.humanKeyShare.upperBound)
+            #expect(sleeps.allSatisfy { (lo...hi).contains($0) }, "\(interval)")
+            #expect(Set(sleeps).count > 3, "\(interval)")
+            // Slower set, slower typed: the average follows the setting.
+            let mean = Double(sleeps.reduce(0, +)) / Double(sleeps.count)
+            #expect(abs(mean - Double(interval)) < Double(interval) * 0.25, "\(interval)")
+        }
+    }
+
     @Test func aLongTextPausesAtMostTheBudget() {
-        for count in [2, 50, 107, 108, 500, 2000] {
-            let text = String(repeating: "a", count: count)
-            let sleeps = plan(.type(text: text), human(9)).filter { $0.kind == .sleep }.map(\.ms)
-            #expect(sleeps.count == count - 1)
-            #expect(sleeps.reduce(0, +) <= InputOptions.humanTypeBudgetMs, "\(count)")
-            #expect(sleeps.allSatisfy { $0 >= 1 && $0 <= InputOptions.humanKeyMs.upperBound })
+        for interval in [30, 85, 200] {
+            for count in [2, 50, 76, 108, 500, 2000] {
+                let text = String(repeating: "a", count: count)
+                let o = InputOptions(humanLike: true, humanKeyIntervalMs: interval, seed: 9)
+                let sleeps = plan(.type(text: text), o).filter { $0.kind == .sleep }.map(\.ms)
+                #expect(sleeps.count == count - 1)
+                #expect(sleeps.reduce(0, +) <= InputOptions.typeBudgetMs, "\(interval) \(count)")
+                #expect(sleeps.allSatisfy { $0 >= 1 && $0 <= interval * 3 / 2 })
+            }
         }
         // A short text keeps the whole range.
-        #expect(InputOptions.humanKeyRange(count: 20) == InputOptions.humanKeyMs)
+        #expect(InputOptions(humanLike: true, humanKeyIntervalMs: 100).keyPauses(count: 20) == 50...150)
+        // The pace stays in its range.
+        #expect(InputOptions(humanLike: true, humanKeyIntervalMs: 1).keyPauses(count: 2) == 15...45)
+        #expect(InputOptions(humanLike: true, humanKeyIntervalMs: 9999).keyPauses(count: 2) == 100...300)
     }
 }
 

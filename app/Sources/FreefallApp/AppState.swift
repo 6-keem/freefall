@@ -299,9 +299,13 @@ final class AppState: ObservableObject {
     @Published var pointerStepMs: Int { didSet { inputOptionsChanged(oldValue != pointerStepMs, "pointerStepMs", pointerStepMs) } }
     /// Issue #69: human-like input in Drive. Off by default.
     @Published var humanLike: Bool { didSet { inputOptionsChanged(oldValue != humanLike, "humanLike", humanLike) } }
+    /// Issue #103: the human-like typing pace, the centre of its random pauses.
+    @Published var humanKeyIntervalMs: Int {
+        didSet { inputOptionsChanged(oldValue != humanKeyIntervalMs, "humanKeyIntervalMs", humanKeyIntervalMs) }
+    }
     var inputOptions: InputOptions {
         InputOptions(typePerKey: typePerKey, keyIntervalMs: keyIntervalMs, pointerPath: pointerPath, pointerStepMs: pointerStepMs,
-                     humanLike: humanLike)
+                     humanLike: humanLike, humanKeyIntervalMs: humanKeyIntervalMs)
     }
     private func inputOptionsChanged(_ changed: Bool, _ key: String, _ value: Any) {
         defaults.set(value, forKey: key)
@@ -586,6 +590,7 @@ final class AppState: ObservableObject {
         pointerPath = d.bool(forKey: "pointerPath")  // off unless turned on
         pointerStepMs = d.object(forKey: "pointerStepMs") as? Int ?? InputOptions().pointerStepMs
         humanLike = d.bool(forKey: "humanLike")  // off unless turned on
+        humanKeyIntervalMs = d.object(forKey: "humanKeyIntervalMs") as? Int ?? InputOptions().humanKeyIntervalMs
         // Only the app's own store reads and writes the task history file: a
         // test's AppState never touches the user's history (public #1445).
         persistsHistory = store === AppState.store

@@ -80,14 +80,18 @@ public struct HeldState: Equatable, Sendable {
 /// * `typePerKey`: `type` sends one character per event, `keyIntervalMs`
 ///   apart, for pages that act on each key (suggestion lists, fields that
 ///   check each character). Text with a character that needs an input method
-///   (Korean, Japanese, Chinese) is typed the usual way.
+///   (Korean, Japanese, Chinese) is typed the usual way. One `type` pauses
+///   `typeBudgetMs` at most in all (issue #103): past it the pauses get
+///   shorter, so a long text is still acknowledged within the brain's wait.
 /// * `pointerPath`: in Drive, before a press, drag or hover the pointer goes
 ///   to the point in a straight line, one step every `pointerStepMs`, at
 ///   most `maxMoveMs` per move, for menus that open while the pointer passes
 ///   over them.
 /// * `humanLike` (issue #69): in Drive, input goes the way a person's does.
-///   `type` goes one character at a time, `humanKeyMs` apart at random
-///   (instead of `keyIntervalMs`); text that needs an input method still goes
+///   `type` goes one character at a time, each pause at random between
+///   `humanKeyShare` of `humanKeyIntervalMs` (issue #103: the pace is set,
+///   it varies around it; its own setting, since `keyIntervalMs`' 30 ms is
+///   faster than a person types); text that needs an input method still goes
 ///   the usual way. Before a press, drag or hover the pointer goes along a
 ///   curved, slightly shaky way, `humanStepMs` a step at random, at most
 ///   `maxMoveMs` per move (instead of the straight way). Before a click it
@@ -96,8 +100,7 @@ public struct HeldState: Equatable, Sendable {
 ///   other two where it applies, so nothing is split or walked twice. A
 ///   drag's own stroke stays straight (the line is the action there), the
 ///   way and the miss stay `humanEdgePoints` inside the display, and one
-///   `type` pauses `humanTypeBudgetMs` at most in all, so a long text is
-///   still acknowledged within the brain's wait.
+///   `type` keeps to `typeBudgetMs` as above.
 ///   `seed` makes it repeatable (tests); nil draws a new one per command.
 public struct InputOptions: Equatable, Sendable {
     public var typePerKey = false
@@ -105,6 +108,7 @@ public struct InputOptions: Equatable, Sendable {
     public var pointerPath = false
     public var pointerStepMs = 15
     public var humanLike = false
+    public var humanKeyIntervalMs = 85
     public var seed: UInt64?
 
     public static let keyIntervalRange = 10...200
@@ -112,7 +116,9 @@ public struct InputOptions: Equatable, Sendable {
     public static let maxMoveMs = 300
     /// Points per step before the step count is capped by `maxMoveMs`.
     public static let pathStepPoints = 20.0
-    public static let humanKeyMs = 30...140
+    /// The human-like pace: its range, and each pause as a share of it.
+    public static let humanKeyIntervalRange = 30...200
+    public static let humanKeyShare = 0.5...1.5
     public static let humanStepMs = 6...14
     public static let humanMissPoints = 2.0...5.0
     public static let humanCorrectMs = 40...120
@@ -123,24 +129,35 @@ public struct InputOptions: Equatable, Sendable {
     static let humanShakePoints = 1.5
     /// How far inside the display's edges the way and the miss stay.
     public static let humanEdgePoints = 2.0
-    /// Most pause one human-like `type` takes in all: the brain waits 30 s for a line.
-    public static let humanTypeBudgetMs = 15_000
+    /// Most pause one `type` takes in all, one key at a time or human-like:
+    /// the brain waits 30 s for a line.
+    public static let typeBudgetMs = 15_000
 
     /// The pause range between keys for a text of `count` characters: the
-    /// usual one, narrowed so the pauses stay within `humanTypeBudgetMs`.
-    static func humanKeyRange(count: Int) -> ClosedRange<Int> {
-        guard count > 1 else { return humanKeyMs }
-        let hi = min(humanKeyMs.upperBound, max(1, humanTypeBudgetMs / (count - 1)))
-        return min(humanKeyMs.lowerBound, hi)...hi
+    /// set interval (human-like: `humanKeyShare` of its own pace), scaled down so the
+    /// pauses stay within `typeBudgetMs`. Never below 1 ms; the parser's
+    /// 2,000-character limit keeps that within the budget.
+    func keyPauses(count: Int) -> ClosedRange<Int> {
+        let base = Double(humanLike ? humanKeyInterval : keyInterval)
+        var lo = humanLike ? base * Self.humanKeyShare.lowerBound : base
+        var hi = humanLike ? base * Self.humanKeyShare.upperBound : base
+        if count > 1, hi * Double(count - 1) > Double(Self.typeBudgetMs) {
+            let k = Double(Self.typeBudgetMs) / (hi * Double(count - 1))
+            lo *= k
+            hi *= k
+        }
+        let h = max(1, Int(hi.rounded(.down)))
+        return min(max(1, Int(lo.rounded(.down))), h)...h
     }
 
     public init(typePerKey: Bool = false, keyIntervalMs: Int = 30, pointerPath: Bool = false, pointerStepMs: Int = 15,
-                humanLike: Bool = false, seed: UInt64? = nil) {
+                humanLike: Bool = false, humanKeyIntervalMs: Int = 85, seed: UInt64? = nil) {
         self.typePerKey = typePerKey
         self.keyIntervalMs = keyIntervalMs
         self.pointerPath = pointerPath
         self.pointerStepMs = pointerStepMs
         self.humanLike = humanLike
+        self.humanKeyIntervalMs = humanKeyIntervalMs
         self.seed = seed
     }
 
@@ -148,6 +165,9 @@ public struct InputOptions: Equatable, Sendable {
     public var walksPointer: Bool { pointerPath || humanLike }
 
     var keyInterval: Int { min(max(keyIntervalMs, Self.keyIntervalRange.lowerBound), Self.keyIntervalRange.upperBound) }
+    var humanKeyInterval: Int {
+        min(max(humanKeyIntervalMs, Self.humanKeyIntervalRange.lowerBound), Self.humanKeyIntervalRange.upperBound)
+    }
     var pointerStep: Int { min(max(pointerStepMs, Self.pointerStepRange.lowerBound), Self.pointerStepRange.upperBound) }
     /// Most steps one move may take.
     var maxSteps: Int { Self.maxMoveMs / pointerStep }
@@ -337,11 +357,10 @@ public enum EventPlanner {
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
         case .type(let text) where options.typesPerKey(text):
             var evs: [OSEvent] = []
-            let human = InputOptions.humanKeyRange(count: text.count)
+            let pauses = options.keyPauses(count: text.count)
             for ch in text {
                 if !evs.isEmpty {
-                    let ms = options.humanLike ? Int.random(in: human, using: &rng) : options.keyInterval
-                    evs.append(OSEvent(.sleep, ms: ms))
+                    evs.append(OSEvent(.sleep, ms: pauses.count == 1 ? pauses.lowerBound : Int.random(in: pauses, using: &rng)))
                 }
                 evs.append(OSEvent(.unicode, flags: f, text: String(ch)))
             }
