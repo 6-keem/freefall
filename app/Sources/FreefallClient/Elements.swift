@@ -112,7 +112,8 @@ public enum ElementReader {
     /// them to global points, and drop any box intersecting a secure field.
     public static func textEntries(_ found: [RecognizedText], mapping m: Mapping, pid: pid_t, secureRects: [CGRect],
                                    windowOwner: ((CGPoint) -> pid_t?)? = nil,
-                                   limit: Int = TextRecognition.maxRows) -> [ElementEntry<ElementTarget>] {
+                                   limit: Int = TextRecognition.maxRows,
+                                   nameLimit: Int = ElementContext.nameLimit) -> [ElementEntry<ElementTarget>] {
         var out: [ElementEntry<ElementTarget>] = []
         for row in TextRecognition.rows(found, width: m.shotW, height: m.shotH, limit: limit) {
             let x0 = max(0, Int(row.rect.minX.rounded(.down)))
@@ -127,7 +128,7 @@ public enum ElementReader {
             // that app's, not the target app's. Freefall's own windows are
             // skipped by WindowOwnership; in Private mode the frame is the target.
             if let windowOwner, windowOwner(CGPoint(x: global.midX, y: global.midY)) != pid { continue }
-            let name = String(row.text.prefix(ElementContext.nameLimit))
+            let name = String(row.text.prefix(nameLimit))
             let info = AXElementInfo(role: "text", label: name, x: x0, y: y0, w: w, h: h, source: "text")
             let snap = ElementSnapshot(role: "text", name: name,
                                        frame: [Double(global.minX), Double(global.minY), Double(global.width), Double(global.height)],

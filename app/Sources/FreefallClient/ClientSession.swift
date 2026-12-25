@@ -905,6 +905,29 @@ public final class ClientSession {
         }
     }
 
+    /// `ax.read`: the whole text of the target app's windows. Only that app:
+    /// without a target, or before a frame, nothing is read.
+    func answerRead(_ q: AXRead) {
+        let target = config.targetApp
+        let bound = config.isPrivate ? capturer?.bound : nil
+        let mapping = latest
+        let jpeg = latestJPEG
+        let recognizer: TextRecognizing? = config.textRecognitionEnabled ? config.textRecognizer : nil
+        let owners: ((CGPoint) -> pid_t?)? = config.isPrivate ? nil : config.windowOwner
+        let neverTouch = config.neverTouchBundleIDs
+        let isPrivate = config.isPrivate
+        axWork.async { [weak self] in
+            let app = target == nil || (isPrivate && bound == nil) ? nil : AXSearch.app(target: target, bound: bound)
+            let read = ScreenText.read(of: app, mapping: mapping, jpeg: jpeg, recognizer: recognizer,
+                                       windowOwner: owners, neverTouchBundleIDs: neverTouch)
+            DispatchQueue.main.async {
+                self?.send(EventType.axText, AXText(queryID: q.query_id, frame: mapping.map { [$0.shotW, $0.shotH] } ?? [0, 0],
+                                                    texts: read.texts, truncated: read.truncated ? true : nil,
+                                                    blocked: read.blocked ? true : nil))
+            }
+        }
+    }
+
     var blankTimer: Timer?
 
     /// Gray frames shaped like the main display (no pixels from the screen).
@@ -962,6 +985,7 @@ public final class ClientSession {
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
+        latestJPEG = f.jpeg
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping, jpeg: f.jpeg)
     }
@@ -971,6 +995,7 @@ public final class ClientSession {
     /// A dialog that counts down sends a new table each second: enough of them
     /// that one a slow model answers is still here.
     var tables = ElementTableStore<ElementTarget>(capacity: 64)
+    var latestJPEG: Data?  // the frame `latest` maps, for text recognition on `ax.read`
     var lastTable: (id: String, entries: [ElementEntry<ElementTarget>], size: [Int], truncated: Bool)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping, jpeg: Data?)?
@@ -1234,6 +1259,8 @@ public final class ClientSession {
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
+        case EventType.axRead:
+            if let q = try? env.payload(AXRead.self) { answerRead(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
