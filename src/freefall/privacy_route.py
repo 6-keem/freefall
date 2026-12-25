@@ -37,6 +37,7 @@ gate 1 flags is never sent to them at all (live/agent.py).
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field, replace
 from io import BytesIO
@@ -185,6 +186,43 @@ class MaskingDecider(MaskingProvider):
 
     async def decide(self, questions, text: str = "", images=None, **kw):
         return await self.inner.decide(questions, text=text, images=self._mask(images), **kw)
+
+
+class LabellingDecider:
+    """A safety checker whose questions pass `text_for` first: they quote
+    element names, dialog text and earlier lines, which the gate itself needs
+    as they are."""
+
+    def __init__(self, inner: Any, text_for: Callable[[str], str]) -> None:
+        self.inner, self.text_for = inner, text_for
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    async def decide(self, questions, text: str = "", images=(), **kw):
+        if isinstance(state := kw.get("state"), dict):
+            kw["state"] = {k: self.text_for(v) if isinstance(v, str) else v for k, v in state.items()}
+        return await self.inner.decide(questions, text=self.text_for(text), images=images, **kw)
+
+
+# A line of numbers, element numbers and keys is kept; of any other the verb.
+_PLAIN_LINE = (
+    r"(?:click|double|drag|scroll|move|focus)(?: (?:[#\d.,x-]+|left|right|middle))*"
+    r"|(?:press|hold|release) [#\w+-]+(?: (?:left|right|middle))?"
+)
+_STATUS = r"\((ok|denied|error|refused|skipped|not drawn|sent)\b"
+_LOCAL_LINE = re.compile(rf"({_PLAIN_LINE}) {_STATUS}|([a-z]+)( #\d+)?\b.* {_STATUS}", re.A | re.S)
+LEFT_OUT = "(left out: it was about a private screen)"
+
+
+def local_line(line: str) -> str:
+    """A past line of a turn planned on this computer, as a hosted model may
+    read it: the action and a fixed word for how it ended. What it typed or
+    said, and why it was refused, can hold a name no pattern finds."""
+    m = _LOCAL_LINE.match(line)
+    if m is None:
+        return LEFT_OUT
+    return f"{m[1]} ({m[2]})" if m[1] else f"{m[3]}{m[4] or ''} ({m[5]})"
 
 
 @dataclass

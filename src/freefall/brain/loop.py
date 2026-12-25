@@ -47,7 +47,8 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
-from ..elements import PROMPT_VALUE_CHARS
+from ..decide.local import LocalDecider
+from ..elements import PROMPT_VALUE_CHARS, TEXT_KEYS
 from ..open_links import SCHEME
 from ..providers.base import (
     BLIP_WAIT_S,
@@ -60,6 +61,7 @@ from ..providers.base import (
 )
 from ..redact import error_text
 from .. import personal_fields
+from ..screen_redact import find as find_private
 from ..screen_redact import make as make_redactor
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -812,19 +814,27 @@ class Brain:
         # turn; gate 2 masks whatever goes to the usual (hosted) models.
         self.router = router
         if router is not None:
-            from ..privacy_route import MaskingDecider, MaskingProvider, Route
+            from ..privacy_route import LabellingDecider, MaskingDecider, MaskingProvider, Route
             from ..screen_redact import ScreenRedactor
 
             self.redactor = self.redactor or ScreenRedactor(self.cfg.known_values)
             self.cfg = replace(self.cfg, mask_personal_fields=True)
             table_for = lambda: self.table  # noqa: E731
+            offline = isinstance(decider, LocalDecider)  # part of the gate: it reads the real text
+            checker = decider if decider is None or offline else LabellingDecider(decider, self._for_hosted)
             self.cloud = Route(
                 "cloud",
                 MaskingProvider(provider, table_for, self.cfg.known_values),
-                MaskingDecider(decider, table_for, self.cfg.known_values) if decider is not None else None,
+                MaskingDecider(checker, table_for, self.cfg.known_values) if checker is not None else None,
             )
             self.provider, self.decider = self.cloud.provider, self.cloud.decider
             if hasattr(self.gate, "decider"):
+                self.gate.decider = self.decider
+        elif self.redactor is not None and decider is not None and not isinstance(decider, LocalDecider):
+            from ..privacy_route import LabellingDecider
+
+            self.decider = LabellingDecider(decider, self._labelled)
+            if getattr(self.gate, "decider", None) is decider:
                 self.gate.decider = self.decider
         self.print = printer or Printer(clock)
         self.cursor = cursor
@@ -836,6 +846,10 @@ class Brain:
         # `confirmed` lines on an element, with its name, for the planner only:
         # index -> (the line, planned on this computer by the router).
         self._confirmed_named: dict[int, tuple[str, bool]] = {}
+        self._safe_reasons: dict[str, str] = {}  # a refusal's words -> the same for models, logs and receipts
+        # Past lines and feedback of turns the router kept on this computer.
+        self._local_lines: set[str] = set()
+        self._local_checked = 0  # `confirmed` lines sorted into it so far
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
@@ -952,6 +966,8 @@ class Brain:
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
+            if self.redactor is not None:
+                fields = self._labelled_all(fields)
             self.telemetry.event(type_, **fields)
 
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
@@ -1172,6 +1188,10 @@ class Brain:
                 step.verify = "changed" if t.app_response_t is not None else "no_change"
             steps.append(step)
         self._take_after()
+        # Commands, refusals and errors can quote the screen.
+        private = self._labelled if self.redactor else ScreenRedactor(self.cfg.known_values).text
+        for step in steps:
+            step.command, step.reason = private(step.command), private(step.reason)
         out = evidence.outcome(
             result.status,
             result.summary,
@@ -1181,13 +1201,14 @@ class Brain:
             failed_model=result.failed_model,
             dry_run=self.cfg.dry_run,
         )
+        out.reason = private(out.reason)
         self.outcome = out
         self._log("outcome", state=out.state, reason=out.reason, status=result.status)
         if not self.cfg.receipts_dir:
             return
         r = evidence.Receipt(
             task_id=self.cfg.receipt_id or time.strftime("%Y%m%d-%H%M%S-") + f"{id(self) % 100000:05d}",
-            request=(self.redactor or ScreenRedactor(self.cfg.known_values)).text(task),
+            request=private(task),
             started=self._started_wall,
             finished=time.time(),
             state=out.state,
@@ -1287,7 +1308,83 @@ class Brain:
 
     def _labelled(self, text: str) -> str:
         """Accessibility text as a model may read it."""
-        return self.redactor.text(text) if self.redactor else text
+        if self.redactor is None:
+            return text
+        for reason, safe in self._safe_reasons.items():
+            text = text.replace(reason, safe)
+        return self.redactor.text(text)
+
+    def _note_refusal(self, cmd: Command, verdict: Verdict) -> Verdict:
+        """A refusal can name pieces of a private value on the screen ("the
+        screen shows 010, 1234"), which no pattern finds again."""
+        reason = verdict.reason
+        if self.redactor is None or verdict.action != "deny" or not reason:
+            return verdict
+        texts = [str(cmd.args.get("text") or "")]
+        for el in [*(self.table.elements.values() if self.table else ()), *self._focused()]:
+            own = [v for k in TEXT_KEYS if isinstance(v := el.get(k), str)]
+            texts += [*own, " ".join(own)]  # a cue can be in another text
+        pieces = {
+            piece.casefold()
+            for text in texts
+            for _, start, end in find_private(text, known=self.redactor.known)
+            for piece in re.findall(r"\w\w+", text[start:end])
+        }
+        safe = re.sub(
+            r"\w\w+", lambda m: "[private]" if m[0].casefold() in pieces else m[0], self.redactor.text(reason)
+        )
+        if safe != reason:
+            self._safe_reasons[reason] = safe
+        return verdict
+
+    def _labelled_all(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._labelled(value)
+        if isinstance(value, dict):
+            return {k: self._labelled_all(v) for k, v in value.items()}
+        return [self._labelled_all(v) for v in value] if isinstance(value, (list, tuple)) else value
+
+    def _sort_local_lines(self) -> None:
+        """Before a turn is routed: what the last one wrote belongs to its route."""
+        if self.router is not None and self.router.last == "local":
+            self._local_lines.update(self.confirmed[self._local_checked :], self.feedback)
+        self._local_checked = len(self.confirmed)
+
+    def _for_hosted(self, text: str) -> str:
+        """A question for a hosted decider: it can quote past lines (`Recent:`)."""
+        from ..privacy_route import local_line
+
+        for line in sorted(self._local_lines, key=len, reverse=True):
+            text = text.replace(line, local_line(line))
+        return self._labelled(text)
+
+    def _past_view(self, past: list[str]) -> dict[str, Any]:
+        """`past` lines, feedback, notes and tasks as this turn's planner may
+        read them: private values as labels, and for a hosted planner nothing
+        a turn kept on this computer wrote or was told in words."""
+        from ..privacy_route import LEFT_OUT, local_line
+
+        a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        notes = self.tasks.notes(a.id) if a and a.status != "done" else []  # notes(None) includes every task
+        feedback, summary = self.feedback, self.tasks.summary()
+        if self.router is not None and self.router.last != "local":
+            past = [local_line(line) if line in self._local_lines else line for line in past]
+            feedback = [LEFT_OUT if line in self._local_lines else line for line in feedback]
+            notes = [LEFT_OUT if note in self.tasks.from_local else note for note in notes]
+            for title in sorted(self.tasks.from_local, key=len, reverse=True):
+                summary = summary.replace(f"] {title}", f"] {LEFT_OUT}")
+        return dict(
+            confirmed=self._labelled_all(past),
+            feedback=self._labelled_all(feedback),
+            notes=self._labelled_all(notes),
+            tasks_summary=self._labelled(summary),
+        )
+
+    def closing_text(self, text: str, result: RunResult) -> str:
+        """How a run ended, for later tasks, whose planner may be a hosted one."""
+        if self.router is not None and (self.router.last == "local" or not result.summary):
+            return f"ended as {result.status} on a private screen"
+        return self._labelled(text)
 
     # --------------------------------------------------------------- grounding
     async def ground_target(self, utterance: str, frame: Frame) -> None:
@@ -1907,14 +2004,14 @@ class Brain:
         open they are the answer, not a takeover (`interrupt`)."""
         confirm = self.gate.confirm
         if confirm is None or self.cfg.app_client:
-            return await self.gate.finalize(cmd, assessed)
+            return self._note_refusal(cmd, await self.gate.finalize(cmd, assessed))
 
         async def answered(c: Command, v: Verdict) -> bool:
             return await self._ask_terminal(confirm, c, v)
 
         self.gate.confirm = answered
         try:
-            return await self.gate.finalize(cmd, assessed)
+            return self._note_refusal(cmd, await self.gate.finalize(cmd, assessed))
         finally:
             self.gate.confirm = confirm
 
@@ -2212,6 +2309,9 @@ class Brain:
             else:
                 active = self.tasks.active()
                 note_task_id = active.id if active else None
+        if self.router is not None and self.router.last == "local":
+            if (cmd.verb == "note" or cmd.args.get("op") == "add") and (text := cmd.args.get("text", "").strip()):
+                self.tasks.from_local.add(text)
         if cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
@@ -2597,8 +2697,16 @@ class Brain:
             buf = BytesIO()
             crop.convert("RGB").save(buf, "JPEG", quality=80)
             self._inspect_source = source
+            kept = {"local": True} if self.router is not None and self.router.last == "local" else {}
             self.extra_images.append(
-                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
+                Frame(
+                    jpeg=buf.getvalue(),
+                    width=crop.width,
+                    height=crop.height,
+                    t=frame.t,
+                    label=f"inspect {box}",
+                    meta=kept,
+                )
             )
         except Exception as exc:
             self.feedback.append(f"inspect failed: {exc}")
@@ -2722,13 +2830,13 @@ class Brain:
         self._plan_app = await self.front_bundle()
         if self._after_pending:
             self._take_after()
+        self._sort_local_lines()
         if self.router is not None:
             await self._route(turn, frame)
         table = self.table
         # What models read of the table: private values as labels.
         shown = self._shown = self._for_models(table)
         self._ui_kinds = ui_rules.kinds_on(table)
-        label_hint = self.redactor.hint() if self.redactor else None
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -2740,6 +2848,9 @@ class Brain:
                 and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq
             ):
                 t.feedback_t = request_t
+        if self.router is not None and self.router.last != "local":
+            # A zoom into a screen that was kept on this computer stays here.
+            self.extra_images = [im for im in self.extra_images if not im.meta.get("local")]
         if self.extra_images:
             # The number of full screenshots is only known on this turn.
             zooms = ". ".join(
@@ -2750,21 +2861,23 @@ class Brain:
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
         cursor_px = self._cursor_px(frame)
-        a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         past = self._confirmed_view()
+        read = self._past_view(past)
+        hints = [h if h in self.private_hints else self._labelled(h) for h in self.hints]
+        label_hint = self.redactor.hint() if self.redactor else None
         parts = dict(
             task=self.task,
             frame=frame,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
-            confirmed=seen(past),
-            feedback=seen(self.feedback),
-            tasks_summary=self.tasks.summary(),
-            notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
+            confirmed=seen(read["confirmed"]),
+            feedback=seen(read["feedback"]),
+            tasks_summary=read["tasks_summary"],
+            notes=read["notes"],
             transcript=self.transcript,
             cursor_px=cursor_px,
-            hints=self.hints + [h for h in (label_hint, local_hint) if h],
+            hints=hints + [h for h in (label_hint, local_hint) if h],
             dry_run=self.cfg.dry_run,
             space=self.space,
             elements=shown.lines(self.space) if shown else None,
@@ -2777,7 +2890,7 @@ class Brain:
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{**parts, "hints": [h for h in hints if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
         images = list(frames) + self.extra_images
