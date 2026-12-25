@@ -9,6 +9,10 @@ English, for the safety gate:
 - `only_opens(name)`: the name of a row, link or tab that says what it opens
   and does not read as an action ("OK", "Continue", "동의하고 계속", "カートに
   入れる", "Click here"). Unsure means False: the step asks as before.
+- `reads_as_notice(name)`: a message row whose subject has a payment word only
+  as part of a notice ("결제 완료 안내", "Payment receipt"), never "결제하기".
+- `opens_app(name)`: `open "Mail"`, not a link, a path, a terminal or a
+  password manager.
 """
 
 from __future__ import annotations
@@ -153,7 +157,7 @@ _ACTS_EN = re.compile(
     r"\b(?:continue|proceed|confirm|agree|accept|approve|finish|complete)$"
 )
 _VIEWS_KO = re.compile(
-    r"(?:보기|열기|찾기|검색하기|읽기|살펴보기|이야기|후기|일기|경기|분기|상반기|하반기|정기|단기|장기|악기|용기)$"
+    r"(?:보기|열기|찾기|검색하기|읽기|살펴보기|이야기|후기|일기|경기|분기|상반기|하반기|정기|단기|장기|악기|용기|계산기)$"
 )
 _ACTS_KO = re.compile(
     r"(?:기|다|요|까|죠|(?<![지관신서])함|음|줘|해|자|네|예|동의|확인|계속|진행|완료|시작|실행|적용|추가|변경|수정|해제|중지|중단|정지|차단|숨김|이동|"
@@ -213,3 +217,60 @@ def search_or_back(name: str) -> bool:
     """A button that only searches, goes back or goes home, by its whole name."""
     n = _bare(name)
     return bool(_SEARCH_BUTTON.fullmatch(n) or _SEARCH_BUTTON.fullmatch(_tight(n)))
+
+
+# A payment word that is only the topic of a notice, the noun that says so
+# included. "결제 완료", "Payment" or "お支払い" alone may be a button.
+_PAYS_KO = r"(?:(?:자동|정기|카드|간편)\s*)?(?:결제|구매|주문|송금|이체|입금|출금|환불|청구|납부)"
+_NOTICE_KO = re.compile(
+    rf"{_PAYS_KO}\s*(?:(?:금액|대금|요금|예정일?|완료|승인|실패|취소|처리|접수|확정|방법|수단|관련|및|{_PAYS_KO})\s*)*"
+    r"(?:에\s*대한\s*|의\s*)?"
+    r"(?:안내문?|알림|영수증|명세서|내역서|확인서|공지|통지서?|(?:이|가)?\s*(?:정상적으로\s*)?완료\s*되었습니다)(?=$|[^가-힣]|입니다)"
+)
+_PAYS_JA = r"(?:お|ご)?(?:支払い?|決済|購入|注文|送金|振込み?|入金|出金|返金|引き?落とし|請求)"
+_NOTICE_JA = re.compile(
+    rf"{_PAYS_JA}(?:完了|金額|期限|予定日?|方法|確定|結果|失敗|内容|受付|確認|手続き|および|及び|・|{_PAYS_JA})*"
+    r"(?:に関する|について)?の?(?:(?:お|ご)?(?:知らせ|案内|通知書?|報告|連絡)|領収書|明細書|"
+    r"(?:が|は)?(?:完了しました|ありがとうございま(?:す|した)))"
+)
+_NOTICE_EN = re.compile(
+    r"\b(?:payments?|purchases?|orders?|refund|billing|transfer) "
+    r"(?:receipts?|confirmation|notice|notification|reminder|statement|received|successful|failed|declined)\b|"
+    r"\breceipt for your (?:payment|purchase|order)\b|\b(?:we|we['’]ve) received your (?:payment|order)\b|"
+    r"\b(?:thanks|thank you) for your (?:payment|purchase|order)\b"
+)
+
+
+def reads_as_notice(name: str) -> bool:
+    """A row's name in which every payment word belongs to a notice and no
+    part of the rest reads as an action: "결제 안내, 지금 납부하기", "Send
+    payment receipt" and "Payment reminder: pay now" are not notices. Read
+    strictly at any length, so a preview that ends in a sentence asks."""
+    n = _bare(name)
+    if not _understood(n):
+        return False
+    rest = _NOTICE_EN.sub(" notice ", _NOTICE_KO.sub(" notice ", n))
+    rest = _NOTICE_JA.sub(" notice ", re.sub(r"(?<=[^\x00-\x7f])\s+(?=[^\x00-\x7f])", "", rest))
+    if " notice " not in f" {rest} " or risky(rest) or commits(rest):
+        return False
+    parts = [
+        p
+        for p in re.split(r"[\W_]*[,.:;!?|·•/()\[\]\n、。「」【】<>]+[\W_]*|\s[-–—]\s| notice ", rest)
+        if any(map(str.isalpha, p))
+    ]
+    return all(only_opens(p) for p in parts)
+
+
+# Apps where opening is the first step to running commands or reading secrets.
+_GUARDED_APPS = re.compile(
+    r"terminal|터미널|ターミナル|^(?:iterm\d*|warp|kitty|alacritty|wezterm|hyper|ghostty|konsole|xterm|cmd|console)$|"
+    r"command\s*prompt|명령\s*프롬프트|コマンド\s*プロンプト|power\s*shell|shell|script|automator|"
+    r"shortcuts|단축어|ショートカット|registry|regedit|install|설치|インストール|"
+    r"passw|key\s*chain|키체인|キーチェーン|bitwarden|keepass|dashlane|proton\s*pass|authenticator|인증|認証"
+)
+
+
+def opens_app(name: str) -> bool:
+    """`open "name"` that names an app or a folder in plain words."""
+    n = re.sub(r"\.app$", "", normalize(name).strip())
+    return not re.search(r"[^\w\s&+-]", n) and not _GUARDED_APPS.search(n) and only_opens(n)

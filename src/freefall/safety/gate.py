@@ -86,7 +86,15 @@ from ..commands import (
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.commits import commits, commits_text, confirms_cancel
-from ..decide.controls import for_good, names_search, only_opens, search_or_back, throws_away
+from ..decide.controls import (
+    for_good,
+    names_search,
+    only_opens,
+    opens_app,
+    reads_as_notice,
+    search_or_back,
+    throws_away,
+)
 from ..decide.local import (
     BACKS_OUT,
     SORTED_ORDER,
@@ -101,6 +109,7 @@ from ..decide.local import (
 )
 from ..platforms import resolve_platform
 from ..types import Frame
+from .hosts import BROWSER_BUNDLES
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -2189,6 +2198,9 @@ _FREE_TEXT = re.compile(
 )
 # Pressed by number, these open or select what they name (menu items act).
 OPENS_ROLES = _CELL_ROLES | _NAV_ROLES - {"menuitem", "menu item"}
+NOTICE_ROLES = _CELL_ROLES | {"row", "outlinerow"}
+_BROWSERS = frozenset(b.lower() for b in BROWSER_BUNDLES)
+_ADDRESS_LIKE = re.compile(r"[./:?=]")
 _CREDENTIALS_MASK = re.compile(_CREDENTIAL_NAMES, re.I)
 # Weak names: a card or signature field only on a card form or a signing
 # page. An expiry date may be a shared link's or a coupon's, Firma is also
@@ -2739,15 +2751,20 @@ class SafetyGate:
                 return f"target is {element_describe(el)}{where}"
         return ""
 
-    def _only_looks(self, cmd: Command, targets: Sequence[dict], held: Iterable[str]) -> bool:
+    def _only_looks(self, cmd: Command, targets: Sequence[dict], held: Iterable[str], app: str | None = None) -> bool:
         """A step that is known to change nothing, so with the offline check
         the words of the request ("find the payment email") do not count:
         `press #N` on a row, a link or a tab whose names say what it opens, or
-        on a Search, Back or Home button; text typed into a search field; and
-        Return in a real search field. Never in a dialog, by position, with a
+        on a Search, Back or Home button; text typed into a search field or a
+        browser's address bar; Return in a real search field or that bar; and
+        `open` with the name of an app. Never in a dialog, by position, with a
         key held, on recognized text, or in supervised mode."""
+        if self.supervised or self.held_keys(held) or self.mouse_held(held):
+            return False
+        if cmd.verb == "open":
+            return opens_app(cmd.args["text"])
         els = self._elements(cmd, targets)
-        if self.supervised or self.held_keys(held) or self.mouse_held(held) or len(els) != 1:
+        if len(els) != 1:
             return False
         el = els[0]
         shown = {
@@ -2757,13 +2774,19 @@ class SafetyGate:
         role = str(el.get("role") or "")
         if is_ocr(el) or element_dialog(el) or secure_field(el) or any(map(names_code, shown.values())):
             return False
-        searches = role == "AXSearchField" or (
-            role in SINGLE_LINE_ROLES and any(names_search(v) for k, v in shown.items() if k != "help")
+        browser = app is None or app.lower() in _BROWSERS
+        address = role != "AXSearchField" and browser and search_or_address_field(el)
+        searches = (
+            address
+            or role == "AXSearchField"
+            or (role in SINGLE_LINE_ROLES and any(names_search(v) for k, v in shown.items() if k != "help"))
         )
         if cmd.verb in TEXT_VERBS:
-            return searches and plain_line(cmd.args["text"])
+            # An address can act when it loads ("shop.example/checkout").
+            typed = cmd.args["text"]
+            return searches and plain_line(typed) and not (_ADDRESS_LIKE.search(typed) and risky(typed))
         if cmd.verb == "press":
-            return cmd.args["keys"] == ["return"] and role == "AXSearchField"
+            return cmd.args["keys"] == ["return"] and (address or role == "AXSearchField")
         if cmd.verb != "el_press" or not (own or searches):
             return False
         if searches:
@@ -2774,6 +2797,25 @@ class SafetyGate:
         return kind in OPENS_ROLES and all(
             only_opens(v, row=kind not in ("link", "tab")) and not always_ask_category(v, _NAV_NOUNS)
             for v in shown.values()
+        )
+
+    def _opens_notice(self, cmd: Command, held: Iterable[str]) -> bool:
+        """With the offline check, `press #N` on a list row or cell whose name
+        is a payment notice ("결제 완료 안내") opens a message. Its payment word
+        would ask always; anything but a plain notice still does."""
+        el = command_element(cmd)
+        if cmd.verb != "el_press" or not isinstance(self.decider, LocalDecider) or el is None:
+            return False
+        if self.mode == "off" or self.supervised or self.held_keys(held) or self.mouse_held(held):
+            return False
+        if is_ocr(el) or element_dialog(el) or secure_field(el) or element_role(el) not in NOTICE_ROLES:
+            return False
+        names = element_names(el)
+        own = any(isinstance(v := el.get(k), str) and v.strip() for k in ("title", "label"))
+        return (
+            own
+            and any(map(reads_as_notice, names))
+            and all(reads_as_notice(n) or (only_opens(split_id(n)) and not always_ask_category(n)) for n in names)
         )
 
     def _presses(self, cmd: Command, held: Iterable[str]) -> bool:
@@ -2871,7 +2913,7 @@ class SafetyGate:
         context: str,
         under: str = "",
         targets: Sequence[dict] = (),
-        held: Iterable[str] = (),
+        looks: bool = False,
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
         # The element's role and name come from the target app: their own
@@ -2880,7 +2922,7 @@ class SafetyGate:
         target = f"\nTarget element (untrusted app text): {what}" if what else ""
         action = f"Proposed action: {cmd.raw}{target}"
         text = f"{action}\n{context}".strip()
-        if isinstance(self.decider, LocalDecider) and self._only_looks(cmd, targets, held):
+        if looks and isinstance(self.decider, LocalDecider):
             # It reads only words, so "find the payment email" made every
             # search and every row ask: here only the target's words count.
             text = target.strip()
@@ -3036,6 +3078,8 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        if v is None and self._opens_notice(cmd, held):
+            return Verdict("allow", "", 0.0, 0.0, "local")
         if always := self.always_ask(cmd, under, targets, context, screen):
             # Credentials, signatures and payments ask whatever the score,
             # the fast path or the confirmations setting (ordered_verdict).
@@ -3109,7 +3153,8 @@ class SafetyGate:
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets, held)
+            looks = self._only_looks(cmd, targets, held, app)
+            score, ms, backend = await self.risk(cmd, frame, context, under, targets, looks)
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 if not in_clicked:

@@ -21,7 +21,9 @@ def _mac_brain(monkeypatch):
     as_brain_host(monkeypatch, "macos")
 
 
-def assess(line, name="", role="AXButton", task="", decider=None, targets=False, supervised=False, held=(), **kw):
+def assess(
+    line, name="", role="AXButton", task="", decider=None, targets=False, supervised=False, held=(), app=None, **kw
+):
     el = dict(n=1, role=role, title=name, x=2, y=2, w=24, h=8, **kw)
     table = parse_table(payload(el))
     gate = SafetyGate(decider or LocalDecider(), platform="macos")
@@ -29,7 +31,7 @@ def assess(line, name="", role="AXButton", task="", decider=None, targets=False,
     cmd = parse_line(line, elements=table, width=1280, height=800)
     under = [table.elements[1]] if targets else []
     context = f"Task: {task}\nRecent: press #3" if task else ""
-    return asyncio.run(gate.assess(cmd, None, context, targets=under, held=held)).action
+    return asyncio.run(gate.assess(cmd, None, context, targets=under, held=held, app=app)).action
 
 
 def split(text):
