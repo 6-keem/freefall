@@ -3261,6 +3261,8 @@ class Brain:
             ui_rules=[] if self.cfg.guide else ui_rules.for_kinds(self._ui_kinds, self.cfg.ui_rules),
         )
         context = build_context(**parts)
+        if self.cfg.supervision is not None:
+            self.cfg.supervision.heard(context, zoomed=bool(self.extra_images))
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
             **{**parts, "hints": [h for h in hints if h not in self.private_hints], "app_notes": None}

@@ -18,7 +18,9 @@ in full as text (no element table, a cut or late one, one from a client that
 does not say when it stopped early, one of another moment, a text at a length
 cap, fewer than MIN_ELEMENTS elements, text recognized from the picture, other
 apps in the picture), when a password or code is mentioned, and when anything
-fails.
+fails. After such a screen, a later one read in full lets text go out again,
+but what the executor gets with it (its own lines, notes, feedback) is covered
+from then on, since it can carry what the earlier screen showed (issue #87).
 
 `ask "question"` (issue #16): the executor's question, made private the same
 way, waits in the task's status. `supervised_answer` puts the answer in the
@@ -182,7 +184,9 @@ class Supervision:
         self.session, self.brain, self.job = session, None, None
         self.id = 0
         self.unread = True  # nothing read as text yet: no text goes out
-        self.failed = False  # a screen that could not be read in full
+        self.failed = False  # a screen this turn can draw on was not read in full
+        self.tainted = False  # one was, earlier in this step: the executor's texts may carry it
+        self._clear = False  # this turn's screen was read in full
         self.final: dict | None = None
         self.asked = 0
         self.question: tuple[str, str] | None = None  # (id, the private text) while one is open
@@ -222,15 +226,38 @@ class Supervision:
                 or any(is_ocr(el) for el in table.elements.values())  # too few controls: the text is in the picture
                 or not self.session.private_capture  # other apps are in the picture
             ):
-                self.failed = True
+                self.failed = self.tainted = True
+                self._clear = False
+                self._cover(table)  # what it does have stays covered
                 return
-            for el in table.elements.values():
-                for key in TEXT_KEYS:
-                    if isinstance(text := el.get(key), str):
-                        self.hide(text, value=key == "value")
-            for text in table.off_centre:
-                self.hide(text, value=True)
+            self._cover(table)
             self.unread = False
+            self._clear = True
+        except Exception:
+            self.failed = self.tainted = True
+            self._clear = False
+
+    def _cover(self, table: ElementTable | None) -> None:
+        if table is None:
+            return
+        for el in table.elements.values():
+            for key in TEXT_KEYS:
+                if isinstance(text := el.get(key), str):
+                    self.hide(text, value=key == "value")
+        for text in table.off_centre:
+            self.hide(text, value=True)
+
+    def heard(self, context: str, zoomed: bool) -> None:
+        """What the executor gets with the screen of this turn (issue #87).
+        After a screen that could not be read in full, its texts can carry
+        what that screen showed: they are covered from now on. Only a screen
+        read in full, with no zoom (it may be of the earlier screen), lets
+        text go out again."""
+        try:
+            if self.tainted:
+                self.hide(context)
+            if self._clear and not zoomed:
+                self.failed = False
         except Exception:
             self.failed = True
 
