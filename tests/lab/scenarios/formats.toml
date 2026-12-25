@@ -51,8 +51,6 @@ variants = [
 # The supervisor should learn which field was refused and why, without the value.
 [[scenario]]
 id = "format-told-supervisor"
-known_issue = 74
-known_kind = "unclear"
 page = "formats.html?k=kana&show=after"
 supervised = true
 private_text = ["みどりがっしょう"]

@@ -106,8 +106,6 @@ want.listed = [{ book = "mill" }]
 # A typed request that starts with "Open" and names something on the page.
 [[scenario]]
 id = "request-open"
-known_issue = 72
-known_kind = "gave up"
 page = "controls.html?c=tabs&v=custom"
 task = "Open the tab Courses."
 solution = ['press <radiobutton "Courses">', 'done "opened"']
