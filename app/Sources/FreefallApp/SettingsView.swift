@@ -173,15 +173,11 @@ struct SettingsView: View {
             Toggle(isOn: $state.typePerKey) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Type one key at a time")
-                    Text("For pages that react to each key, like suggestion lists. Background and Drive. Text with Korean, kana or kanji is typed the usual way, so this does not help suggestions that follow kana or kanji.")
+                    Text("For pages that react to each key, like suggestion lists. Background and Drive. Text with Korean, kana or kanji is typed the usual way, so this does not help suggestions that follow kana or kanji. One type line pauses at most 15 s in all: a longer text goes faster.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if state.typePerKey {
-                Stepper(value: $state.keyIntervalMs, in: InputOptions.keyIntervalRange, step: 10) {
-                    HStack { Text("Between keys"); Spacer(); Text("\(state.keyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                }
-            }
+            if state.typePerKey { keyIntervalStepper }
             Toggle(isOn: $state.pointerPath) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Move the pointer through the way")
@@ -197,11 +193,20 @@ struct SettingsView: View {
             Toggle(isOn: $state.humanLike) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Human-like input")
-                    Text("Keys go one at a time at a varying pace, the pointer goes along a curved, slightly shaky way, and a click sometimes stops a few points off before it moves onto the point and presses there. Used instead of the two options above where they overlap. Drive only.")
+                    Text("Keys go one at a time, speeding up and slowing down around Between keys (half to one and a half times it), the pointer goes along a curved, slightly shaky way, and a click sometimes stops a few points off before it moves onto the point and presses there. Used instead of the two options above where they overlap. Drive only.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
+            if state.humanLike && !state.typePerKey { keyIntervalStepper }
             Text(Self.inputNotice).font(T.callout).foregroundStyle(P.ink2)
+        }
+    }
+
+    /// The typing speed: the interval for one key at a time, the centre of the
+    /// human-like pace (issue #103).
+    var keyIntervalStepper: some View {
+        Stepper(value: $state.keyIntervalMs, in: InputOptions.keyIntervalRange, step: 10) {
+            HStack { Text("Between keys"); Spacer(); Text("\(state.keyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
         }
     }
 

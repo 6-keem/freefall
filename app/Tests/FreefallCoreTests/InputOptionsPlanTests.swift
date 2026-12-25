@@ -108,4 +108,22 @@ import Testing
             #expect(evs.suffix(3).map(\.kind) == [.mouseDrag, .sleep, .mouseUp])
         }
     }
+
+    /// Issue #103: one key at a time keeps the set interval, and one `type`
+    /// pauses at most `typeBudgetMs` in all: past it the interval gets shorter.
+    @Test func perKeyTypingKeepsToTheTimeLimit() {
+        for interval in [10, 30, 200] {
+            for count in [2, 76, 151, 500, 2000] {
+                let o = InputOptions(typePerKey: true, keyIntervalMs: interval)
+                let sleeps = plan(.type(text: String(repeating: "a", count: count)), o).filter { $0.kind == .sleep }.map(\.ms)
+                #expect(sleeps.count == count - 1)
+                #expect(Set(sleeps).count == 1, "\(interval) \(count)")  // fixed: never random
+                #expect(sleeps.reduce(0, +) <= InputOptions.typeBudgetMs, "\(interval) \(count)")
+                if (count - 1) * interval <= InputOptions.typeBudgetMs {
+                    #expect(sleeps.first == interval, "\(interval) \(count)")
+                }
+            }
+        }
+    }
 }
+
