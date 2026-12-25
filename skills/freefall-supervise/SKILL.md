@@ -80,6 +80,14 @@ version or later), `no_target_app`, `app_excluded`,
 `read_failed`. No chunks with `local_complete` false: the screen was too large
 to find every personal field in it, so nothing was kept.
 
+`field_errors` appears when the page complained about a field during the
+step: one entry per field, `{"field": label, "kind": kind}`. `kind` is one of
+`required`, `width` (full-width or half-width), `kana`, `digits`, `hyphen`,
+`length`, `format`, `unknown`. `field` is the label as you wrote it in the
+step when you named that field, else `[HIDDEN]`. You never get the value or
+the page's message. Give the next step the rule in plain words ("type the
+reading in full-width katakana") and name the field; do not ask what was typed.
+
 `fields` appears after a step that said to check the fields of a form, when the
 user registered their own values: `match`, `mismatch`, `empty` or `unverified`
 per kind, until the executor acts again. It does not allow sending. Never have the executor try values to see

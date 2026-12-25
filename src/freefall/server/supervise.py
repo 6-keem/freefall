@@ -40,6 +40,11 @@ allowed site (every page around a frame counts), not its own tabs and bars.
 FIELD_RESULTS per kind in FIELD_KINDS. The answers it compares with are
 registered on this computer only; no operation here takes them.
 
+`field_errors` (issue #74): a field a message complains about that came up in
+this step, as its label and a word of field_errors.KINDS. The label only when
+the supervisor's own instruction has it, else HIDDEN. Never the message, the
+value or anything else of the page. At most field_errors.MAX_FIELDS.
+
 Requirements (issue #58): `requirements` in a status has a word per requirement
 the supervisor sent (requirements.WORDS), never the evidence.
 
@@ -59,7 +64,7 @@ import secrets
 import unicodedata
 from typing import Any
 
-from .. import typed_text
+from .. import field_errors, typed_text
 from ..brain.prompt import plain_note
 from ..commands import ELEMENT_VERBS, VERBS, is_ocr
 from ..elements import TEXT_KEYS, ElementTable
@@ -138,6 +143,10 @@ _COMMON = frozenset(
 )
 
 
+def _norm(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
 def _flat(text: str) -> str:
     """`text` with a space for all but letters and digits and no accents, each
     character in its place: h/a/r/r/i/e/t is Harriet, Jose is José."""
@@ -181,6 +190,9 @@ class Supervision:
         self.unanswered = False
         self.timed_out = False  # the session's time limit cut the run off, with no outcome of its own
         self.fields: dict = {}  # the last `check fields` (issue #35)
+        self._said = _norm(instruction)  # what the supervisor itself wrote
+        self._before: set[str] | None = None  # complaints on the step's first screen (issue #74)
+        self._refused: list[tuple[str, str]] = []  # (label, kind) on the last screen
         self._known = (
             frozenset(normalize(w) for w in _flat(unicodedata.normalize("NFKC", instruction)).split()) | _COMMON
         )
@@ -193,6 +205,12 @@ class Supervision:
     # ------------------------------------------------------------- the screen
     def saw(self, table: ElementTable | None, seq: int) -> None:
         """The element table of a turn, before the executor gets its frame."""
+        try:
+            if self._before is None:
+                self._before = field_errors.messages(table)
+            self._refused = field_errors.refused(table, self._before)
+        except Exception:
+            self._refused = []
         try:
             if (
                 table is None
@@ -340,9 +358,19 @@ class Supervision:
         told = dict(steps=len(out), last_steps=out[-STEPS_SHOWN:])
         if fields := {k: self.fields[k] for k in FIELD_KINDS if self.fields.get(k) in FIELD_RESULTS}:
             told["fields"] = fields
+        if errors := [dict(field=self._label(f), kind=k) for f, k in self._refused if k in field_errors.KINDS]:
+            told["field_errors"] = errors
         if self.requirements is not None:
             told["requirements"] = [w if w in WORDS else "unverified" for w in self.requirements.words()]
         return told
+
+    def _label(self, label: str) -> str:
+        """A field's label as the supervisor may read it: only when its own
+        instruction names it. Else HIDDEN: a label can be a tooltip, and so
+        the page's message, and plain words are page text too."""
+        if len(label) <= MAX_SHOWN // 4 and _norm(label) in self._said:
+            return label
+        return HIDDEN
 
     def status(self) -> dict:
         if self.final is None and self.job.done():
