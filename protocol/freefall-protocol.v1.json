@@ -24,7 +24,7 @@
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
   "x-capabilities": ["ax.query", "ax.elements", "ax.truncated", "ax.read", "ax.fields", "live", "voice.out", "draw", "draw.visible", "routines", "say.stream"],
-  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
+  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field", "field_not_shown"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
     "description": "Drawing on the user's screen: shapes, ink and the written answer card, sent as ordinary computer.commands lines (acknowledged with observed.via overlay, never posting input) in every mode, Guide included. The brain sends the lines below only to clients whose session.create capabilities include draw; without it only point and the four v1 lines (circle X Y R, arrow X1 Y1 X2 Y2, highlight X Y W H, clear) go out. draw.visible: the client lets its drawing layer into the frames it sends, so the model sees its own marks. Coordinates are frame pixels; #N is an element of the named table (WireCommand.element) and the drawing follows that element. The macOS client implements all of it.",
@@ -314,7 +314,8 @@
         "changed_rect": {"type": "array", "items": {"type": "integer"}, "maxItems": 4},
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
         "windows": {"type": "integer", "minimum": 0},
-        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."}
+        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."},
+        "undrawn": {"type": "array", "maxItems": 32, "items": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4}, "description": "Fields the client blacked out of this frame with nothing drawn under the black box (all of it one colour), [x, y, w, h] in frame pixels. The brain asks before typing into one (issue 96)."}
       },
       "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}]
     },

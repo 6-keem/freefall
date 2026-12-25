@@ -25,12 +25,14 @@ public struct CapturedFrame: Sendable {
     /// When ScreenCaptureKit captured the pixels (session clock, at most `ts`);
     /// nil when unknown, e.g. the gray placeholder frame.
     public var captured: Double?
+    /// Blacked-out fields with nothing drawn under them (frame pixels, #96).
+    public var undrawn: [[Int]]? = nil
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
         FrameMeta(seq: seq, width: width, height: height, display: display.id, scale: display.scale, changedRect: changedRect,
                   region: cropped ? [display.x, display.y, display.widthPt, display.heightPt] : nil, windows: windows,
-                  captured: captured.map { min($0, ts) })
+                  captured: captured.map { min($0, ts) }, undrawn: undrawn)
     }
 }
 
@@ -888,11 +890,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !stopped else { return }
         let jpeg: Data?
         var windows: Int?
+        var undrawn: [[Int]] = []
         if options.guardsFrames {
             // Private mode: only while the bound process instance is
             // alive, and only the pixels inside its own window rectangles,
             // whatever the capture filter returned. No window here: send nothing.
             guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return }
+            undrawn = Self.undrawn(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area, context: ci)
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields + hiddenWindows(), width: width, height: height,
                                       area: area)
             guard let out = Self.maskedJPEG(image, windows: appWindows(id.pid),
@@ -904,6 +908,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             guard boundAlive(id) else { return }
         } else {
             guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return }
+            undrawn = Self.undrawn(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area, context: ci)
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields + hiddenWindows(), width: width, height: height,
                                       area: area)
             if NeverTouchApps.isActive(options.neverTouchBundleIDs) {
@@ -922,7 +927,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         guard let jpeg, !stopped else { return }
-        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
+        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured,
+             undrawn: undrawn.isEmpty ? nil : undrawn)
     }
 
     /// True while the bound process still runs under its pid. Once it exits
@@ -1040,14 +1046,52 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// rounded outward with a 2 px margin; fields off this frame are ignored.
     static func redacted(_ img: CIImage, fields: [CGRect], width: Int, height: Int, area: DisplayGeometry) -> CIImage {
         guard !fields.isEmpty, area.widthPt > 0, area.heightPt > 0 else { return img }
-        let sx = Double(width) / area.widthPt, sy = Double(height) / area.heightPt
         var out = img
-        for f in fields where [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite) && f.size.width > 0 && f.size.height > 0 {
-            let top = (Double(f.minY) - area.y) * sy
-            let px = CGRect(x: (Double(f.minX) - area.x) * sx, y: Double(height) - top - Double(f.height) * sy,
-                            width: Double(f.width) * sx, height: Double(f.height) * sy)  // CI is bottom-left
-            let r = px.insetBy(dx: -2, dy: -2).integral.intersection(img.extent)
-            if !r.isNull && !r.isEmpty { out = CIImage(color: .black).cropped(to: r).composited(over: out) }
+        for f in fields {
+            if let r = maskBox(f, width: width, height: height, area: area, extent: img.extent) {
+                out = CIImage(color: .black).cropped(to: r).composited(over: out)
+            }
+        }
+        return out
+    }
+
+    /// The black box over `f` (Quartz global points) in a frame showing
+    /// `area`: frame pixels, bottom-left origin as in CI, rounded outward with
+    /// a 2 px margin. Nil when it is off the frame or not a real rectangle.
+    static func maskBox(_ f: CGRect, width: Int, height: Int, area: DisplayGeometry, extent: CGRect) -> CGRect? {
+        guard area.widthPt > 0, area.heightPt > 0,
+              [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite), f.size.width > 0, f.size.height > 0
+        else { return nil }
+        let sx = Double(width) / area.widthPt, sy = Double(height) / area.heightPt
+        let top = (Double(f.minY) - area.y) * sy
+        let px = CGRect(x: (Double(f.minX) - area.x) * sx, y: Double(height) - top - Double(f.height) * sy,
+                        width: Double(f.width) * sx, height: Double(f.height) * sy)  // CI is bottom-left
+        let r = px.insetBy(dx: -2, dy: -2).integral.intersection(extent)
+        return r.isNull || r.isEmpty ? nil : r
+    }
+
+    /// Grey levels: the least spread under a black box that counts as drawn.
+    static let undrawnRange = 12
+    static let srgb = CGColorSpace(name: CGColorSpace.sRGB)
+
+    /// The black boxes `redacted` paints over `fields` with nothing drawn
+    /// under them (all of it one colour, as a field the page made
+    /// transparent): `[x, y, w, h]` in frame pixels, top-left origin, at
+    /// most 32. The brain asks before typing into one (#96). Only that a box
+    /// was of one colour leaves this Mac, never the colour.
+    static func undrawn(_ img: CIImage, fields: [CGRect], width: Int, height: Int, area: DisplayGeometry, context: CIContext) -> [[Int]] {
+        var out: [[Int]] = []
+        for f in fields where out.count < 32 {
+            guard let r = maskBox(f, width: width, height: height, area: area, extent: img.extent),
+                  let range = CIFilter(name: "CIAreaMinMax", parameters: [kCIInputImageKey: img, kCIInputExtentKey: CIVector(cgRect: r)])?
+                    .outputImage
+            else { continue }
+            var px = [UInt8](repeating: 0, count: 8)  // the least, then the most of each channel
+            context.render(range, toBitmap: &px, rowBytes: 8, bounds: CGRect(x: 0, y: 0, width: 2, height: 1), format: .RGBA8,
+                           colorSpace: srgb)
+            if (0..<3).allSatisfy({ Int(px[4 + $0]) - Int(px[$0]) < undrawnRange }) {
+                out.append([Int(r.minX), height - Int(r.maxY), Int(r.width), Int(r.height)])
+            }
         }
         return out
     }
@@ -1062,13 +1106,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return out
     }
 
-    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil) {
+    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil,
+              undrawn: [[Int]]? = nil) {
         seq &+= 1
         let ts = clock.now()
         lastSent = ts
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
-                              cropped: area != fullDisplay, windows: windows, captured: captured))
+                              cropped: area != fullDisplay, windows: windows, captured: captured, undrawn: undrawn))
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

@@ -2038,12 +2038,12 @@ class Brain:
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
-    def _unseen_field_asks(self, cmd: Command, frame, v: Verdict) -> Verdict:
+    def _unseen_field_asks(self, cmd: Command, frame, focused: list[dict], v: Verdict) -> Verdict:
         """Typing into, or focusing, a field of which nothing is drawn asks,
         whatever the confirmations setting (unseen_field.py)."""
-        if v.action == "deny" or v.force or not unseen_field.applies(cmd):
+        if v.action == "deny" or v.force or (el := unseen_field.field(cmd, focused)) is None:
             return v
-        if not unseen_field.blank(frame, self.table, command_element(cmd)):
+        if not unseen_field.blank(frame, self.table, el):
             return v
         self._log("unseen_field_ask", line=cmd.raw)
         return Verdict("confirm", unseen_field.REASON, v.risk, v.decision_ms, v.backend, force=True)
@@ -2672,7 +2672,7 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            asked = self._unseen_field_asks(cmd, frame, self._secure_focus_asks(cmd, await assessment))
+            asked = self._unseen_field_asks(cmd, frame, focused, self._secure_focus_asks(cmd, await assessment))
             asked = self._resend_verdict(cmd, asked, sends)
             verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
             self.send_guard.answered(verdict)
