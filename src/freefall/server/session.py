@@ -46,6 +46,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..evidence import receipts_dir, task_receipts_dir
 from ..known_values import parse as known_values_parse
+from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..privacy_route import make_router
 from ..safety import egress, local_keys
 from ..safety.gate import UserWait
@@ -296,6 +297,7 @@ LIVE_TOOL_STOP_WAIT_S = 2.0
 
 # Stop a local MCP capture after this many idle seconds with no active work.
 LOCAL_CAPTURE_IDLE_S = 60.0
+FIELD_CHECK_TIMEOUT_S = 15.0  # the client reads the whole form (`check fields`)
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
@@ -1226,6 +1228,7 @@ class Session:
                 redact_screen=cfg.redact_screen if supervision is None else "on",
                 mask_personal_fields=cfg.mask_personal_fields or supervision is not None,
                 supervision=supervision,
+                field_check=self.field_check if "ax.fields" in self.capabilities and not self.local else None,
                 allowed_hosts=list(getattr(cfg, "allowed_hosts", [])),
                 task_allowed_hosts=list(allowed_hosts or []),
                 # The user's keys and the task's own (MCP local_only_keys).
@@ -1870,6 +1873,17 @@ class Session:
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+
+    async def field_check(self) -> dict | None:
+        """How the personal fields on screen compare with the answers the user
+        registered in the client: {kind: result}, fixed words only (issue #35).
+        The values and the hashes stay in the client. None: no answer."""
+        key = "ax_" + uuid.uuid4().hex
+        reply = await self.request(key, "ax.query", FIELD_CHECK_TIMEOUT_S, query_id=key, fields=True)
+        fields = reply.get("fields") if reply else None
+        if not isinstance(fields, dict):
+            return None
+        return {k: fields[k] for k in FIELD_KINDS if fields.get(k) in FIELD_RESULTS}
 
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard

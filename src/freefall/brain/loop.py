@@ -319,6 +319,9 @@ class BrainConfig:
     # Supervised mode (server/supervise.py): what the executor saw is noted
     # there, so nothing of it reaches the supervisor. None: not supervised.
     supervision: Any = None
+    # `check fields` (issue #35): asks the client how the personal fields on
+    # screen compare with the user's registered answers. None: it cannot.
+    field_check: Any = None
     # Kind of UI -> the rule told while it is on screen (ui_rules.py), in
     # supervised mode too: fixed text of ours, nothing of the user's.
     ui_rules: dict[str, str] = field(default_factory=lambda: ui_rules.RULES)
@@ -915,6 +918,7 @@ class Brain:
         self.takeovers = 0
         self.task_from_partial = False
         self._done_summary: str | None = None
+        self._check = False  # this turn asked for `check fields`
         self._question: str | None = None  # supervised mode: what this turn asked the supervisor
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
@@ -1138,11 +1142,28 @@ class Brain:
             found = ", ".join(d.kinds) if d.kinds else "nothing private found"
             self.print(f"privacy route: {route.name} {getattr(route.provider, 'name', '')} ({found}, {d.ms:.1f} ms)")
 
+    async def _check_fields(self) -> None:
+        """`check fields`: the client's fixed words, as feedback for the next
+        turn. Nothing else reads them: no gate, no confirmation, no receipt."""
+        if (why := self._host_refusal(Command("check_fields", {}, "check fields", 0))) is not None:
+            got = None  # a page this task may not act on is not read either
+            self.feedback.append(f"check fields refused: {why}.")
+        else:
+            got = await self.cfg.field_check()
+        if self.cfg.supervision is not None:
+            self.cfg.supervision.fields = got or {}
+        said = ", ".join(f"{kind} {result}" for kind, result in (got or {}).items())
+        self.feedback.append(
+            f"field check: {said or 'no personal field could be checked'}. This is not permission to send anything."
+        )
+
     # ---------------------------------------------------------------- evidence
     def _evidence(self, cmd: Command, timing: ActionTiming, res: ExecResult, frame: Frame) -> None:
         """One step record (evidence.py) for a line that ran or was sent."""
         from .. import evidence
 
+        if self.cfg.supervision is not None and cmd.verb in MUTATING:
+            self.cfg.supervision.fields = {}  # an earlier check no longer speaks for the form
         if self.cfg.dry_run:
             ack = "simulated"
         elif res.error is None:
@@ -2992,6 +3013,7 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
             ask=self.cfg.supervision is not None,
+            check=self.cfg.field_check is not None and not self.cfg.guide,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -3014,6 +3036,7 @@ class Brain:
             space=self.space,
             elements=table if table else None,
             ask=self.cfg.supervision is not None,
+            check=self.cfg.field_check is not None and not self.cfg.guide,
         )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
@@ -3050,7 +3073,7 @@ class Brain:
         text_parts: list[str] = []
 
         done_queued = False
-        self._question = None
+        self._question, self._check = None, False
         cut = ""
         # A rejected line stops the rest of its reply: the lines after it were
         # written on the assumption that it ran (`type #7 "..."` refused, then
@@ -3086,6 +3109,11 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
+                    continue
+                if p.verb == "check_fields":
+                    # Runs once the lines before it did; its result comes with the next turn.
+                    self._check = done_queued = True
+                    n_cmds += 1
                     continue
                 if p.verb == "ask":
                     # Read once the lines before it ran; the lines after it wait for the answer.
@@ -4363,6 +4391,12 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._check and not self._refused_turn and not self.interrupted.is_set():
+                await self._settle()
+                if self._after_repeat(changes0, result):
+                    break
+                await self._check_fields()
+                continue
             if self._question is not None and not self._refused_turn and not self.interrupted.is_set():
                 await self._settle()
                 if self._after_repeat(changes0, result):

@@ -496,6 +496,8 @@ public final class Executor {
     /// `confirmed`: the user said yes to this line (`WireCommand.confirmed`).
     /// Without it, typing into a password field is refused (`secure_field`).
     public func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
+        noteTyping(cmd)
+        defer { noteTyping(cmd) }  // where the keys ended up, too
         var out = executeUnchecked(cmd, mapping: mapping, confirmed: confirmed)
         guard out.ok, mode != .dryRun, mode != .guide, case .type(let text) = cmd,
               out.observed["typed_match"] == nil else { return out }
@@ -514,6 +516,28 @@ public final class Executor {
         AXUIElementSetMessagingTimeout(app.element, 0.1)
         guard let f = app.focused, f.isText, !f.isSecure else { return nil }
         return f.value
+    }
+
+    /// Answers are registered (FieldAnswers): the fields this executor types
+    /// into are noted, and never compared with them.
+    public var notesTyping = false
+    /// The focused element of the app keys go to. Replaceable in tests.
+    lazy var focusedForTyping: () -> (pid: pid_t, node: AXNode?)? = { [unowned self] in
+        guard let pid = self.mode == .drive ? self.frontmostPID() : self.targetPID(at: nil) else { return nil }
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.1)
+        return (pid, app.focused)
+    }
+
+    func noteTyping(_ cmd: Command) {
+        guard notesTyping, mode == .drive || mode == .background, TypedFields.changesText(cmd, held: held.names) else { return }
+        guard let at = focusedForTyping() else { return }
+        if let focused = at.node { TypedFields.add(focused) }
+        // A Tab in the text goes on to fields nobody sees here.
+        var tabbed = false
+        if case .type(let text) = cmd { tabbed = text.contains("\t") }
+        if case .typeElement(_, let text) = cmd { tabbed = text.contains("\t") }
+        if tabbed || at.node == nil { TypedFields.add(pid: at.pid) }
     }
 
     func readBack(_ text: String) -> String? {
@@ -1401,6 +1425,8 @@ public final class Executor {
             return fail("target_changed")
         }
         lastPID = pid
+        if notesTyping, case .typeElement = cmd { TypedFields.add(node) }
+        defer { noteTyping(cmd) }
         let app = AXNode.application(pid: pid)
         let t = clock.now()
 

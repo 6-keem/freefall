@@ -247,6 +247,8 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// Compare the personal fields (FieldCheck) instead of listing elements.
+    public var fields: Bool?
 }
 
 public struct AXRead: Codable, Equatable, Sendable {
@@ -349,6 +351,14 @@ public struct AXResult: Codable, Equatable, Sendable {
         self.elements = elements
         self.windows = windows
         self.frame = frame
+    }
+
+    /// The answer to a query with `fields`: a FieldResult per FieldKind, nothing else.
+    public typealias FieldResults = [String: String]
+    public var fields: FieldResults?
+    public init(queryID: String, fields: [FieldKind: FieldResult]) {
+        self.init(queryID: queryID, app: nil, elements: [])
+        self.fields = Dictionary(uniqueKeysWithValues: fields.map { ($0.key.rawValue, $0.value.rawValue) })
     }
 }
 

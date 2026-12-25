@@ -249,6 +249,9 @@ Parsed = Union[Command, Rejected]
 # Supervised mode only (LineParser.ask): a question to the supervisor.
 _ASK = re.compile(r"ask\s*:?\s*([\"'].*[\"'])$", re.I)
 
+# Clients that compare fields only (LineParser.check, issue #35).
+_CHECK = re.compile(r"check[ _]fields$", re.I)
+
 _PREFIX = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?")
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
@@ -712,6 +715,7 @@ class LineParser:
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
     ask: bool = False  # supervised mode: `ask "question"` is a command
+    check: bool = False  # the client has registered answers: `check fields` is a command
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -761,6 +765,9 @@ class LineParser:
         if self.ask and (m := _ASK.match(_clean(line))):
             self.count += 1
             return [Command("ask", {"text": _unquote(m.group(1))}, _clean(line), self.count - 1)]
+        if self.check and _CHECK.match(_clean(line)):
+            self.count += 1
+            return [Command("check_fields", {}, "check fields", self.count - 1)]
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)
