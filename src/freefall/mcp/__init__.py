@@ -344,7 +344,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, supervised=No
     return m
 
 
-def run(http, supervised=None):
+def run(http, supervised=""):
     if not http:
         return build(supervised=supervised).run()
     host, port = http.rsplit(":", 1)

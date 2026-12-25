@@ -1683,13 +1683,20 @@ def build_parser() -> argparse.ArgumentParser:
     speech.set_defaults(func=cmd_speech_model)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
-    mcp.add_argument(
+    # cmd_mcp makes "neither" supervised: with default="" argparse would let a bare --supervised join --all-tools.
+    tools = mcp.add_mutually_exclusive_group()
+    tools.add_argument(
         "--supervised",
         nargs="?",
         const="",
         metavar="EXECUTOR",
-        help="the client only directs a model on this computer (EXECUTOR, e.g. ollama:qwen3.5:9b; default: the "
-        "app's model) and never sees the screen or private text",
+        help="the default mode: the client only directs a model on this computer (EXECUTOR, e.g. ollama:qwen3.5:9b; "
+        "default: the app's model) and never sees the screen or private text",
+    )
+    tools.add_argument(
+        "--all-tools",
+        action="store_true",
+        help="give the client every tool instead: it sees the screen and sends commands itself",
     )
     mcp.set_defaults(func=cmd_mcp)
     from .update import add_parser as add_update_parser
@@ -2051,7 +2058,7 @@ def cmd_speech_model(args):
 def cmd_mcp(args):
     from .mcp import run
 
-    run(args.http, args.supervised)
+    run(args.http, None if args.all_tools else args.supervised or "")
 
 
 def main(argv: list[str] | None = None) -> int:
