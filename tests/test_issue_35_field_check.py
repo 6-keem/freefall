@@ -112,7 +112,7 @@ def test_answers_cannot_come_from_the_supervisor(monkeypatch):
     async def run():
         async with supervised(monkeypatch, [['done "ok"']], capabilities=CHECKS) as (mcp, *_):
             tools = {t.name: t.inputSchema["properties"] for t in (await mcp.list_tools()).tools}
-            assert set(tools["freefall_run_task"]) == {"text", "mode"}
+            assert set(tools["freefall_run_task"]) == {"text", "mode", "read_only", "local_read", "region"}
             assert not any(w in json.dumps(tools).lower() for w in ("hash", "salt", "known", "answers"))
 
     asyncio.run(run())
