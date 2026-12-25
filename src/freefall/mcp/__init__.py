@@ -163,7 +163,8 @@ def supervised_tools(m, bridge, executor, caller_local=True):
         app window's text (or `region` [x, y, w, h] in frame pixels) is kept for a program on this
         computer. You get local_chunks, never the text.
         requirements: at most 10 results (300 characters each) that must each be seen on the screen
-        before the step counts as done. Put a text in double quotes only when it must be visible then."""
+        before the step counts as done. Put a text in double quotes only when it must be visible then.
+        Only what showed after the step acted counts: a text there before never does."""
         return await call(
             "supervised_run",
             text=text,
