@@ -177,7 +177,11 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if state.typePerKey { keyIntervalStepper }
+            if state.typePerKey {
+                Stepper(value: $state.keyIntervalMs, in: InputOptions.keyIntervalRange, step: 10) {
+                    HStack { Text("Between keys"); Spacer(); Text("\(state.keyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                }
+            }
             Toggle(isOn: $state.pointerPath) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Move the pointer through the way")
@@ -193,20 +197,16 @@ struct SettingsView: View {
             Toggle(isOn: $state.humanLike) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Human-like input")
-                    Text("Keys go one at a time, speeding up and slowing down around Between keys (half to one and a half times it), the pointer goes along a curved, slightly shaky way, and a click sometimes stops a few points off before it moves onto the point and presses there. Used instead of the two options above where they overlap. Drive only.")
+                    Text("Keys go one at a time, speeding up and slowing down around the typing pace (half to one and a half times it), the pointer goes along a curved, slightly shaky way, and a click sometimes stops a few points off before it moves onto the point and presses there. Used instead of the two options above where they overlap. Drive only.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if state.humanLike && !state.typePerKey { keyIntervalStepper }
+            if state.humanLike {
+                Stepper(value: $state.humanKeyIntervalMs, in: InputOptions.humanKeyIntervalRange, step: 5) {
+                    HStack { Text("Typing pace"); Spacer(); Text("\(state.humanKeyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                }
+            }
             Text(Self.inputNotice).font(T.callout).foregroundStyle(P.ink2)
-        }
-    }
-
-    /// The typing speed: the interval for one key at a time, the centre of the
-    /// human-like pace (issue #103).
-    var keyIntervalStepper: some View {
-        Stepper(value: $state.keyIntervalMs, in: InputOptions.keyIntervalRange, step: 10) {
-            HStack { Text("Between keys"); Spacer(); Text("\(state.keyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
         }
     }
 

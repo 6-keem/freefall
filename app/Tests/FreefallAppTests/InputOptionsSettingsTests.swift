@@ -18,9 +18,10 @@ import Testing
     state.pointerPath = true
     state.pointerStepMs = 20
     state.humanLike = true
+    state.humanKeyIntervalMs = 120
     let again = AppState(store: store)
     #expect(again.inputOptions == InputOptions(typePerKey: true, keyIntervalMs: 50, pointerPath: true, pointerStepMs: 20,
-                                               humanLike: true))
+                                               humanLike: true, humanKeyIntervalMs: 120))
     for words in ["slower", "input methods", "tell automated input apart", "allows automated use", "your responsibility"] {
         #expect(SettingsView.inputNotice.contains(words), "\(words)")
     }
