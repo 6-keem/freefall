@@ -42,8 +42,8 @@ registered on this computer only; no operation here takes them.
 
 `field_errors` (issue #74): a field a message complains about that came up in
 this step, as its label and a word of field_errors.KINDS. The label only when
-the supervisor's own instruction has it, else what `private` leaves of it. Never
-the message, the value or anything else of the page.
+the supervisor's own instruction has it, else HIDDEN. Never the message, the
+value or anything else of the page. At most field_errors.MAX_FIELDS.
 
 Requirements (issue #58): `requirements` in a status has a word per requirement
 the supervisor sent (requirements.WORDS), never the evidence.
@@ -365,11 +365,12 @@ class Supervision:
         return told
 
     def _label(self, label: str) -> str:
-        """A field's label as the supervisor may read it: as written when its
-        own instruction names it, else masked like any text."""
+        """A field's label as the supervisor may read it: only when its own
+        instruction names it. Else HIDDEN: a label can be a tooltip, and so
+        the page's message, and plain words are page text too."""
         if len(label) <= MAX_SHOWN // 4 and _norm(label) in self._said:
             return label
-        return self.private(label) or HIDDEN
+        return HIDDEN
 
     def status(self) -> dict:
         if self.final is None and self.job.done():
