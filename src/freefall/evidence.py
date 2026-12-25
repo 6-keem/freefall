@@ -14,10 +14,12 @@ checked:
 A task ends in one of four states, with a reason:
 
 - `done`: the model said done, the final check (step_done) passed, and no
-  step was unknown, mismatched or refused after the last success.
+  step was unknown, mismatched or refused after the last success. A task with
+  requirements also needs evidence for each (requirements.py).
 - `needs_human`: a typed value did not read back, the run ended on a
   question, or a refused line was the last thing it tried.
-- `unknown`: an action was never acknowledged, or done was not verified.
+- `unknown`: an action was never acknowledged, done was not verified, or it
+  was refused because a requirement was open until the run ended.
 - `failed`: an error, a stop, a timeout or the turn limit; a model or
   provider error is named.
 
@@ -55,7 +57,8 @@ STATES = ("done", "needs_human", "unknown", "failed")
 # Outcome.code: why, as a fixed word with nothing of the run in it (supervised mode).
 CODES = frozenset(
     "done typed_text_mismatch model_error question_for_person not_acknowledged action_refused action_failed "
-    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer".split()
+    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer "
+    "requirements_open".split()
 )
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
 # A wide net; decide/commits.py, the words the gate asks about, adds the rest.
@@ -116,7 +119,7 @@ def consequential(cmd: Command, name: str = "") -> bool:
 
 
 def outcome(status: str, summary: str, error: str | None, verified_p: float | None, steps: list[Step], *,
-            failed_model: str = "", dry_run: bool = False) -> Outcome:  # fmt: skip
+            failed_model: str = "", dry_run: bool = False, requirements_open: bool = False) -> Outcome:  # fmt: skip
     """The task's state from the run's status and its steps."""
     if any(s.verify == "mismatch" for s in steps):
         return Outcome("needs_human", "a typed value did not read back from its field", "typed_text_mismatch")
@@ -134,6 +137,8 @@ def outcome(status: str, summary: str, error: str | None, verified_p: float | No
             f"{unknown[-1].command}: sent, the app did not acknowledge it (it may have run)",
             "not_acknowledged",
         )
+    if requirements_open and status != "stopped":
+        return Outcome("unknown", "not every requirement was seen to be met", "requirements_open")
     if status != "done":
         return Outcome("failed", f"{status}: {summary or error or 'not finished'}", status)
     acting = [s for s in steps if s.ack != "simulated" or dry_run]

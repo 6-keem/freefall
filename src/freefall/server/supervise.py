@@ -40,6 +40,9 @@ allowed site (every page around a frame counts), not its own tabs and bars.
 FIELD_RESULTS per kind in FIELD_KINDS. The answers it compares with are
 registered on this computer only; no operation here takes them.
 
+Requirements (issue #58): `requirements` in a status has a word per requirement
+the supervisor sent (requirements.WORDS), never the evidence.
+
 Limits: not recognized are a value the executor words differently (translated,
 transliterated, a nickname, digits as words) or gives in pieces of one to three
 letters, and text the client's table leaves out: in a picture, in a control
@@ -64,6 +67,8 @@ from ..evidence import CODES, STATES
 from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest, normalize
 from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..redact import MARK, redact
+from ..requirements import WORDS, Requirements
+from ..requirements import parse as parse_requirements
 from ..safety import egress
 from ..safety.hosts import refusal
 from ..screen_redact import LABEL, ScreenRedactor
@@ -160,7 +165,9 @@ def _pieces(text: str):
 class Supervision:
     """One supervised task: what its executor saw, and what may be told."""
 
-    def __init__(self, session, instruction: str) -> None:
+    def __init__(self, session, instruction: str, requirements: list[str] | None = None) -> None:
+        self.requirements = Requirements(requirements) if requirements else None
+        instruction = "\n".join([instruction, *(requirements or [])])  # its own words too
         self.session, self.brain, self.job = session, None, None
         self.id = 0
         self.unread = True  # nothing read as text yet: no text goes out
@@ -330,6 +337,8 @@ class Supervision:
         told = dict(steps=len(out), last_steps=out[-STEPS_SHOWN:])
         if fields := {k: self.fields[k] for k in FIELD_KINDS if self.fields.get(k) in FIELD_RESULTS}:
             told["fields"] = fields
+        if self.requirements is not None:
+            told["requirements"] = [w if w in WORDS else "unverified" for w in self.requirements.words()]
         return told
 
     def status(self) -> dict:
@@ -360,7 +369,7 @@ class Supervision:
         )
         if code in ("done", "question_for_person"):
             final["text"] = self.private(out.reason) or WITHHELD
-        self.final, self.brain, self.job = final, None, None
+        self.final, self.brain, self.job, self.requirements = final, None, None, None
 
 
 # ------------------------------------------------------------- the local read
@@ -476,7 +485,15 @@ async def _read(s, region, refused) -> dict:
 
 # ------------------------------------------------------------------ operations
 async def _run(
-    s, text, mode=None, executor="", read_only=False, local_read=False, region=None, caller_local=True
+    s,
+    text,
+    mode=None,
+    executor="",
+    read_only=False,
+    local_read=False,
+    region=None,
+    caller_local=True,
+    requirements=None,
 ) -> dict:
     def refused(code):
         return dict(task_id=None, state="refused", code=code)
@@ -494,6 +511,9 @@ async def _run(
         return refused("app_not_attached")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TASK_CHARS:
         return refused("invalid_request")
+    needed = parse_requirements(requirements)
+    if needed is None or (needed and local_read is True):  # a local read does nothing that could be met
+        return refused("invalid_request")
     if s.turn_busy():
         return refused("busy")
     if local_read is True:  # no model, no input: the mode and the executor do not matter
@@ -508,7 +528,7 @@ async def _run(
     provider = executor or s.cfg.provider
     if not egress.is_local("provider", provider, s.cfg):  # nor one of Ollama's cloud models
         return refused("executor_not_local")
-    sup = Supervision(s, text)
+    sup = Supervision(s, text, needed)
     try:
         started = await s.start(text, mode, provider, local_only=True, supervision=sup)
     except egress.LocalOnlyError:

@@ -16,7 +16,8 @@ in place of a plain `freefall mcp`, with the Freefall app running.
 
 1. `freefall_status`: go on only when `app_attached` is true.
 2. `freefall_run_task`: one step per call, with a result that shows on the
-   screen. A request of one or two actions is one step.
+   screen. A request of one or two actions is one step. With several results,
+   list them in `requirements` (see below).
 3. Poll `freefall_task_status` every few seconds. Do not step in while it says
    `running`. `waiting_for_person`: the user has to answer on their computer;
    tell them, and wait.
@@ -31,6 +32,16 @@ in place of a plain `freefall mcp`, with the Freefall app running.
 
 `text` often says it was withheld: the screen could not be read in full. That
 is normal. Go by `final_state` and `code`, and do not ask for it another way.
+
+`requirements` (at most 10 short sentences) makes `done` mean that each one was
+seen on the screen, also on an earlier page: `["The event is saved", "The title
+field shows \"Weekly report\""]`. Name results that show as text, not actions.
+Double quotes mean that this exact text must be visible at the end, in the
+language of the app; for something that has to be gone, use none. The status has
+one word for each, in your order: `met`, `unmet`, or `unverified` (it could not
+be checked). `final_state` `unknown` with `requirements_open`: the executor said
+done but not all were met, so ask the user or check with a new step before
+repeating anything. They give no permission and change no confirmation.
 
 To have the screen read for a program on this computer (not for you), call
 `freefall_run_task` with `read_only: true` and `local_read: true`, only over

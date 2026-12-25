@@ -920,6 +920,8 @@ class Brain:
         self._done_summary: str | None = None
         self._check = False  # this turn asked for `check fields`
         self._question: str | None = None  # supervised mode: what this turn asked the supervisor
+        # Supervised mode: what must be seen before done counts (requirements.py). None: nothing asked.
+        self._reqs = getattr(self.cfg.supervision, "requirements", None)
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -1013,6 +1015,8 @@ class Brain:
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
+            if self._reqs is not None:
+                fields = self._reqs.hide(fields)
             if self.redactor is not None:
                 fields = self._labelled_all(fields)
             self.telemetry.event(type_, **fields)
@@ -1079,16 +1083,17 @@ class Brain:
             return None
         return Mapping.for_frame(frame).to_shot(gx, gy)
 
-    async def _decide(self, questions, *, text: str, images=()) -> list | None:
+    async def _decide(self, questions, *, text: str, images=(), decider=None, timeout=None) -> list | None:
         self._decide_blip = None
-        if self.decider is None:
+        decider = decider or self.decider
+        if decider is None:
             return None
         t0 = time.perf_counter()
         try:
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
             # cancel that lands as the answer arrives (tests/test_no_wait_for.py).
-            async with asyncio.timeout(DECIDE_TIMEOUT_S):
-                answers = await self.decider.decide(questions, text=text, images=list(images))
+            async with asyncio.timeout(timeout or DECIDE_TIMEOUT_S):
+                answers = await decider.decide(questions, text=text, images=list(images))
         except Exception as exc:
             self._decide_blip = BLIP_WAIT_S if isinstance(exc, TimeoutError) else blip_delay(exc)
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
@@ -1097,7 +1102,7 @@ class Brain:
         ms = (time.perf_counter() - t0) * 1000
         self._log(
             "decision",
-            backend=getattr(self.decider, "name", ""),
+            backend=getattr(decider, "name", ""),
             ms=round(ms, 1),
             answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
         )
@@ -1264,19 +1269,25 @@ class Brain:
             steps,
             failed_model=result.failed_model,
             dry_run=self.cfg.dry_run,
+            requirements_open=self._reqs is not None and self._reqs.refused and bool(self._reqs.open()),
         )
         out.reason = private(out.reason)
         self.outcome = out
         self._log("outcome", state=out.state, reason=out.reason, status=result.status)
         if not self.cfg.receipts_dir:
             return
+        reason = out.reason
+        if self._reqs is not None:
+            reason = self._reqs.hide(reason)
+            for step in steps:
+                step.command, step.reason = self._reqs.hide(step.command), self._reqs.hide(step.reason)
         r = evidence.Receipt(
             task_id=self.cfg.receipt_id or time.strftime("%Y%m%d-%H%M%S-") + f"{id(self) % 100000:05d}",
             request=private(task),
             started=self._started_wall,
             finished=time.time(),
             state=out.state,
-            reason=out.reason,
+            reason=reason,
             status=result.status,
             turns=self._turn_records,
             steps=steps,
@@ -2596,6 +2607,8 @@ class Brain:
             self._held_at = hold_at if cmd.verb == "hold" else None
         elif cmd.verb == "release" and cmd.args.get("key") == "all" and res.error is None:
             self._held_at = None
+        if self._reqs is not None and not self.cfg.dry_run and (cmd.verb in MUTATING or cmd.verb == "release"):
+            self._reqs.acted(timing.dispatched_t, res.posted_client_t)
         if cmd.verb in MUTATING:
             # The settle wait is for the last line sent, failed or not; the
             # no-change check is for the last line that succeeded (#263): its
@@ -2944,6 +2957,8 @@ class Brain:
         table = self.table
         # What models read of the table: private values as labels.
         shown = self._shown = self._for_models(table)
+        if self._reqs is not None:
+            self._reqs.see(frame, shown, self.page(), len(self.confirmed))
         self._ui_kinds = ui_rules.kinds_on(table)
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
@@ -2971,6 +2986,8 @@ class Brain:
         cursor_px = self._cursor_px(frame)
         read = self._past_view(self._planner_history())
         hints = [h if h in self.private_hints else self._labelled(h) for h in self.hints]
+        if self._reqs is not None:
+            hints.append(self._labelled(self._reqs.hint()))
         label_hint = self.redactor.hint() if self.redactor else None
         parts = dict(
             task=self.task,
@@ -3014,6 +3031,7 @@ class Brain:
             draw_visible=self.cfg.draw_visible,
             ask=self.cfg.supervision is not None,
             check=self.cfg.field_check is not None and not self.cfg.guide,
+            met=self._reqs is not None,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -3037,6 +3055,7 @@ class Brain:
             elements=table if table else None,
             ask=self.cfg.supervision is not None,
             check=self.cfg.field_check is not None and not self.cfg.guide,
+            met=self._reqs is not None,
         )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
@@ -3109,6 +3128,9 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
+                    continue
+                if self._reqs is not None and self._reqs.line(p):
+                    n_cmds += 1  # checked once the reply ended
                     continue
                 if p.verb == "check_fields":
                     # Runs once the lines before it did; its result comes with the next turn.
@@ -4260,6 +4282,7 @@ class Brain:
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and not self._retyped  # typing the same text again is not progress (public #1313)
                 and self.cfg.early_done_threshold is not None
+                and self._reqs is None  # done needs its evidence first
                 and self.decider is not None
                 and not self.cfg.dry_run
             ):
@@ -4380,6 +4403,8 @@ class Brain:
                 break
             reread = blip_retried = False
             result.commands += n
+            if self._reqs is not None:
+                await self._reqs.judge(self)
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
@@ -4478,6 +4503,26 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if self._reqs is not None:
+                    met = await self._reqs.check_done(self)
+                    if self.killswitch.stopped:
+                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                        break
+                    if not met:
+                        which = ", ".join(map(str, self._reqs.open()))
+                        self.print(f"done refused: open requirements {which}")
+                        self.feedback.append(
+                            f"You wrote done, but these requirements are open: {which}. Do what is missing. On the "
+                            'screen that shows it, write met N "exact text".'
+                        )
+                        if self._after_repeat(changes0, result):
+                            break
+                        if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                            self._done_summary = None
+                            continue
+                        result.status, result.summary = "unverified", summary
+                        result.error = "model said done but not every requirement was seen to be met"
+                        break
                 # Dry-run ends as done without a verdict, so it has nothing to gain.
                 retry_until = (
                     None if self.cfg.dry_run else start + self.cfg.max_seconds + (self.gate.user_wait.total - waited)
