@@ -37,6 +37,9 @@ enum Connect {
             guard let tol = PointerTolerance(rawValue: t) else { fail("--pointer-tolerance takes sensitive, standard or assistive") }
             cfg.pointerTolerance = tol
         }
+        // Issue #68: off by default, fixed default intervals.
+        cfg.inputOptions.typePerKey = args.flags.contains("type-per-key")
+        cfg.inputOptions.pointerPath = args.flags.contains("pointer-path")
         cfg.speakLive = args.flags.contains("speak")
         cfg.sendsMicrophone = false  // this client never opens the microphone (public #1182)
         // --tts system|openai|off: speak `say` lines (off by default here).

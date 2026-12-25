@@ -291,6 +291,20 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Settings > Input (issue #68): one key at a time, the pointer through
+    /// the way. Off by default; the executor reads them at session start.
+    @Published var typePerKey: Bool { didSet { inputOptionsChanged(oldValue != typePerKey, "typePerKey", typePerKey) } }
+    @Published var keyIntervalMs: Int { didSet { inputOptionsChanged(oldValue != keyIntervalMs, "keyIntervalMs", keyIntervalMs) } }
+    @Published var pointerPath: Bool { didSet { inputOptionsChanged(oldValue != pointerPath, "pointerPath", pointerPath) } }
+    @Published var pointerStepMs: Int { didSet { inputOptionsChanged(oldValue != pointerStepMs, "pointerStepMs", pointerStepMs) } }
+    var inputOptions: InputOptions {
+        InputOptions(typePerKey: typePerKey, keyIntervalMs: keyIntervalMs, pointerPath: pointerPath, pointerStepMs: pointerStepMs)
+    }
+    private func inputOptionsChanged(_ changed: Bool, _ key: String, _ value: Any) {
+        defaults.set(value, forKey: key)
+        if changed, session != nil { connect() }
+    }
+
     // Spoken replies (Settings > Voice). Applied to the next session.
     @Published var voiceOn: Bool { didSet { defaults.set(voiceOn, forKey: "voiceOn"); speechChanged() } }
     @Published var voiceEngine: SpeechSettings.Engine { didSet { defaults.set(voiceEngine.rawValue, forKey: "voiceEngine"); speechChanged() } }
@@ -564,6 +578,10 @@ final class AppState: ObservableObject {
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
+        typePerKey = d.bool(forKey: "typePerKey")  // off unless turned on
+        keyIntervalMs = d.object(forKey: "keyIntervalMs") as? Int ?? InputOptions().keyIntervalMs
+        pointerPath = d.bool(forKey: "pointerPath")  // off unless turned on
+        pointerStepMs = d.object(forKey: "pointerStepMs") as? Int ?? InputOptions().pointerStepMs
         // Only the app's own store reads and writes the task history file: a
         // test's AppState never touches the user's history (public #1445).
         persistsHistory = store === AppState.store
@@ -1047,6 +1065,7 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
+        cfg.inputOptions = inputOptions
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         cfg.textRecognitionEnabled = textRecognitionEnabled
         cfg.capture.hidePasswordManagers = hidePasswordManagers

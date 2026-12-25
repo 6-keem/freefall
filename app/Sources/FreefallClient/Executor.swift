@@ -93,6 +93,16 @@ public final class Executor {
     public private(set) var lastPID: pid_t?
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
+    /// Settings > Input: one key at a time, the pointer through the way. Off by default.
+    public var inputOptions = InputOptions()
+    /// The options that apply in this mode: per-key typing in Background and
+    /// Drive, the pointer's way in Drive only (Background never moves it).
+    var planOptions: InputOptions {
+        var o = inputOptions
+        if mode != .background && mode != .drive { o.typePerKey = false }
+        if mode != .drive { o.pointerPath = false }
+        return o
+    }
     /// OS events actually posted (not planned), for proofs and tests.
     public private(set) var postedCount = 0
     /// Element focused by the last background click, used by `type`.
@@ -263,6 +273,8 @@ public final class Executor {
     }
 
     struct TargetLeftFront: Error {}
+    /// A stop or the person's input came while events were going out.
+    struct Stopped: Error, CustomStringConvertible { var description: String { "stopped" } }
     /// Keys refused before they are posted; `message` is the outcome's error.
     struct RefusedKeys: Error { let message: String }
     static let sessionChordRefused = "bad_command: system chord (lock, log out or Force Quit) is never sent"
@@ -499,8 +511,16 @@ public final class Executor {
         noteTyping(cmd)
         defer { noteTyping(cmd) }  // where the keys ended up, too
         var out = executeUnchecked(cmd, mapping: mapping, confirmed: confirmed)
-        guard out.ok, mode != .dryRun, mode != .guide, case .type(let text) = cmd,
-              out.observed["typed_match"] == nil else { return out }
+        guard out.ok, mode != .dryRun, mode != .guide, case .type(let text) = cmd else { return out }
+        // How it was typed, when one key at a time is on.
+        if planOptions.typePerKey {
+            if !planOptions.typesPerKey(text) {
+                out.observed["typing"] = "input_method"
+            } else if out.via == "pid-events" || out.via == "hid-events" {
+                out.observed["typing"] = "per_key"
+            }
+        }
+        guard out.observed["typed_match"] == nil else { return out }
         if let m = readBack(text) { out.observed["typed_match"] = m }
         return out
     }
@@ -569,7 +589,9 @@ public final class Executor {
         var planFailed = false
         if cmd.element == nil {
             do {
-                planned = try EventPlanner.plan(cmd, mapping: mapping, held: &planHeld)
+                let options = planOptions
+                planned = try EventPlanner.plan(cmd, mapping: mapping, held: &planHeld, options: options,
+                                                pointer: options.pointerPath ? pointerLocation() : nil)
             } catch {
                 planFailed = true
             }
@@ -707,6 +729,9 @@ public final class Executor {
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
         do {
             for e in evs {
+                // Stop and the person's input end the batch at once (one key
+                // or one step at most), not after the last event.
+                if isCancelled() { throw Stopped() }
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the
@@ -994,7 +1019,7 @@ public final class Executor {
     }
 
     func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty, !planOptions.typesPerKey(text) else { return nil }  // one key at a time: events, not one insert
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).

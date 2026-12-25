@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:0}nav{display:flex;gap:8px;padding:12px 32px;background:#eee}
+.top{position:relative}.top>span{display:inline-block;width:160px;padding:12px;border-radius:6px;cursor:default}
+.top:hover>span{background:#ddd}ul[role=menu]{list-style:none;margin:0;padding:4px 0;border:1px solid #888;background:#fff;
+position:absolute;top:100%;left:0;width:220px;z-index:5}li{padding:8px 14px;cursor:pointer}li:hover{background:#e6eeff}
+main{padding:32px}</style>
+<title>Example Shop: your account</title>
+<!-- Issue #68: a hover-intent menu. It opens when the pointer moves over
+     "Account" (two pointer moves on the page within 300 ms, the last one on
+     it), not when the pointer appears there at once, and closes 300 ms after
+     the pointer leaves it. A click on "Account" does nothing. -->
+<nav><div class="top" id="shop"><span>Shop</span></div>
+<div class="top" id="account"><span>Account</span><ul role="menu" id="menu" hidden>
+<li role="menuitem" id="orders">Orders</li><li role="menuitem" id="download">Download my data</li><li role="menuitem" id="settings">Settings</li></ul></div></nav>
+<main><h1>Your account</h1><p id="msg">Choose an item in the Account menu.</p></main>
+<script>
+const $=id=>document.getElementById(id);let last=-1e9,shut=null,done=null;
+document.addEventListener("mousemove",e=>{const now=performance.now();
+ if($("account").contains(e.target)){clearTimeout(shut);shut=null;if(now-last<=300)$("menu").hidden=false}
+ else if(!$("menu").hidden&&!shut){shut=setTimeout(()=>{$("menu").hidden=true;shut=null},300)}
+ last=now});
+for(const li of document.querySelectorAll("li"))li.onclick=()=>{done=li.id;$("msg").textContent=li.textContent+" opened";$("menu").hidden=true};
+window.state=()=>({done,open:!$("menu").hidden});
+</script>
