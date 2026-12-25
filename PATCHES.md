@@ -9,7 +9,7 @@ Since 2026-12-25 upstream comes in as a merge instead (`git merge
 upstream/main` on a branch of `privacy`, merged with a merge commit): the
 branch is published, so its history is not rewritten. A patch upstream has
 taken over is then removed by resolving to upstream's version, not by
-dropping a commit. Last merged: upstream 6a7010a (0.3.1 and later).
+dropping a commit. Last merged: upstream 3e3ff81.
 
 When upstream merges the work a patch ports or overlaps, drop that commit
 in the rebase (`git rebase -i`, or `git rebase --onto`).

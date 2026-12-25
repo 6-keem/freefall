@@ -8,7 +8,7 @@ import pytest
 from freefall.act.executor import ExecResult
 from freefall.brain.loop import NO_ACKNOWLEDGEMENT, RunResult
 from freefall.clock import ActionTiming
-from freefall.commands import parse_line
+from freefall.commands import Command, parse_line
 from freefall.config import Config
 from freefall.mcp import QUERIES
 from freefall.providers.base import ProviderError
@@ -125,6 +125,24 @@ def test_a_turn_whose_click_never_went_out_is_no_visit_for_the_loop_guard():
         brain._turn_actions, brain._turn_points = ["click 20 20"], [(20, 20)] if ran else []
         brain._after_repeat(None, RunResult("max_turns"))
     assert len(brain._visits) == 1
+
+
+def test_element_names_in_the_planner_history_are_labelled_and_stay_off_after_a_local_turn():
+    brain, *_ = brain_with([table(*PLAIN)])
+    element = {"role": "AXButton", "title": "x" * 70 + " ada@example.com"}
+    cmd = Command("el_press", {"el": 1, "element": element}, "press #1")
+    brain.router.last = "cloud"
+    brain._note_element(cmd, "ok")
+    assert "[EMAIL_1" in brain._planner_history()[-1] and "ada@" not in brain._planner_history()[-1]
+    brain.router.last = "local"
+    brain._note_element(cmd, "ok")
+    assert brain._planner_history()[-1] == "press #1 (ok)"
+
+
+def test_a_copy_of_a_line_skipped_as_a_revisit_is_skipped_too():
+    brain, *_ = brain_with([table(*PLAIN)])
+    brain._repeat_streak, brain._repeat_tail = 0, "click 20 20"
+    assert brain._repeats(parse_line("click 20 20"))
 
 
 def test_only_reading_mcp_operations_have_a_deadline():
