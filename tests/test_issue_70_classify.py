@@ -183,6 +183,7 @@ def test_a_later_reason_to_ask_takes_the_line_away_from_the_supervisor():
         return SimpleNamespace(
             _resend_verdict=lambda c, v, s: v,
             _secure_focus_asks=lambda c, v: v,
+            _unseen_field_asks=lambda c, f, focused, v: v,
             send_guard=SimpleNamespace(verdict=guard, kind=lambda *a: kind),
             _target_name=lambda c: "Next",
         )

@@ -61,6 +61,7 @@ from ..providers.base import (
 )
 from ..redact import error_text
 from .. import personal_fields
+from .. import unseen_field
 from ..screen_redact import find as find_private
 from ..screen_redact import make as make_redactor
 from . import first_press, settle
@@ -2046,6 +2047,16 @@ class Brain:
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
+    def _unseen_field_asks(self, cmd: Command, frame, focused, v: Verdict) -> Verdict:
+        """Typing into, or focusing, a field of which nothing is drawn asks,
+        whatever the confirmations setting (unseen_field.py)."""
+        if v.action == "deny" or v.force or (el := unseen_field.field(cmd, focused)) is None:
+            return v
+        if not unseen_field.blank(frame, self.table, el):
+            return v
+        self._log("unseen_field_ask", line=cmd.raw)
+        return Verdict("confirm", unseen_field.REASON, v.risk, v.decision_ms, v.backend, force=True)
+
     def reads_tables(self) -> bool:
         """This session reads element tables from the client (it has sent
         one), so a frame without one is a failed read."""
@@ -2670,7 +2681,7 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(cmd, self._guarded(cmd, await assessment, sends, search))
+            verdict = await self._finalize(cmd, self._guarded(cmd, await assessment, sends, search, frame, focused))
             self.send_guard.answered(verdict)
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
@@ -2755,7 +2766,7 @@ class Brain:
             await self._start_retry(cmd, frame)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, task=self.task, **(plan or {}))
-            verdict = await self._finalize(cmd, self._guarded(cmd, again, sends, search))
+            verdict = await self._finalize(cmd, self._guarded(cmd, again, sends, search, frame, focused))
             self.send_guard.answered(verdict)
             if cmd.verb in ("type", "el_type"):
                 remember_typed(cmd.args.get("text"), typed_kind(verdict.reason))
@@ -4139,12 +4150,13 @@ class Brain:
         self._sent = [(0, key) for _, key in earlier._sent] + self._sent
         self.send_guard.shown += earlier.send_guard.shown  # sent by a run before it, as the screen showed
 
-    def _guarded(self, cmd: Command, assessed: Verdict, sends: tuple[str, str, str] | None, search: bool) -> Verdict:
+    def _guarded(self, cmd: Command, assessed: Verdict, sends, search: bool, frame=None, focused=()) -> Verdict:
         """The gate's verdict after the checks of the brain: a secure field,
-        a second send, an open record. A line the supervisor may classify
+        a field nothing of is drawn, a second send, an open record. A line the supervisor may classify
         (issue #70) stays one only when none of them asked, and the line
         sends, submits, returns or opens nothing the send guard knows of."""
-        asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, assessed), sends)
+        asked = self._unseen_field_asks(cmd, frame, focused, self._secure_focus_asks(cmd, assessed))
+        asked = self._resend_verdict(cmd, asked, sends)
         v = self.send_guard.verdict(cmd, asked)
         if v.classify and (
             v is not assessed or sends is not None or self.send_guard.kind(cmd, False, self._target_name(cmd), search)

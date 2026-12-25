@@ -119,6 +119,7 @@ def __getattr__(name):
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
+MAX_UNDRAWN = 32  # blacked-out fields a frame may name as having nothing drawn (unseen_field.py)
 ACTION_TIMES_KEPT = 200
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
@@ -1039,6 +1040,14 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        # Blacked-out fields with nothing drawn under them (unseen_field.py).
+                        undrawn = d.get("undrawn")
+                        if isinstance(undrawn, list) and len(undrawn) <= MAX_UNDRAWN:
+                            f.meta["undrawn"] = [
+                                r
+                                for r in undrawn
+                                if isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r)
+                            ]
                         # When the pixels were captured (client clock). Only a
                         # real time at or before the frame's own `ts` counts:
                         # _settle trusts it to place the frame after an input.

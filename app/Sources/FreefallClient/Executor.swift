@@ -652,6 +652,9 @@ public final class Executor {
         if !confirmed, mode == .background || mode == .drive, Self.goesToFocusedField(cmd), typesIntoSecureField() {
             return Self.secureFieldRefusal
         }
+        if mode == .background || mode == .drive, case .type = cmd, let why = typesIntoHiddenField() {
+            return ExecOutcome(ok: false, error: Self.fieldNotShownError, via: "none", observed: ["detail": why])
+        }
         if planFailed { return ExecOutcome(ok: false, error: "no_frame_mapping", via: "none") }
         if cmd.isShow {  // points and ink: the overlay draws them, in every mode
             return ExecOutcome(ok: true, via: "overlay", postedAt: clock.now(), cursor: cursor)
@@ -1462,6 +1465,14 @@ public final class Executor {
             return out
         }
         if case .focusElement = cmd {} else if !now.enabled { return fail("element_disabled") }
+        // Typing, or focus for typing, only into a field the person can see (#96).
+        var forTyping = false
+        switch cmd {
+        case .typeElement: forTyping = true
+        case .focusElement, .pressElement: forTyping = node.isText || node.isSecure
+        default: break
+        }
+        if forTyping, let why = fieldNotShown(node) { return fail(Self.fieldNotShownError, why) }
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: node.summary, cursor: center)
         }
@@ -1620,6 +1631,55 @@ public final class Executor {
         case .webArea(let page): return !pageClean(page)
         default: return true
         }
+    }
+
+    /// A field that is not visibly shown (FieldVisibility, #96): typing into
+    /// it, or focusing it for typing, is refused and nothing is posted.
+    public static let fieldNotShownError = "field_not_shown"
+
+    /// Why `node` may not be typed into, or nil. Replaceable in tests.
+    public lazy var fieldNotShown: (AXNode) -> String? = { Self.liveFieldNotShown($0) }
+
+    /// Why the focused field of the app keys go to may not be typed into, or
+    /// nil (nothing focused, not a text field, or it cannot be read).
+    /// Replaceable in tests.
+    public lazy var typesIntoHiddenField: () -> String? = { [unowned self] in
+        // Drive: the shared app, else the frontmost one, where the keys go.
+        let pid: pid_t? = mode == .drive ? (targetApp == nil ? frontmostPID() : targetApp.flatMap { Apps.find($0)?.processIdentifier })
+                                         : targetPID(at: nil)
+        guard let pid, let f = AXNode.application(pid: pid).focused, f.isText || f.isSecure else { return nil }
+        return self.fieldNotShown(f)
+    }
+
+    /// What the accessibility tree says of `node`'s visibility. A field whose
+    /// frame cannot be read is not judged here (an element line on it is
+    /// already stale).
+    static func liveFieldNotShown(_ node: AXNode) -> String? {
+        focusAX.setTimeout(node.element)
+        guard let frame = node.frame else { return nil }
+        var clips: [CGRect] = []
+        var ancestors: [AXNode] = []
+        var up = node.parent
+        while let a = up, ancestors.count < 64, a.role != "AXWindow", a.role != "AXApplication" {
+            ancestors.append(a)
+            if ["AXScrollArea", "AXWebArea"].contains(a.role), let f = a.frame { clips.append(f) }
+            up = a.parent
+        }
+        func same(_ a: AXNode, _ b: AXNode) -> Bool { CFEqual(a.element, b.element) }
+        let app = AXNode.application(pid: node.pid)
+        return FieldVisibility.problem(
+            frame: frame, hidden: (node.attr("AXHidden") as? Bool) ?? false,
+            window: node.node(kAXWindowAttribute)?.frame, displays: displayBounds, clips: clips,
+            hit: { p in
+                guard let h = app.element(at: p) else { return .unknown }
+                var at: AXNode? = h
+                for _ in 0..<8 {
+                    guard let n = at else { break }
+                    if same(n, node) { return .field }
+                    at = n.parent
+                }
+                return ancestors.contains { same($0, h) } ? .unknown : .other
+            })
     }
 
     /// The same for an element of the table (`type #N`): a password field,

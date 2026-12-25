@@ -523,8 +523,11 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     /// ts). The brain counts a frame captured after a command's `at` as
     /// showing it, even when the frame arrives before the acknowledgement.
     public var captured: Double?
+    /// Blacked-out fields with nothing drawn under them, `[x, y, w, h]` in
+    /// frame pixels (#96): the brain asks before typing into one.
+    public var undrawn: [[Int]]?
     public init(seq: UInt32, width: Int, height: Int, display: UInt32, scale: Double, changedRect: [Int]?, region: [Double]? = nil,
-                windows: Int? = nil, captured: Double? = nil) {
+                windows: Int? = nil, captured: Double? = nil, undrawn: [[Int]]? = nil) {
         self.seq = seq
         self.width = width
         self.height = height
@@ -534,6 +537,7 @@ public struct FrameMeta: Codable, Equatable, Sendable {
         self.region = region
         self.windows = windows
         self.captured = captured
+        self.undrawn = undrawn
     }
 }
 
