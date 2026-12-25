@@ -17,7 +17,8 @@ A task ends in one of four states, with a reason:
   step was unknown, mismatched or refused after the last success.
 - `needs_human`: a typed value did not read back, the run ended on a
   question, or a refused line was the last thing it tried.
-- `unknown`: an action was never acknowledged, or done was not verified.
+- `unknown`: an action was never acknowledged, or done was not verified, or an
+  earlier try may already have sent it (`may_have_sent`, open_sends.py).
 - `failed`: an error, a stop, a timeout or the turn limit; a model or
   provider error is named.
 
@@ -55,7 +56,8 @@ STATES = ("done", "needs_human", "unknown", "failed")
 # Outcome.code: why, as a fixed word with nothing of the run in it (supervised mode).
 CODES = frozenset(
     "done typed_text_mismatch model_error question_for_person not_acknowledged action_refused action_failed "
-    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer".split()
+    "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer "
+    "may_have_sent".split()
 )
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
 # A wide net; decide/commits.py, the words the gate asks about, adds the rest.

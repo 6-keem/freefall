@@ -1049,6 +1049,7 @@ async def _run_async(args, cfg: Config) -> int:
 
     from .evidence import receipts_dir
     from .known_values import parse as known_values_parse
+    from .open_sends import OpenSends, sends_dir
     from .privacy_route import make_router
 
     brain = Brain(
@@ -1081,6 +1082,7 @@ async def _run_async(args, cfg: Config) -> int:
             known_values=known_values_parse(cfg.known_values) or None,
             receipts_dir=receipts_dir(cfg.data_dir) if cfg.receipts else "",
             evidence_retention_days=cfg.evidence_retention_days,
+            open_sends=OpenSends(sends_dir(cfg.data_dir), cfg.evidence_retention_days),
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,

@@ -90,6 +90,7 @@ from ..platforms import resolve_platform
 from . import ui_rules
 from .click_verdicts import ClickVerdicts, click_point
 from .prompt import build_context, system_prompt
+from .send_guard import BLOCKED, SendGuard
 from .same_screen import CELL, few_cells, moving_cells, near_cell, same_screen
 from .stream_guard import StreamGuard
 
@@ -316,6 +317,9 @@ class BrainConfig:
     receipts_dir: str = ""
     evidence_retention_days: float = 7.0
     receipt_id: str = ""
+    # Sends whose result is not known yet, on disk (open_sends.OpenSends):
+    # none is repeated without a look and a yes. None: not kept.
+    open_sends: Any = None
     # Supervised mode (server/supervise.py): what the executor saw is noted
     # there, so nothing of it reaches the supervisor. None: not supervised.
     supervision: Any = None
@@ -871,6 +875,7 @@ class Brain:
             if getattr(self.gate, "decider", None) is decider:
                 self.gate.decider = self.decider
         self.print = printer or Printer(clock)
+        self.send_guard = SendGuard(self, self.cfg.open_sends)
         self.cursor = cursor
         self.ax_chain = ax_chain
         self.user_idle = user_idle
@@ -1104,6 +1109,14 @@ class Brain:
         return answers
 
     async def _execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
+        """Run `cmd`; a send is on record until its result is known."""
+        if self.send_guard.in_brain and (why := self.send_guard.before_send(cmd)):
+            return ExecResult(cmd, error=why)
+        res = await self._execute_line(cmd, frame)
+        self.send_guard.result(res.error is not None and self._may_have_sent(cmd, res.error))
+        return res
+
+    async def _execute_line(self, cmd: Command, frame: Frame | None) -> ExecResult:
         """Run `cmd`. A label the planner typed (`type "[EMAIL_1]"`) becomes
         its value here and nowhere else: the gate, the printed events and the
         next turn's context keep the label."""
@@ -1173,12 +1186,7 @@ class Brain:
         else:
             ack = "failed"
         verify = res.typed_match if cmd.verb in ("type", "el_type") and res.typed_match else "unchecked"
-        name = ""
-        if self.table is not None:
-            el = self.table.get(cmd.args["el"]) if "el" in cmd.args else None
-            if el is None and "x" in cmd.args and "y" in cmd.args:
-                el = self._hit(cmd.args["x"], cmd.args["y"])
-            name = element_name(el) if el else ""
+        name = self._target_name(cmd)
         step = evidence.Step(
             timing.turn,
             timing.index,
@@ -1199,6 +1207,15 @@ class Brain:
                 step.before = f"step-{n}-before.jpg"
                 self._thumbs[step.before] = thumb
                 self._after_pending.append((step, f"step-{n}-after.jpg", frame.seq))
+
+    def _target_name(self, cmd: Command) -> str:
+        """The name of the element a line acts on, "" when it has none."""
+        if self.table is None:
+            return ""
+        el = self.table.get(cmd.args["el"]) if "el" in cmd.args else None
+        if el is None and "x" in cmd.args and "y" in cmd.args:
+            el = self._hit(cmd.args["x"], cmd.args["y"])
+        return element_name(el) if el else ""
 
     def _step_wall(self, timing: ActionTiming) -> float | None:
         """Epoch time the step's event was posted, never before the receipt's start."""
@@ -1265,6 +1282,8 @@ class Brain:
             failed_model=result.failed_model,
             dry_run=self.cfg.dry_run,
         )
+        if out.state == "failed" and self.send_guard.may_have_sent():
+            out = evidence.Outcome("unknown", BLOCKED, "may_have_sent")
         out.reason = private(out.reason)
         self.outcome = out
         self._log("outcome", state=out.state, reason=out.reason, status=result.status)
@@ -2402,6 +2421,8 @@ class Brain:
             focused = self._focused()
         cmd = self._snap(cmd)
         sends = self._send_key(cmd, focused) if self._sends(cmd, focused) else None
+        search = (bool(focused) and all(is_search_field(f) for f in focused)) or self._opener_seen(focused)
+        self.send_guard.prepare(cmd, timing, sends, self._target_name(cmd), search)
         if cmd.verb == "point":
             if assessment is not None:
                 assessment.cancel()  # each line the pointer returns is gated on its own
@@ -2454,9 +2475,9 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(
-                cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
-            )
+            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
+            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            self.send_guard.answered(verdict)
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
             # Name the kind the logs keep for this value (a password, a credential, a payment).
@@ -2526,7 +2547,9 @@ class Brain:
             await self._start_retry(cmd, frame)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, task=self.task, **(plan or {}))
-            verdict = await self._finalize(cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends))
+            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends)
+            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            self.send_guard.answered(verdict)
             if cmd.verb in ("type", "el_type"):
                 remember_typed(cmd.args.get("text"), typed_kind(verdict.reason))
             timing.extra["verdict"] = verdict.action
@@ -2941,6 +2964,9 @@ class Brain:
         self._sort_local_lines()
         if self.router is not None:
             await self._route(turn, frame)
+        if not await self.send_guard.look(frame):
+            self.killswitch.trigger(BLOCKED)
+            return 0, True
         table = self.table
         # What models read of the table: private values as labels.
         shown = self._shown = self._for_models(table)
@@ -4189,6 +4215,7 @@ class Brain:
         with self.acting():
             try:
                 result = await self._run(task)
+                await self.send_guard.finish(result)
                 self._receipt(task, result)
                 return result
             except BaseException as exc:

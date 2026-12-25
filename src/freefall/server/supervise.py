@@ -61,7 +61,9 @@ from ..brain.prompt import plain_note
 from ..commands import ELEMENT_VERBS, VERBS, is_ocr
 from ..elements import TEXT_KEYS, ElementTable
 from ..evidence import CODES, STATES
+from ..brain.send_guard import open_kinds
 from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest, normalize
+from ..open_sends import CODE
 from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..redact import MARK, redact
 from ..safety import egress
@@ -351,6 +353,8 @@ class Supervision:
         state, code = (out.state, out.code) if out else ("failed", "ended_early")
         if self.unanswered and code == "question_for_person":
             code = "no_answer"
+        if out is None and self.session.lost_sends(self.id, supervised=True):
+            state, code = "unknown", CODE
         final = dict(
             task_id=self.id,
             state="finished",
@@ -358,6 +362,8 @@ class Supervision:
             code=code if code in CODES else "other",
             **self._steps(),
         )
+        if kinds := open_kinds(self.session.open_sends):
+            final["open_actions"] = kinds
         if code in ("done", "question_for_person"):
             final["text"] = self.private(out.reason) or WITHHELD
         self.final, self.brain, self.job = final, None, None
@@ -527,6 +533,16 @@ async def _status(s) -> dict:
 
 async def _task_status(s, id) -> dict:
     sup = s.supervised.get(id)
+    if sup is None and s.lost_sends(id, supervised=True):  # started before a restart
+        return dict(
+            task_id=id,
+            state="finished",
+            final_state="unknown",
+            code=CODE,
+            steps=0,
+            last_steps=[],
+            open_actions=open_kinds(s.open_sends),
+        )
     return sup.status() if sup else dict(task_id=None, state="unknown", code="unknown_task")
 
 
