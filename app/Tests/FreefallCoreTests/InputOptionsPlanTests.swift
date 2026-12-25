@@ -88,4 +88,24 @@ import Testing
         #expect(drags.map { ($0.y! * 10).rounded() / 10 } == [20.5, 40.5, 60.5, 80.5, 100.5])
         #expect(evs.last?.y == 100.5)
     }
+
+    @Test func japaneseFormTextIsSplitByWhatNeedsAnInputMethod() {
+        let o = InputOptions(typePerKey: true)
+        // Mixed text, katakana and half-width katakana keep the usual way, whole.
+        for text in ["Tokyo 東京", "カタカナ", "ｶﾞｯｺｳ", "第１高校"] {
+            #expect(!o.typesPerKey(text), "\(text)")
+        }
+        // Full-width digits and letters need no input method: one at a time.
+        #expect(o.typesPerKey("１２３ＡＢＣ"))
+        #expect(plan(.type(text: "１２"), o).map(\.describe) == ["unicode(\"１\")", "sleep(30ms)", "unicode(\"２\")"])
+    }
+
+    @Test func aDragWaitsAtTheDropPointBeforeTheRelease() {
+        // Without the way the last drag step is followed by a sleep before the
+        // release; with it too, or some apps miss the drop.
+        for (from, to) in [((40, 0), (40, 100)), ((40, 0), (45, 0))] {
+            let evs = plan(.drag(x1: from.0, y1: from.1, x2: to.0, y2: to.1), InputOptions(pointerPath: true))
+            #expect(evs.suffix(3).map(\.kind) == [.mouseDrag, .sleep, .mouseUp])
+        }
+    }
 }

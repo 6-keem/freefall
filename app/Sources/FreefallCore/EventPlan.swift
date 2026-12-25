@@ -193,6 +193,7 @@ public enum EventPlanner {
             if from != nil {
                 evs += path(from: (ax, ay), to: (bx, by), kind: .mouseDrag, flags: f, options: options)
                 evs.append(OSEvent(.mouseDrag, x: bx, y: by, flags: f))
+                evs.append(OSEvent(.sleep, ms: options.pointerStep))  // a beat at the drop point, as without the way
                 evs.append(OSEvent(.mouseUp, x: bx, y: by, flags: f))
                 return evs
             }

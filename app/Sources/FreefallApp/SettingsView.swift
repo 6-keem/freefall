@@ -173,7 +173,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.typePerKey) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Type one key at a time")
-                    Text("For pages that react to each key, like suggestion lists. Background and Drive. Korean, Japanese and Chinese text is typed the usual way.")
+                    Text("For pages that react to each key, like suggestion lists. Background and Drive. Text with Korean, kana or kanji is typed the usual way, so this does not help suggestions that follow kana or kanji.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
