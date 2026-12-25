@@ -947,7 +947,7 @@ public final class ClientSession {
             DispatchQueue.main.async {
                 self?.send(EventType.axText, AXText(queryID: q.query_id, frame: mapping.map { [$0.shotW, $0.shotH] } ?? [0, 0],
                                                     texts: read.texts, truncated: read.truncated ? true : nil,
-                                                    blocked: read.blocked ? true : nil))
+                                                    blocked: read.blocked ? true : nil, bundle: app?.bundleIdentifier))
             }
         }
     }

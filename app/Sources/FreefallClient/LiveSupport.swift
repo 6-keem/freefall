@@ -229,11 +229,7 @@ public enum AXSearch {
         var seen = 0
         while let n = stack.popLast(), seen < maxNodes {
             seen += 1
-            if n.role == "AXWebArea" {
-                if let url = n.attr("AXURL") as? URL { return url.host?.lowercased() }
-                if let s = n.string("AXURL") { return URL(string: s)?.host?.lowercased() }
-                return nil
-            }
+            if n.role == "AXWebArea" { return n.pageHost }
             stack.append(contentsOf: n.children.reversed())
         }
         return nil

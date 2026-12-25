@@ -797,12 +797,16 @@ public final class SecureFieldMask: @unchecked Sendable {
     ]
 
     static func isPersonal(_ el: AXUIElement, role: String, subrole: String) -> Bool {
-        guard ElementContext.maskPersonalFields, ElementContext.personalRoles.contains(role) else { return false }
-        let names = personalNameAttributes.map { name -> String in
+        isPersonal(role: role, subrole: subrole) { name in
             if case .value(let s) = string(el, name) { return s }
-            return ""
+            return nil
         }
-        return ElementContext.isPersonal(role: role, subrole: subrole, names: names)
+    }
+
+    /// The same for an element read another way (ScreenText).
+    static func isPersonal(role: String, subrole: String, name: (String) -> String?) -> Bool {
+        guard ElementContext.maskPersonalFields, ElementContext.personalRoles.contains(role) else { return false }
+        return ElementContext.isPersonal(role: role, subrole: subrole, names: personalNameAttributes.map { name($0) ?? "" })
     }
 
     static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] {

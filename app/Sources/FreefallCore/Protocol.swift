@@ -263,7 +263,11 @@ public struct AXText: Codable, Equatable, Sendable {
         public var y: Int
         public var w: Int
         public var h: Int
-        public init(text: String, x: Int, y: Int, w: Int, h: Int) {
+        /// The hosts of the web pages it is in, outermost first; empty when one
+        /// is not known, nil when it is in no page (allowed_hosts).
+        public var hosts: [String]?
+        public init(text: String, x: Int, y: Int, w: Int, h: Int, hosts: [String]? = nil) {
+            self.hosts = hosts
             self.text = text
             self.x = x
             self.y = y
@@ -277,7 +281,9 @@ public struct AXText: Codable, Equatable, Sendable {
     public var texts: [Item]
     public var truncated: Bool?
     public var blocked: Bool?
-    public init(queryID: String, frame: [Int], texts: [Item], truncated: Bool? = nil, blocked: Bool? = nil) {
+    public var bundle: String?  // the app that was read
+    public init(queryID: String, frame: [Int], texts: [Item], truncated: Bool? = nil, blocked: Bool? = nil, bundle: String? = nil) {
+        self.bundle = bundle
         query_id = queryID
         self.frame = frame
         self.texts = texts

@@ -33,6 +33,8 @@ input. The client reads the target app's window text in full (`ax.read`) and
 it is kept, in memory only, for a process on this computer to fetch in chunks
 with `local_read` on the brain's control socket. No MCP tool returns it: the
 supervisor gets the number of chunks. It is not logged and has no receipt.
+With allowed_hosts set, a browser gives only the text inside pages on an
+allowed site (every page around a frame counts), not its own tabs and bars.
 
 `check fields` (issue #35): `fields` in a status is the last one, a word from
 FIELD_RESULTS per kind in FIELD_KINDS. The answers it compares with are
@@ -63,6 +65,7 @@ from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest,
 from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..redact import MARK, redact
 from ..safety import egress
+from ..safety.hosts import refusal
 from ..screen_redact import LABEL, ScreenRedactor
 
 WITHHELD = "(text withheld: it could not be made private)"
@@ -449,12 +452,22 @@ async def _read(s, region, refused) -> dict:
         return refused("read_failed")
     if reply.get("blocked"):  # a password manager, a never-touch app, or no window to read
         return refused("app_excluded")
-    texts = []
+    patterns, bundle = s.cfg.allowed_hosts, reply.get("bundle")
+    if patterns and not bundle:  # a client that does not say which app and sites it read
+        return refused("client_cannot_read")
+    texts, complete, withheld = [], not reply.get("truncated"), False
     for item in reply["texts"]:
         text = item["text"].strip()
-        if text and _inside(item, region) and (not texts or texts[-1] != text):
+        if not text or not _inside(item, region):
+            continue
+        if any(refusal("read", None, bundle, host, patterns) for host in item.get("hosts") or [None]):
+            withheld = True
+            complete = complete and "hosts" not in item  # the browser's own bars are not missed
+        elif not texts or texts[-1] != text:
             texts.append(text)
-    read = LocalRead(texts, not reply.get("truncated"), reply["frame"])
+    if withheld and not texts:
+        return refused("site_not_allowed")
+    read = LocalRead(texts, complete, reply["frame"])
     s.supervised[read.id] = read
     for old in [i for i, x in s.supervised.items() if isinstance(x, LocalRead)][:-READS_KEPT]:
         del s.supervised[old]
