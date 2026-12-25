@@ -1,0 +1,17 @@
+body { font: 15px/1.5 sans-serif; margin: 0 0 40px; padding: 0 24px; color: #222; }
+nav { padding: 10px 0; border-bottom: 1px solid #ccc; }
+nav a { margin-right: 14px; }
+main, section { max-width: 900px; }
+input[type="text"], input[type="password"], input[type="search"], textarea, select { font: inherit; padding: 4px; }
+button, .btn { font: inherit; padding: 5px 14px; cursor: pointer; }
+.btn { display: inline-block; background: #2b6; color: #fff; border-radius: 4px; }
+.fake { display: inline-block; border: 1px solid #888; padding: 6px 12px; margin: 4px; cursor: pointer; }
+.fake[aria-checked="true"] { background: #2b6; color: #fff; }
+.drop { border: 1px solid #888; padding: 5px 10px; width: 220px; cursor: pointer; }
+[role="listbox"] { border: 1px solid #888; width: 240px; background: #fff; }
+[role="option"] { padding: 4px 10px; cursor: pointer; }
+.tab { display: inline-block; padding: 6px 16px; border: 1px solid #888; cursor: pointer; }
+.modal { position: fixed; left: 300px; top: 140px; width: 460px; padding: 20px; background: #fff; border: 1px solid #555; box-shadow: 0 0 0 2000px #0006; }
+.error { color: #b00; }
+table.old { border-collapse: collapse; font-size: 13px; }
+table.old td, table.old th { border: 1px solid #999; padding: 3px 8px; text-align: left; }

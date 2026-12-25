@@ -348,7 +348,7 @@ check_input() {
 
 check_ports() {
   section "9. Ports"
-  local p pid comm
+  local p pid comm what want
   for p in 8765 8766 $LAB_PORTS; do
     if ! nc -z -G 1 127.0.0.1 "$p" >/dev/null 2>&1; then
       item ok "port $p free"
@@ -361,10 +361,16 @@ check_ports() {
       continue
     fi
     comm=$(basename "$(ps -o comm= -p "$pid" 2>/dev/null)")
-    case "$comm" in
-      *ython*|*reefall*) item ok "port $p held by this user's Freefall or lab server ($comm)" ;;
-      *) item wrong "port $p held by $comm of this user" "Quit $comm before the tests." ;;
+    # Only the program's name is printed: its arguments may hold private values.
+    case "$p" in
+      8765|8766) what="Freefall's brain" want='(^|[ /])freefall(\.cli)? (serve|mcp)( |$)' ;;
+      *) what="the lab server" want='(^|[ /])site_server\.py( |$)' ;;
     esac
+    if ps -o args= -p "$pid" 2>/dev/null | grep -Eq "$want"; then
+      item ok "port $p held by this user's $what ($comm)"
+    else
+      item wrong "port $p held by $comm of this user, not $what" "Quit $comm before the tests (or move it to another port)."
+    fi
   done
 }
 

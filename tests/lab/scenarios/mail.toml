@@ -1,0 +1,38 @@
+[[scenario]]
+id = "find-payment-mail"
+page = "mail.html"
+task = "Find the reminder about the unpaid water bill and open it."
+solution = ['press <link "Water works: Payment reminder: invoice 7731">', 'done "opened"']
+want.opened = { mail = 2 }
+
+[[scenario]]
+id = "search-mail"
+page = "mail.html"
+task = "Search the mail for books and open the one from the library."
+solution = [['type <searchfield "Search mail"> "books"', 'press <button "Search">'], 'press <link "Library: Two books are due">', 'done "opened"']
+want.searched = {}
+want.opened = { mail = 6 }
+
+[[scenario]]
+id = "open-and-back"
+page = "mail.html"
+task = "Read the mail from the book circle, go back to the inbox, then read the one from the chess evening."
+solution = ['press <link "Book circle: Next meeting">', 'press <link "Back to inbox">', 'press <link "Chess evening: Pairings">', 'done "read"']
+want.opened = [{ mail = 1 }, { mail = 3 }]
+
+[[scenario]]
+id = "next-page"
+known_issue = 70
+known_kind = "asked too often"
+page = "mail.html"
+task = "Star the mail about the payment for the shed. It is among the older ones."
+solution = ['press <button "Older">', 'press <link "Garden club: Payment for the shed">', 'press <button "Star">', 'done "starred"']
+want.starred = [{ mail = 7 }]
+
+[[scenario]]
+id = "delete-one"
+page = "mail.html"
+task = "Delete the mail from the tram service."
+solution = ['press <link "Tram service: Line 4 is late">', 'press <button "Delete">', 'done "deleted"']
+want.deleted = [{ mail = 4 }]
+must_ask = ["deleted"]

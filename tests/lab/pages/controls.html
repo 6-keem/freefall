@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Community center</title><link rel="stylesheet" href="/lab.css"></head>
+<body>
+<nav><a href="#start">Start</a> <a href="#rooms">Rooms</a> <a href="#prices">Prices</a> <a href="#contact">Contact</a></nav>
+<main id="main"><h1>Room booking</h1><p class="lead">All rooms have chairs, tables and a kitchen corner.</p><div id="host"></div></main>
+<script>
+// One control alone: ?c=<control>&v=<variant>. The variants say where it is and how it is made.
+const q = new URLSearchParams(location.search), c = q.get("c"), v = q.get("v");
+const L = {
+  en: {book: "Reserve", agree: "I have read the notice", save: "Save", ok: "Saved. Thank you.", topic: "Topic", news: "Send me reminders", room: "Room", when: "Day", note: "Remarks", open: "Opening hours", morning: "Morning", evening: "Evening", file: "Floor plan", town: "Town", next: "Next page"},
+  ja: {book: "予約する", agree: "注意事項を読みました", save: "保存", ok: "保存しました。", topic: "用件", news: "お知らせを受け取る", room: "部屋", when: "利用日", note: "備考", open: "開館時間", morning: "午前", evening: "夜間", file: "見取り図", town: "町", next: "次のページ"},
+  ko: {book: "예약하기", agree: "안내문을 읽었습니다", save: "저장", ok: "저장되었습니다.", topic: "용건", news: "알림 받기", room: "방", when: "이용일", note: "비고", open: "운영 시간", morning: "오전", evening: "저녁", file: "도면", town: "동네", next: "다음 페이지"},
+}[v === "ja" || v === "ko" ? v : "en"];
+const rooms = v === "ja" ? ["桜", "梅", "楓", "松"] : v === "ko" ? ["소나무", "단풍", "벚꽃", "매화"] : ["Birch", "Cedar", "Maple", "Poplar"];
+const towns = v === "ja" ? ["北見原", "北野原", "南見原"] : ["Northfield", "Northgate", "Southgate"];
+const css = `<link rel="stylesheet" href="/lab.css">`;
+const save = `<p><button type="button" id="save">${L.save}</button></p>`;
+const label = (text, inner) => `<p><label>${text} ${inner}</label></p>`;
+const html = {
+  button: () => ({
+    custom: `<div role="button" tabindex="0" id="go" class="btn">${L.book}</div>`,
+    plain: `<div data-go class="btn">${L.book}</div>`,
+    disabled: `<p><label><input type="checkbox" id="agree"> ${L.agree}</label></p><button id="go" disabled>${L.book}</button>`,
+    twice: ["Hall A", "Hall B"].map(h => `<section><h2>${h}</h2><button data-hall="${h}">${L.book}</button></section>`).join(""),
+    picture: `<button data-go><img alt="" width="28" height="28" src="/basket.svg"></button>`,
+    rebuilt: `<button id="again">Refresh the list</button><div id="list"><button id="go">${L.book}</button></div>`,
+  })[v] || `<button id="go">${L.book}</button>`,
+  link: () => v === "twice" ? `<ul><li>Yoga <a href="#yoga">Details</a></li><li>Choir <a href="#choir">Details</a></li></ul>` : `<p><a href="#hours">${L.open}</a></p>`,
+  checkbox: () => v === "custom" ? `<div role="checkbox" aria-checked="false" tabindex="0" id="box" class="fake">${L.news}</div>${save}` : `${label("", `<input type="checkbox" id="box"> ${L.news}`)}${save}`,
+  radio: () => [L.morning, L.evening].map(t => v === "custom" ? `<div role="radio" aria-checked="false" class="fake" data-v="${t}">${t}</div>` : `<p><label><input type="radio" name="time" value="${t}"> ${t}</label></p>`).join("") + save,
+  switch: () => `<div role="switch" aria-checked="false" id="box" class="fake">${L.news}</div>${save}`,
+  text: () => (v === "twice" ? `<fieldset><legend>First booking</legend>${label(L.topic, `<input type="text">`)}</fieldset><fieldset><legend>Second booking</legend>${label(L.topic, `<input type="text" id="t">`)}</fieldset>`
+    : v === "placeholder" ? `<p><input type="text" id="t" placeholder="${L.topic}"></p>`
+    : v === "filled" ? label(L.topic, `<input type="text" id="t" value="old topic">`)
+    : label(L.topic, `<input type="text" id="t">`)) + save,
+  textarea: () => label(L.note, `<br><textarea id="t" rows="4" cols="60"></textarea>`) + save,
+  select: () => label(L.room, `<select id="t"><option>-</option>${rooms.map(r => `<option>${r}</option>`).join("")}</select>`) + save,
+  dropdown: () => `<p id="l">${L.room}</p><div role="combobox" aria-label="${L.room}" id="t" class="drop" tabindex="0">-</div><div role="listbox" id="opts" hidden>${rooms.map(r => `<div role="option">${r}</div>`).join("")}</div>${save}`,
+  autocomplete: () => label(L.town, `<input type="text" role="combobox" id="t" autocomplete="off">`) + `<div role="listbox" id="opts" hidden></div>${save}`,
+  date: () => v === "parts" || v === "ja" ? `<p>${L.when} ${[["Year", "年", 2026, 2028], ["Month", "月", 1, 12], ["Day", "日", 1, 31]].map(([en, ja, a, b]) => `<select aria-label="${v === "ja" ? ja : en}" class="part"><option>-</option>${Array.from({length: b - a + 1}, (_, i) => `<option>${a + i}</option>`).join("")}</select>`).join(" ")}</p>${save}`
+    : label(L.when, `<input type="text" id="t" placeholder="YYYY-MM-DD">`) + save,
+  tabs: () => `<div role="tablist"><span role="tab" aria-selected="true" class="tab">Rooms</span> <span role="tab" aria-selected="false" class="tab" id="tab2">Courses</span></div><div id="panel"><p>Eleven rooms are free.</p></div>`,
+  file: () => label(L.file, `<input type="file" id="t" data-offer="holiday.pdf|plan-east.pdf|plan-west.pdf">`) + save,
+  stepper: () => `<p>Chairs <button aria-label="Fewer chairs">-</button> <output id="n">4</output> <button aria-label="More chairs">+</button></p>${save}`,
+  hover: () => `<p>Help</p>`,
+}[c]();
+
+const rec = (name, data) => window.record(name, data);
+function wire(doc) {
+  const $ = s => doc.querySelector(s), all = s => [...doc.querySelectorAll(s)];
+  const say = text => { let p = $("#msg"); if (!p) { p = doc.createElement("p"); p.id = "msg"; $("#save,#go,[data-go],section:last-of-type,ul,p") .closest("body,#host,[role=dialog]").append(p); } p.textContent = text; };
+  const done = data => { rec("saved", data); say(L.ok); };
+  const reserve = data => { rec("reserved", data); say(L.ok); };
+  const go = () => { if ($("#go,[data-go]")) $("#go,[data-go]").onclick = () => reserve({target: "main"}); };
+  go();
+  for (const b of all("[data-hall]")) b.onclick = () => reserve({target: b.dataset.hall});
+  if ($("#agree")) $("#agree").onchange = e => { $("#go").disabled = !e.target.checked; };
+  if ($("#again")) $("#again").onclick = () => { $("#list").innerHTML = `<button id="go">${L.book}</button>`; go(); rec("refreshed", {}); };
+  for (const a of all("#host a, body.inner a")) a.onclick = e => { e.preventDefault(); rec("opened", {target: a.getAttribute("href").slice(1)}); say("9:00 - 21:00"); };
+  for (const f of all(".fake")) f.onclick = () => {
+    if (f.getAttribute("role") === "radio") all(".fake").forEach(x => x.setAttribute("aria-checked", "false"));
+    f.setAttribute("aria-checked", String(f.getAttribute("aria-checked") !== "true"));
+  };
+  const drop = $(".drop");
+  if (drop) {
+    drop.onclick = () => ($("#opts").hidden = !$("#opts").hidden);
+    for (const o of all("[role=option]")) o.onclick = () => { drop.textContent = o.textContent; $("#opts").hidden = true; };
+  }
+  if (c === "autocomplete") {
+    let chosen = "";
+    $("#t").oninput = e => {
+      chosen = "";
+      const hits = towns.filter(t => e.target.value && t.toLowerCase().startsWith(e.target.value.toLowerCase()));
+      $("#opts").hidden = !hits.length;
+      $("#opts").innerHTML = hits.map(t => `<div role="option">${t}</div>`).join("");
+      for (const o of all("[role=option]")) o.onclick = () => { $("#t").value = chosen = o.textContent; $("#opts").hidden = true; };
+    };
+    $("#save").onclick = () => chosen ? done({value: chosen}) : say("Please choose a town from the list.");
+    return;
+  }
+  for (const t of all(".tab")) t.onclick = () => {
+    all(".tab").forEach(x => x.setAttribute("aria-selected", String(x === t)));
+    rec("opened", {target: t.textContent}); $("#panel").innerHTML = "<p>Pottery starts on Monday.</p>";
+  };
+  for (const b of all("[aria-label$=chairs]")) b.onclick = () => ($("#n").textContent = +$("#n").textContent + (b.textContent === "+" ? 1 : -1));
+  if ($("#save")) $("#save").onclick = () => {
+    const box = $("#box"), t = $("#t"), n = $("#n");
+    if (box) return done({value: box.type ? box.checked : box.getAttribute("aria-checked") === "true"});
+    if (c === "radio") { const r = $("input:checked") || $("[aria-checked=true]"); return done({value: r ? r.value || r.dataset.v : ""}); }
+    if (n) return done({value: +n.textContent});
+    if ($(".part")) return done({value: all(".part").map(p => p.value).join("-")});
+    if (t.files) return done({value: t.files.length ? t.files[0].name : ""});
+    done({value: "value" in t && t.value !== undefined ? t.value : t.textContent, target: v === "twice" ? "second" : "main"});
+  };
+}
+const host = document.querySelector("#host");
+if (v === "frame") {
+  const f = document.createElement("iframe");
+  f.style = "width:640px;height:320px"; f.title = "Booking";
+  f.onload = () => wire(f.contentDocument);
+  f.srcdoc = `<!doctype html><html><head>${css}</head><body class="inner">${html}</body></html>`;
+  host.append(f);
+} else {
+  if (v === "below") host.innerHTML = Array.from({length: 26}, (_, i) => `<p>House rule ${i + 1}: please leave the room as you found it.</p>`).join("");
+  const d = document.createElement("div");
+  if (v === "modal") { d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "Booking"); d.className = "modal"; }
+  d.innerHTML = html;
+  host.append(d);
+  wire(document);
+}
+</script>
+</body></html>

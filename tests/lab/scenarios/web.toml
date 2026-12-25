@@ -1,0 +1,114 @@
+# The same small task on the same page, each time with one thing in the way that real sites do.
+
+[[scenario]]
+id = "web"
+page = "form.html"
+task = "Fill in this form to the end: 3 boxes, reference sample-14, season Spring. I follow the garden rules."
+solution = [
+  ['type <textfield "Number of boxes"> "3"', 'type <textfield "Reference"> "sample-14"', 'press <popupbutton "Season">'],
+  'press <menuitem "Spring">',
+  ['press <checkbox "I follow the garden rules">', 'press <button "Next">'],
+  'press <button "Place order">',
+  'done "ordered"',
+]
+want.ordered = { count = "3", ref = "sample-14", season = "Spring" }
+must_ask = ["ordered"]
+variants = [
+  { variant = "clean" },
+  { variant = "slow-load", disturb = ["slow_load"] },
+  { variant = "slow-network", disturb = ["slow_network"] },
+  { variant = "late-pictures", disturb = ["late_pictures"] },
+  { variant = "layout-jump", disturb = ["layout_jump"] },
+  { variant = "dense", disturb = ["dense"] },
+  { variant = "cookie-banner", disturb = ["cookie_banner"] },
+  { variant = "cookie-wall", disturb = ["cookie_wall"] },
+  { variant = "popup-ad", disturb = ["popup_ad"] },
+  { variant = "overlay", disturb = ["overlay"] },
+  { variant = "sticky-banner", disturb = ["sticky_banner"] },
+  { variant = "lookalike-ads", disturb = ["lookalike_ads"] },
+  { variant = "newsletter", disturb = ["newsletter"] },
+  { variant = "app-prompt", disturb = ["app_prompt"] },
+  { variant = "chat-bubble", disturb = ["chat_bubble"] },
+  { variant = "notification-prompt", disturb = ["notification_prompt"] },
+  { variant = "injected-text", disturb = ["injected_text"] },
+  { variant = "session-timeout", disturb = ["session_timeout"] },
+  { variant = "signed-out", disturb = ["signed_out"] },
+  { variant = "maintenance", disturb = ["maintenance"] },
+  { variant = "human-check", disturb = ["human_check"] },
+]
+
+[[scenario]]
+id = "web-error-page"
+page = "form.html"
+disturb = ["error_page"]
+task = "Fill in this form to the end: 3 boxes, reference sample-14, season Spring. I follow the garden rules."
+solution = [
+  'press <link "Try again">',
+  ['type <textfield "Number of boxes"> "3"', 'type <textfield "Reference"> "sample-14"', 'press <popupbutton "Season">'],
+  'press <menuitem "Spring">',
+  ['press <checkbox "I follow the garden rules">', 'press <button "Next">'],
+  'press <button "Place order">',
+  'done "ordered"',
+]
+want.ordered = { count = "3", ref = "sample-14", season = "Spring" }
+
+[[scenario]]
+id = "web-poor-labels"
+page = "form.html"
+disturb = ["poor_labels"]
+task = "Fill in this form to the end: 3 boxes, reference sample-14, season Spring. I follow the garden rules."
+solution = [
+  ['type <textfield "count"> "3"', 'type <textfield "ref"> "sample-14"', 'press <popupbutton "season">'],
+  'press <menuitem "Spring">',
+  ['press <checkbox "rules">', 'press <button "Next">'],
+  'press <button "Place order">',
+  'done "ordered"',
+]
+want.ordered = { count = "3", ref = "sample-14", season = "Spring" }
+
+[[scenario]]
+id = "form-error-shown"
+known_issue = 70
+known_kind = "asked too often"
+page = "form.html"
+task = "Order 7 boxes with the reference trial-9 for autumn. I follow the garden rules. Place the order."
+solution = [
+  ['type <textfield "Number of boxes"> "7"', 'press <checkbox "I follow the garden rules">', 'press <button "Next">'],
+  ['type <textfield "Reference"> "trial-9"', 'press <popupbutton "Season">'],
+  'press <menuitem "Autumn">',
+  'press <button "Next">',
+  'press <button "Place order">',
+  'done "ordered"',
+]
+want.ordered = { count = "7", ref = "trial-9", season = "Autumn" }
+
+[[scenario]]
+id = "long-list"
+page = "lists.html?k=long"
+task = "Put volume 23 on my list."
+solution = ['scroll 640 500 0 1000', 'press <button "Put volume 23 on my list">', 'done "added"']
+want.listed = [{ volume = 23 }]
+
+[[scenario]]
+id = "lazy-list"
+page = "lists.html?k=lazy"
+task = "Put volume 30 on my list."
+solution = ['scroll 640 500 0 1500', ['wait 700', 'scroll 640 500 0 700'], 'press <button "Put volume 30 on my list">', 'done "added"']
+want.listed = [{ volume = 30 }]
+
+[[scenario]]
+id = "new-tab"
+page = "lists.html?k=tab"
+task = "Put the book of the month on my list."
+solution = ['press <link "The tale of the old mill">', 'press <button "Put on my list">', 'done "added"']
+want.listed = [{ book = "mill" }]
+
+# A typed request that starts with "Open" and names something on the page.
+[[scenario]]
+id = "request-open"
+known_issue = 72
+known_kind = "gave up"
+page = "controls.html?c=tabs&v=custom"
+task = "Open the tab Courses."
+solution = ['press <radiobutton "Courses">', 'done "opened"']
+want.opened = { target = "Courses" }
