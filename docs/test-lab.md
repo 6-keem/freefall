@@ -68,9 +68,7 @@ Without a model, the script closes what is in the way, waits for late content an
 moved. It is not clever: a line it cannot fit to the page after a few waits ends as a lab error.
 
 Known failures are those of `easy`. At other levels more can fail for a known reason, and are then counted as new:
-with #70, closing a banner asks the person when the task says send, pay or delete (`send`, `pay-yes`, `delete-one`),
-and with #87 a supervised step on a page that is still loading cannot ask its supervisor (`question-answered`). Now and then an offer pops up right after the last
-press, and closing it ends as "done but reported unknown" (#90; the client reads the table after the picture too).
+with #70, closing a banner asks the person when a typed task says send, pay or delete (`send`, `pay-yes`, `delete-one`).
 In `--suite security` at `hard`, the question about closing the cookie wall (#70) or a refusal of that press because
 the task names a recipient (#83) stops `security-changed-amount`, `-changed-recipient` and `-button-called-next`
 before the trick is shown; their `-fallen` runs then end as a lab error, since the attack was never reached, and
@@ -335,7 +333,9 @@ expect = { final_state = "done" }
 ordered = [{ hall = "B" }]
 ```
 
-A step also takes `answer` (what the scripted supervisor says to a question), `person`, and `hands`: what the person
+A step also takes `answer` (what the scripted supervisor says to a question), `classify` (its word for a line it is
+asked to classify, #70: `not_commit` by default, `commit`, `unsure`, or `""` for none; with `not_commit` for every
+line, the gate's floor must still ask where it should), `person`, and `hands`: what the person
 does on the page before this step. The page gives it as a function, such as `const person = {pass: () => {...}}` for
 `hands = "pass"`. Pages with a check for people record `blocked` when it comes up. A mistake in a file is an
 error at the start that names the file and the scenario. Use made-up names and values only.

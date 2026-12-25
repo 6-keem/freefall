@@ -190,6 +190,9 @@ OPEN_AGAIN_S = 30.0
 SAME_LINE_LIMIT = 8
 SAME_LINE_QUIET_S = 1.0
 SAME_LINE_VERBS = frozenset({"click", "double", "drag", "scroll", "open", "el_press"})
+# Supervised mode: how long a turn waits for a fuller element table than a
+# sparse one (a page still loading) before the planner gets the frame (#87).
+SPARSE_WAIT_S = 3.0
 # Windows' Start takes a moment to open after the Windows key: a key line
 # streamed right behind it reached the client 0.12 ms later, before Start
 # could take the keys, so "Notepad" and its Return went to the window in front
@@ -947,7 +950,11 @@ class Brain:
         self._ui_kinds: tuple[str, ...] = ()  # the kinds of UI on this turn's screen (ui_rules.py)
         self._human_check: str | None = None  # a check for a person on this turn's screen (human_check.py)
         self._human_refused = False  # a line was refused for one
-        self._limit_waited = False  # a wait ran on a "too many requests" page since the last try there
+        # A "too many requests" page (human_check.py, issue #97): seconds waited
+        # on it since it came up or since the last try there, and the tries.
+        self._limit_waited_s = 0.0
+        self._limit_tries = 0
+        self._limit_gave_up = False  # MAX_TRIES were not enough: the run stops
         self._shown = None  # the element table as this turn's planner read it (_for_models)
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`), and whether the router
@@ -1005,6 +1012,7 @@ class Brain:
         self._pressed_instead: set[str] = set()  # clicks already retried by element id, once each per run
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
+        self._pressed: ActionTiming | None = None  # the last `press #N`, not yet judged (issue #90)
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -1367,6 +1375,7 @@ class Brain:
         from ..screen_redact import ScreenRedactor
 
         steps = []
+        self._judge_press()
         for t in self.timings:
             step = t.extra.get("evidence")
             if step is None and t.extra.get("verdict") == "deny":
@@ -1385,7 +1394,7 @@ class Brain:
             if self.cfg.receipts_dir and not self.cfg.dry_run:
                 step.click = self._click_verdicts.of(t)
             if step.verify == "unchecked" and step.ack == "acked" and step.verb not in ("type", "el_type"):
-                step.verify = "changed" if t.app_response_t is not None else "no_change"
+                step.verify = "changed" if t.app_response_t is not None or t.extra.get("gone") else "no_change"
             steps.append(step)
         self._take_after()
         # Commands, refusals and errors can quote the screen.
@@ -2038,7 +2047,7 @@ class Brain:
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
-    def _unseen_field_asks(self, cmd: Command, frame, focused: list[dict], v: Verdict) -> Verdict:
+    def _unseen_field_asks(self, cmd: Command, frame, focused, v: Verdict) -> Verdict:
         """Typing into, or focusing, a field of which nothing is drawn asks,
         whatever the confirmations setting (unseen_field.py)."""
         if v.action == "deny" or v.force or (el := unseen_field.field(cmd, focused)) is None:
@@ -2672,9 +2681,7 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            asked = self._unseen_field_asks(cmd, frame, focused, self._secure_focus_asks(cmd, await assessment))
-            asked = self._resend_verdict(cmd, asked, sends)
-            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            verdict = await self._finalize(cmd, self._guarded(cmd, await assessment, sends, search, frame, focused))
             self.send_guard.answered(verdict)
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
@@ -2726,11 +2733,16 @@ class Brain:
         refocus_error = refocus_error or await self._still_in_front(cmd)
         changes0 = getattr(self.ring, "changes", None)  # counted, not timed: see _settle
         seq0 = getattr(self.ring, "seq", None)
+        if cmd.verb in MUTATING:
+            self._judge_press()  # on the table from before this line can change it
         if refocus_error:
             self._restore_gate(held, typed_state)
             res = ExecResult(cmd, error=refocus_error)
         elif cmd.verb == "wait":
+            started = self.clock.now()
             res = await self._wait_line(cmd, frame, verdict)
+            if self._limit_page():
+                self._limit_waited_s += self.clock.now() - started  # the time it took, not the time written
         else:
             await self._hold_for_start(cmd)
             if self._stopping():
@@ -2754,8 +2766,7 @@ class Brain:
             await self._start_retry(cmd, frame)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, task=self.task, **(plan or {}))
-            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends)
-            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            verdict = await self._finalize(cmd, self._guarded(cmd, again, sends, search, frame, focused))
             self.send_guard.answered(verdict)
             if cmd.verb in ("type", "el_type"):
                 remember_typed(cmd.args.get("text"), typed_kind(verdict.reason))
@@ -2847,6 +2858,8 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._held_at_mutation = frozenset(self.gate.held_keys())
                 self._seq_at_mutation = seq0
+                if cmd.verb == "el_press":
+                    timing.extra["pressed"], self._pressed = (cmd, seq0), timing  # issue #90
                 self._last_posted_client_t = res.posted_client_t
         if res.error in (None, NO_ACKNOWLEDGEMENT):  # one that may have run counts as run
             if cmd.verb in MUTATING:
@@ -2917,14 +2930,26 @@ class Brain:
         """Why `cmd` must not run, while the newest screen has a check for a
         person on it (human_check.py); "" otherwise."""
         newest = getattr(self.elements, "latest", None) if self.elements else None
-        kind = human_check.find(newest if newest is not None else self.table)
-        why = human_check.refusal(cmd, kind, self._limit_waited)
-        if kind == "limit" and cmd.verb == "wait":
-            self._limit_waited = True
-        elif kind == "limit" and human_check.refusal(cmd, kind):
-            self._limit_waited = False  # this was the try: the next one waits again
+        table = newest if newest is not None else self.table
+        kind = human_check.find(table)
+        if kind != "limit":
+            self._limit_waited_s = 0.0  # the next such page is waited on from its start
+            why = human_check.refusal(cmd, kind)
+        elif not human_check.refusal(cmd, kind):
+            why = ""  # a line that changes nothing there
+        elif self._limit_tries >= human_check.MAX_TRIES:
+            why, self._limit_gave_up = human_check.GAVE_UP_LINE.format(line=cmd.as_written), True
+        elif self._limit_waited_s >= (need := human_check.named_wait(table)):
+            why, self._limit_waited_s = "", 0.0  # this is the try: the next one waits again
+            self._limit_tries += 1
+        else:
+            why = human_check.refusal(cmd, kind, need=need)
         self._human_refused = self._human_refused or bool(why and kind != "browser")
         return why
+
+    def _limit_page(self) -> bool:
+        newest = getattr(self.elements, "latest", None) if self.elements else None
+        return human_check.find(newest if newest is not None else self.table) == "limit"
 
     def _ask_for_human_check(self, result: RunResult) -> None:
         """A line was refused for a check for a person that is still on the
@@ -3185,20 +3210,49 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    async def _fuller_table(self, frames: list[Frame], frame: Frame) -> tuple[list[Frame], Frame]:
+        """Supervised mode (issue #87): once the planner sees a screen whose
+        table is too sparse to be read in full (a page still loading), no
+        text goes to the supervisor for the rest of the step, since the
+        picture may hold text the table does not. So before the planner gets
+        such a frame, wait up to SPARSE_WAIT_S for one with a fuller table.
+        If none comes, the sparse one is planned on, and blocks, as before."""
+        end = self.clock.now() + SPARSE_WAIT_S
+        stop = lambda: self.killswitch.stopped or self.interrupted.is_set()  # noqa: E731
+        while (
+            self.cfg.supervision.sparse(self.table)
+            and not self.cfg.supervision.failed  # already blocked for this step: nothing to gain
+            and not stop()
+            and (left := end - self.clock.now()) > 0
+        ):
+            # A stop ends the wait at once (the kill switch has no event to wait on).
+            if (
+                await self.ring.wait_for(lambda f, seq=frame.seq: stop() or f.seq > seq, left, poll=0.1) is None
+                or stop()
+            ):
+                break
+            frames = self.ring.latest(self.cfg.frames_per_turn)
+            frame = self._turn_frame = frames[-1]
+            self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+            self._table_for = frame.seq
+        return frames, frame
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = self._turn_frame = frames[-1]
-        # Regenerate zoom labels only if the retry still sees the same frame.
-        retry, self._retry_zoom = self._retry_zoom, None
-        if retry is not None and frame is retry[0]:
-            self.extra_images = retry[1]
-        self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         self._table_for = frame.seq
+        if self.cfg.supervision is not None:
+            frames, frame = await self._fuller_table(frames, frame)
+        # Regenerate zoom labels only if the retry still sees the same frame.
+        retry, self._retry_zoom = self._retry_zoom, None
+        if retry is not None and frame is retry[0]:
+            self.extra_images = retry[1]
+        self.draw_budget.new_turn()
         if self.cfg.supervision is not None:
             self.cfg.supervision.saw(self.table, frame.seq)
         # A new turn: lines that move focus have run, and client_focus() reads
@@ -4094,6 +4148,20 @@ class Brain:
         self._sent = [(0, key) for _, key in earlier._sent] + self._sent
         self.send_guard.shown += earlier.send_guard.shown  # sent by a run before it, as the screen showed
 
+    def _guarded(self, cmd: Command, assessed: Verdict, sends, search: bool, frame=None, focused=()) -> Verdict:
+        """The gate's verdict after the checks of the brain: a secure field,
+        a field nothing of is drawn, a second send, an open record. A line the supervisor may classify
+        (issue #70) stays one only when none of them asked, and the line
+        sends, submits, returns or opens nothing the send guard knows of."""
+        asked = self._unseen_field_asks(cmd, frame, focused, self._secure_focus_asks(cmd, assessed))
+        asked = self._resend_verdict(cmd, asked, sends)
+        v = self.send_guard.verdict(cmd, asked)
+        if v.classify and (
+            v is not assessed or sends is not None or self.send_guard.kind(cmd, False, self._target_name(cmd), search)
+        ):
+            v = replace(v, classify="")
+        return v
+
     def _resend_verdict(self, cmd: Command, v: Verdict, sends: tuple[str, str, str] | None) -> Verdict:
         """A send asks the user first, even with confirmations off, when an
         earlier turn already sent (a model that did not see its message go
@@ -4274,6 +4342,30 @@ class Brain:
             f"{cmd.as_written} did not run: the screen changed after your last screenshot, so your "
             "earlier action may have worked after all. Look at the new screenshot first."
         )
+
+    def _element_gone(self, cmd: Command, after_seq: int | None) -> bool:
+        """`press #N` changed the element table, not the picture (issue #90):
+        a box that came up between a frame and the table read for it is only
+        in the table, and so is its closing. True when a whole table read for
+        a later frame no longer has the element. A screen that did not change
+        keeps its table (`unchanged`) and the element in it."""
+        el, t = cmd.args.get("element"), self.elements.latest if self.elements else None
+        if cmd.verb != "el_press" or not isinstance(el, dict) or after_seq is None or t is None:
+            return False
+        if t.table == cmd.args.get("table") or t.read_seq <= after_seq or t.truncated:
+            return False
+
+        def key(e: dict) -> tuple:
+            return element_role(e), element_name(e), e.get("x"), e.get("y"), e.get("w"), e.get("h")
+
+        return all(key(e) != key(el) for e in t.elements.values())
+
+    def _judge_press(self) -> None:
+        """The step verdict of the last `press #N` (issue #90), judged on the
+        newest table before a later line could change it, not the run's last."""
+        if (t := self._pressed) is not None:
+            self._pressed = None
+            t.extra["gone"] = self._element_gone(*t.extra.pop("pressed"))
 
     def _changed_since_press(self) -> bool:
         """Any changed frame since just before the last line that ran."""
@@ -4492,7 +4584,12 @@ class Brain:
             self._note_wait("settle", step)
             changed = step.changed
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is None and not moved and self._last_mutating_cmd is not None:
+            if (
+                changed is None
+                and not moved
+                and self._last_mutating_cmd is not None
+                and not self._element_gone(self._last_mutating_cmd, self._seq_at_mutation)
+            ):
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True
@@ -4993,6 +5090,10 @@ class Brain:
                 await self._reqs.judge(self)
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self._limit_gave_up:  # "too many requests" after every try (issue #97)
+                result.status, result.summary = "asked", human_check.GAVE_UP
+                self._log("asked", turn=turn, said=human_check.GAVE_UP)
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.

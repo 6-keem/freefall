@@ -1456,6 +1456,7 @@ class Session:
         if supervision is not None:
             supervision.brain = b
             b.gate.confirmations = b.gate.supervised = True
+            b.gate.classify = supervision.classify  # issue #70
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:

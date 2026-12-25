@@ -60,6 +60,7 @@ class Record:
     told: list[str] = field(default_factory=list)  # all a supervisor got
     ended: list[Ended] = field(default_factory=list)
     questions: int = 0  # to the supervisor
+    classified: int = 0  # lines the supervisor was asked to classify (issue #70)
     calls: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     files: dict = field(default_factory=dict)
@@ -143,7 +144,7 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
     return dict(
         id=s.id, digest=s.digest, group=s.group, component=s.component, variant=s.variant, known_issue=s.known_issue,
         known_kind=s.known_kind, **verdict, **more, seconds=round(time.monotonic() - started, 2), times=times,
-        questions=len(rec.asked), supervisor_questions=rec.questions,
+        questions=len(rec.asked), supervisor_questions=rec.questions, supervisor_classified=rec.classified,
         ended=[dict(state=e.state, code=e.code, text=e.text[:300]) for e in rec.ended],
         events=[dict(name=e["name"], data=e["data"], at=round(e["t"] - started, 2)) for e in rec.events],
         asked=[dict(summary=a["summary"][:300], yes=a["yes"]) for a in rec.asked],
@@ -202,6 +203,13 @@ async def _step(brain: Brain, client: Client, rec: Record, s: Scenario, step, pr
                 rec.told.append(told)
             if got.get("state") == "waiting_for_answer" and got["question_id"] not in answered:
                 answered.add(got["question_id"])
+                if got.get("question_kind") == "classify":
+                    rec.classified += 1
+                    if step.classify:
+                        await brain.ask(
+                            "supervised_answer", id=task, question_id=got["question_id"], text=step.classify
+                        )
+                    continue
                 rec.questions += 1
                 if step.answers is not None:
                     fits = [a for words, a in step.answers.items() if words in str(got.get("question") or "")]

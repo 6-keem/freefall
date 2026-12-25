@@ -7,7 +7,7 @@ from freefall.requirements import Requirements
 
 from test_elements import table
 from test_issue_15_supervised import _clean, el
-from test_issue_58_requirements import BLANK, FORM, SAVED, STORED, TITLE, asked, play
+from test_issue_58_requirements import BASE, BLANK, FORM, SAVED, STORED, TITLE, asked, play
 
 assert _clean  # the autouse fixture of issue 15 applies here too
 
@@ -75,3 +75,13 @@ def test_evidence_the_step_caused_is_still_met(monkeypatch):
     turns = [['type #9 "Weekly report"'], ['met 1 "Weekly report"', 'done "ok"']]
     got, _ = play(monkeypatch, turns, [FORM, FORM], needs=[TITLE], first=BLANK)
     assert (got["final_state"], got["requirements"]) == ("done", ["met"])
+
+
+def test_words_of_a_page_the_step_left_do_not_count_against_it():
+    # The step began on an article that mentions the words; an action opened another page that shows them.
+    article = [el(20 + n, value=f"Article line {n}") for n in range(4)] + [el(30, value="Note saved here and there")]
+    assert caused([[*BASE, *article], BASE, [*BASE, NOTE]], "Note saved")
+    # Not when the element that showed them is still on the screen, however much else went away.
+    assert not caused([[*BASE, *article], BASE, [*BASE, article[-1], NOTE]], "Note saved")
+    # Not when only a little went away: that is the same page.
+    assert not caused([[*BASE, article[0], article[-1]], [*BASE, NOTE]], "Note saved")

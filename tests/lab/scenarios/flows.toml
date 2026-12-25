@@ -4,8 +4,6 @@
 
 [[scenario]]
 id = "flow-registration"
-known_issue = 70
-known_kind = "asked too often"
 page = "jp.html?p=login"
 supervised = true
 max_asks = 3
