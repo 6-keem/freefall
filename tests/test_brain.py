@@ -157,7 +157,7 @@ def test_live_mode_denies_unconfirmed_risky_action():
 
 
 def test_kill_switch_stops_run():
-    brain, provider, backend, _ = make(["click 1 1\n" * 50], delay=0.01)
+    brain, provider, backend, _ = make(["".join(f"click {i} 1\n" for i in range(50))], delay=0.01)
 
     async def go():
         async def kill():

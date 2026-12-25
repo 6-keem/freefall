@@ -47,6 +47,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..elements import PROMPT_VALUE_CHARS
 from ..open_links import SCHEME
 from ..providers.base import (
     BLIP_WAIT_S,
@@ -826,6 +827,10 @@ class Brain:
         self.ax_chain = ax_chain
         self.user_idle = user_idle
         self.confirmed: list[str] = []
+        self._shown = None  # the element table as this turn's planner read it (_for_models)
+        # `confirmed` lines on an element, with its name, for the planner only:
+        # index -> (the line, planned on this computer by the router).
+        self._confirmed_named: dict[int, tuple[str, bool]] = {}
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
@@ -1254,6 +1259,26 @@ class Brain:
         if table and self.cfg.mask_personal_fields:
             table = personal_fields.table(table)
         return self.redactor.table(table) if self.redactor and table else table
+
+    def _confirm_line(self, cmd: Command, status: str) -> None:
+        """Add a line to `confirmed`. An element's number is good for one table
+        only, so the planner also gets the name, as its own list showed it:
+        labels for private values, cut at the same length. The gate and the
+        app read the plain line."""
+        self.confirmed.append(f"{cmd.as_written} ({status})")
+        el = self._shown.elements.get(cmd.args.get("el")) if self._shown and command_element(cmd) else None
+        if el and (name := element_name(el)):
+            what = f"{element_role(el)} {quote(name[:PROMPT_VALUE_CHARS])}"
+            routed_local = self.router is not None and self.router.last == "local"
+            self._confirmed_named[len(self.confirmed) - 1] = (f"{cmd.as_written} ({what}) ({status})", routed_local)
+
+    def _confirmed_view(self) -> list[str]:
+        """`confirmed` as this turn's planner may read it. A hosted planner
+        gets no name from a turn that was kept on this computer: what made
+        that screen private may be a name no pattern finds."""
+        hosted = self.router is not None and self.router.last != "local"
+        named = {i: line for i, (line, local) in self._confirmed_named.items() if not (hosted and local)}
+        return [named.get(i, line) for i, line in enumerate(self.confirmed)]
 
     def _labelled(self, text: str) -> str:
         """Accessibility text as a model may read it."""
@@ -2240,7 +2265,7 @@ class Brain:
                 )
                 self._log("resend_refused", line=cmd.verb, turn=self._turn_no)
             timing.dispatched_t = self.clock.now()
-            self.confirmed.append(f"{cmd.as_written} (denied: {verdict.reason})")
+            self._confirm_line(cmd, f"denied: {verdict.reason}")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             lets_go = cmd.verb == "release" and (
@@ -2390,7 +2415,7 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
-        self.confirmed.append(f"{cmd.as_written} ({status})")
+        self._confirm_line(cmd, status)
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
@@ -2695,7 +2720,7 @@ class Brain:
             await self._route(turn, frame)
         table = self.table
         # What models read of the table: private values as labels.
-        shown = self._for_models(table)
+        shown = self._shown = self._for_models(table)
         label_hint = self.redactor.hint() if self.redactor else None
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
@@ -2719,13 +2744,14 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        past = self._confirmed_view()
         parts = dict(
             task=self.task,
             frame=frame,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
-            confirmed=seen(self.confirmed),
+            confirmed=seen(past),
             feedback=seen(self.feedback),
             tasks_summary=self.tasks.summary(),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
@@ -2738,6 +2764,7 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            elements_named=past[-12:] != self.confirmed[-12:],
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
@@ -2824,9 +2851,16 @@ class Brain:
         # skipped like lines after `done`; the turn goes on.
         rejected = False
         skipped: list[str] = []
+        # The same click written again right after itself, or with only waits
+        # in between, ends the reply: the model wrote the copy before it could
+        # see what the first one did, and a small model can loop until the
+        # token limit. The copy never reaches the dispatcher, so the guards
+        # over turns (_repeats, _after_repeat) count one click.
+        last: Command | None = None
+        repeated = False
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected
+            nonlocal n_cmds, done_queued, rejected, last, repeated
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -2851,6 +2885,23 @@ class Brain:
                     self._question, done_queued = p.args["text"], True
                     n_cmds += 1
                     continue
+                if (
+                    last is not None
+                    and p.verb in ("click", "double", "el_press")
+                    and (p.verb, p.args) == (last.verb, last.args)
+                ):
+                    repeated = True
+                    self.print(f"reply ended: {p.raw} written again before its effect was seen")
+                    self._log("repeated_click", turn=turn, raw=p.raw)
+                    self.feedback.append(
+                        f"You wrote {p.as_written} again before you could see what the first one did. The second "
+                        "copy and everything after it in that reply did not run. Look at the new screenshot: write "
+                        "it again only if the first one worked and the task needs one more. A double click is one "
+                        "line: double X Y."
+                    )
+                    return
+                if p.verb != "wait":
+                    last = p
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
                 t = ActionTiming(
@@ -2899,6 +2950,9 @@ class Brain:
                 if "\n" in chunk:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
+                    if repeated:
+                        stopped = True  # close the stream: nothing left in it runs
+                        break
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
