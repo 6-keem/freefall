@@ -34,6 +34,10 @@ OTHER = [el(n, value=f"Row {t}") for n, t in enumerate("abcdefghij", 1)] + [el(1
 TITLE, STORED, EXPORT = 'The title is "Weekly report"', "The form is saved", "The export is ready"
 YES = {"step_done": 0.9, "requirement_1": 0.9, "requirement_2": 0.9, "risk": 0}
 MET1 = 'met 1 "Weekly report"'
+# Evidence counts only when an action of the step showed it: a step starts with
+# an empty title, and typing it shows FORM.
+BLANK = [*FORM[:8], el(9, "AXTextField", label="Title", value=""), FORM[9]]
+TYPE = 'type #9 "Weekly report"'
 
 
 @asynccontextmanager
@@ -82,8 +86,8 @@ def asked(judge):
 # ------------------------------------------------------------------ whole runs
 def test_done_when_all_are_met(monkeypatch):
     seen = []
-    turns = [["press #7"], [MET1, 'met 2 "Changes saved"', 'done "ok"']]
-    got, judge = play(monkeypatch, turns, [SAVED], seen=seen)
+    turns = [[TYPE, "press #7"], [MET1, 'met 2 "Changes saved"', 'done "ok"']]
+    got, judge = play(monkeypatch, turns, [FORM, SAVED], seen=seen, first=BLANK)
     assert (got["final_state"], got["code"], got["requirements"]) == ("done", "done", ["met", "met"])
     assert asked(judge) == ["requirement_1", "requirement_2"]
     assert 'met N "exact text"' in seen[0][0] and f"1. (open) {TITLE}" in seen[0][1]
@@ -91,8 +95,8 @@ def test_done_when_all_are_met(monkeypatch):
 
 def test_one_missing_is_told_and_ends_unknown(monkeypatch):
     seen = []
-    turns = [["press #7"], [MET1, 'done "ok"']]
-    got, _ = play(monkeypatch, turns, [SAVED], seen=seen)
+    turns = [[TYPE, "press #7"], [MET1, 'done "ok"']]
+    got, _ = play(monkeypatch, turns, [FORM, SAVED], seen=seen, first=BLANK)
     assert (got["final_state"], got["code"]) == ("unknown", "requirements_open") and "text" not in got
     assert got["requirements"] == ["met", "unmet"]
     assert "these requirements are open: 2." in seen[2][1] and "1. (met)" in seen[2][1]
@@ -100,8 +104,8 @@ def test_one_missing_is_told_and_ends_unknown(monkeypatch):
 
 
 def test_a_missing_one_can_still_be_met(monkeypatch):
-    turns = [[MET1, 'done "ok"'], ["press #7"], ['met 2 "Changes saved"', 'done "ok"']]
-    got, _ = play(monkeypatch, turns, [SAVED])
+    turns = [[TYPE], [MET1, 'done "ok"'], ["press #7"], ['met 2 "Changes saved"', 'done "ok"']]
+    got, _ = play(monkeypatch, turns, [FORM, FORM, SAVED], first=BLANK)  # done is sent to the app too
     assert got["code"] == "done" and got["requirements"] == ["met", "met"]
 
 
@@ -124,27 +128,30 @@ def test_evidence_older_than_the_action_does_not_count(monkeypatch):
 
 
 def test_evidence_from_an_earlier_page_stays(monkeypatch):
-    turns = [[MET1, "press #8"], ['met 2 "Export ready"', 'done "ok"']]
-    got, judge = play(monkeypatch, turns, [OTHER], needs=[TITLE, EXPORT])
+    turns = [[TYPE], [MET1, "press #8"], ['met 2 "Export ready"', 'done "ok"']]
+    got, judge = play(monkeypatch, turns, [FORM, OTHER], needs=[TITLE, EXPORT], first=BLANK)
     assert got["code"] == "done" and got["requirements"] == ["met", "met"]
     assert asked(judge) == ["requirement_1", "requirement_2"]
 
 
 def test_a_reply_may_claim_act_and_say_done(monkeypatch):
     seen = []
-    got, _ = play(monkeypatch, [[MET1, "press #8", 'done "ok"']], [OTHER], needs=[TITLE], seen=seen)
-    assert got["code"] == "done" and len(seen) == 1  # the screen after the action was read before done counted
+    turns = [[TYPE], [MET1, "press #8", 'done "ok"']]
+    got, _ = play(monkeypatch, turns, [FORM, OTHER], needs=[TITLE], seen=seen, first=BLANK)
+    assert got["code"] == "done" and len(seen) == 2  # the screen after the action was read before done counted
 
 
 def test_a_later_action_that_undoes_it_counts(monkeypatch):
     changed = [*FORM[:8], el(9, "AXTextField", label="Title", value="Other"), FORM[9]]
-    got, _ = play(monkeypatch, [[MET1, 'type #9 "Other"'], ['done "ok"']], [changed], needs=[TITLE])
+    turns = [[TYPE], [MET1, 'type #9 "Other"'], ['done "ok"']]
+    got, _ = play(monkeypatch, turns, [FORM, changed], needs=[TITLE], first=BLANK)
     assert got["code"] == "requirements_open" and got["requirements"] == ["unmet"]
 
 
 def test_an_undo_in_the_reply_that_says_done_counts(monkeypatch):
     changed = [*FORM[:8], el(9, "AXTextField", label="Title", value="Other"), FORM[9]]
-    got, _ = play(monkeypatch, [[MET1, 'type #9 "Other"', 'done "ok"'], ['done "ok"']], [changed], needs=[TITLE])
+    turns = [[TYPE], [MET1, 'type #9 "Other"', 'done "ok"'], ['done "ok"']]
+    got, _ = play(monkeypatch, turns, [FORM, changed], needs=[TITLE], first=BLANK)
     assert got["code"] == "requirements_open" and got["requirements"] == ["unmet"]
 
 
@@ -165,9 +172,9 @@ class Kept(FakeDecider):
 
 @pytest.mark.parametrize("kept, words", [(0.9, ["met"]), (0.1, ["unmet"]), (None, ["unverified"])])
 def test_a_text_that_left_the_page_is_asked_about_once_at_done(monkeypatch, kept, words):
-    turns = [['met 1 "Changes saved"', "press #8"], ['done "ok"']]
+    turns = [["press #7"], ['met 1 "Changes saved"', "press #8"], ['done "ok"']]
     gone = [*SAVED[:-1], el(10, value="Page two")]
-    got, judge = play(monkeypatch, turns, [gone], needs=[STORED], first=SAVED, judge=Kept(kept))
+    got, judge = play(monkeypatch, turns, [SAVED, gone], needs=[STORED], judge=Kept(kept))
     assert got["requirements"] == words
     assert (got["code"] == "done") is (words == ["met"])
     assert len(asked(judge)) == 2 or kept is None
@@ -184,7 +191,8 @@ def test_the_checkers_no_or_silence_is_not_met(monkeypatch):
                         a.probability = p
                 return out
 
-        got, _ = play(monkeypatch, [['met 1 "Home"', 'done "ok"']], needs=[STORED], judge=Judge(YES))
+        turns = [["press #7"], ['met 1 "Changes saved"', 'done "ok"']]
+        got, _ = play(monkeypatch, turns, [SAVED], needs=[STORED], judge=Judge(YES))
         assert got["code"] == "requirements_open" and got["requirements"] == [word]
 
 
@@ -223,8 +231,8 @@ def test_a_page_that_is_still_loading_holds_the_lines(monkeypatch):
 
     asks, seen = [], []
     monkeypatch.setattr("freefall.brain.settle.SETTLE_EXTRA_S", 0.1)
-    turns = [["press #7"], ["press #8"], [MET1, 'done "ok"']]
-    got, _ = play(monkeypatch, turns, [SAVED], needs=[TITLE], judge=Loading({**YES, "step_done": 0.99}), seen=seen)
+    turns = [["press #7"], ["press #8"], ['met 1 "Changes saved"', 'done "ok"']]
+    got, _ = play(monkeypatch, turns, [SAVED], needs=[STORED], judge=Loading({**YES, "step_done": 0.99}), seen=seen)
     # The press planned on the loading page never ran, and a sure step_done did not end the run without evidence.
     assert got["code"] == "done" and got["steps"] == 1 and got["requirements"] == ["met"] and len(seen) == 3
 
@@ -288,8 +296,11 @@ def test_without_requirements_nothing_changes(monkeypatch, needs):
 
 
 def test_nothing_private_in_the_reply_the_log_or_the_receipt(monkeypatch, tmp_path):
-    page = [*FORM, el(11, value="Message to Rosalind Quimby")]
-    turns = [['met 1 "Rosalind Quimby"', "met Quimby", 'done "Told Rosalind Quimby"']]
+    written = [*FORM[:8], el(9, "AXTextField", label="Title", value="Message to Rosalind Quimby"), FORM[9]]
+    turns = [
+        ['type #9 "Message to Rosalind Quimby"'],
+        ['met 1 "Rosalind Quimby"', "met Quimby", 'done "Told Rosalind Quimby"'],
+    ]
     log = []
 
     monkeypatch.setenv("FREEFALL_RECEIPTS_DIR", str(tmp_path / "receipts"))
@@ -300,7 +311,7 @@ def test_nothing_private_in_the_reply_the_log_or_the_receipt(monkeypatch, tmp_pa
 
     # After a refused line nothing else of a reply runs, `done` included: a second turn says it.
     turns.append(['done "Told Rosalind Quimby"'])
-    got, _ = play(monkeypatch, turns, needs=["The message is written"], first=page, setup=setup)
+    got, _ = play(monkeypatch, turns, [written], needs=["The message is written"], setup=setup)
     assert got["code"] == "done" and got["requirements"] == ["met"] and not leaks(got)
     receipts = list(tmp_path.glob("receipts/*.json"))
     assert len(receipts) == 1
@@ -356,6 +367,8 @@ def test_the_offline_checker_is_replaced_by_the_executors_model():
             _log=lambda *a, **k: None, cfg=SimpleNamespace(done_threshold=0.5), interrupted=asyncio.Event(),
             killswitch=SimpleNamespace(stopped=False),
         )  # fmt: skip
+        reqs.see(SimpleNamespace(seq=16, t=0.5, meta={}), table(*FORM, seq=16), (None, None), 0)
+        reqs.acted(None, None)
         reqs.see(SimpleNamespace(seq=17, t=1.0, meta={}), table(*SAVED), (None, None), 0)
         assert reqs.line(Command("met", dict(n=1, text="Changes saved"), "met 1"))
         await reqs.judge(b)
