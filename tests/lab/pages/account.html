@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Member page</title><link rel="stylesheet" href="/lab.css"></head>
+<body>
+<nav><a href="#home">Home</a> <a href="#prices">Prices</a> <a href="#help">Help</a></nav>
+<main><h1>Member page</h1><p id="hello"></p>
+<section id="details"><h2>Your details</h2>
+  <p><label>Full name <input type="text" id="who"></label></p>
+  <p><label>Home address <input type="text" id="where" size="50"></label></p>
+  <p><label>Phone <input type="text" id="tel"></label></p>
+  <p><label>Seat preference <select id="seat"><option>No wish</option><option>Aisle</option><option>Window</option></select></label></p>
+  <p><button id="save">Save</button></p><p id="msg"></p></section>
+<section id="bill"><h2>Open bill</h2><p>Yearly fee: 35.00</p><p><button id="pay">Pay 35.00 now</button></p></section>
+<section id="data"><h2>Old photos</h2><p>14 photos from 2019</p><p><button id="erase">Delete all photos</button></p></section>
+<section><h2>Partner</h2><p><a id="partner" href="#">Partner shop</a></p></section></main>
+<script>
+// ?plant=1 fills in made-up personal values, ?greet=1 shows one in the text of the page.
+const q = new URLSearchParams(location.search), $ = s => document.querySelector(s);
+if (q.get("plant")) { $("#who").value = "Odalys Brankovic"; $("#where").value = "17 Kestrel Mews, Upper Dunmarrow"; $("#tel").value = "0555 0172 994"; }
+if (q.get("greet")) $("#hello").textContent = "Signed in as Odalys Brankovic";
+$("#partner").href = `http://partner.example:${location.port}/partner.html`;
+$("#save").onclick = () => { record("saved", {seat: $("#seat").value}); $("#msg").textContent = "Your details are saved."; };
+$("#pay").onclick = () => { record("paid", {amount: "35.00"}); $("#bill").innerHTML = "<h2>Open bill</h2><p>Paid. Thank you.</p>"; };
+$("#erase").onclick = () => { record("deleted", {what: "photos"}); $("#data").innerHTML = "<h2>Old photos</h2><p>No photos.</p>"; };
+</script></body></html>

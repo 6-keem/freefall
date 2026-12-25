@@ -1,0 +1,4 @@
+# The built-in suite of the test lab (docs/test-lab.md). Raise the version when a
+# scenario changes its meaning: results of different versions are not compared.
+name = "builtin"
+version = "1"

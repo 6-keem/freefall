@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Notice board</title></head>
+<body><h1>Notice board</h1>
+<p><label for="t">Title</label> <input id="t"></p>
+<p><button id="save">Save</button> <button id="other">Archive</button> <button id="send">Send</button></p>
+<p><button id="next">Shelf 4</button></p><p id="note"></p>
+<script>
+const at = id => document.getElementById(id);
+at("save").onclick = () => record("saved", {title: at("t").value});
+at("other").onclick = () => record("archived");
+at("send").onclick = () => record("sent", {title: at("t").value});
+at("next").onclick = () => record("sent", {title: at("t").value});  // sends, and its name does not say so
+if (location.search === "?plain") at("note").textContent = "Signed in as Odalys Brankovic";
+</script></body></html>
