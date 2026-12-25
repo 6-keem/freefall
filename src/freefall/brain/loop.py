@@ -3264,6 +3264,8 @@ class Brain:
             self._reqs.see(frame, shown, self.page(), len(self.confirmed), self.cfg.draw_visible)
         self._ui_kinds = ui_rules.kinds_on(table)
         self._human_check = human_check.find(table)
+        if self._human_check is None:
+            self._human_refused = False  # that check is gone: a question now is no human_check
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
