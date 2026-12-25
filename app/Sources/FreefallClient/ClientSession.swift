@@ -1082,6 +1082,9 @@ public final class ClientSession {
     /// table that is now cut, or no longer is, goes out whole.
     func tableMessage(seq: UInt32, size: [Int], entries: [ElementEntry<ElementTarget>], truncated: Bool) -> AXElements {
         if let last = lastTable, last.size == size, last.truncated == truncated, ElementOrdering.sameTable(last.entries, entries) {
+            // The same table, but maybe of new elements: keep their handles, or every press is stale (issue #75).
+            tables.replace(last.id, with: entries)
+            lastTable = (last.id, entries, size, truncated)
             return AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true)
         }
         let id = tables.add(entries)
