@@ -76,7 +76,7 @@ import Testing
 
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
-        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.truncated", "live", "voice.out"])
+        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.truncated", "ax.read", "live", "voice.out"])
     }
 
     @Test func voiceFramesRoundTrip() throws {

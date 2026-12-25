@@ -32,6 +32,9 @@ pub mod ev {
     pub const LIVE_STOP: &str = "live.stop";
     pub const AX_RESULT: &str = "ax.result";
     pub const AX_ELEMENTS: &str = "ax.elements";
+    /// The answer to `ax.read`: sent only by clients with the `ax.read`
+    /// capability (the macOS app).
+    pub const AX_TEXT: &str = "ax.text";
     /// macOS app companion events; this skeleton does not send them yet.
     pub const MEMORY_SET: &str = "memory.set";
     pub const ROUTINES_SET: &str = "routines.set";
@@ -55,9 +58,10 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    pub const AX_READ: &str = "ax.read";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 19] = [
+pub const CLIENT_TO_BRAIN: [&str; 20] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -73,12 +77,13 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::LIVE_STOP,
     ev::AX_RESULT,
     ev::AX_ELEMENTS,
+    ev::AX_TEXT,
     ev::MEMORY_SET,
     ev::ROUTINES_SET,
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 16] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -94,6 +99,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::AX_READ,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.

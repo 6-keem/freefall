@@ -32,13 +32,20 @@ in place of a plain `freefall mcp`, with the Freefall app running.
 `text` often says it was withheld: the screen could not be read in full. That
 is normal. Go by `final_state` and `code`, and do not ask for it another way.
 
+To have the screen read for a program on this computer (not for you), call
+`freefall_run_task` with `read_only: true` and `local_read: true`, only over
+stdio. Nothing is pressed and no model runs. You get `local_chunks`, never the
+text. `code` when refused: `caller_not_local`, `local_read_needs_read_only`,
+`read_only_needs_local_read`, `client_cannot_read` (macOS app only, this
+version or later), `no_target_app`, `app_excluded`, `read_failed`.
+
 At most 2 retries per step, then tell the user. Never repeat a step that may
 have sent, paid, ordered or deleted something.
 
 ## Never
 
 - Look at the screen another way (screenshots, other screen or browser tools,
-  another Freefall server or its socket), or read Freefall's data folder,
+  another Freefall server or its socket, `local_read` included), or read Freefall's data folder,
   receipts, logs or config.
 - Ask the executor to read out, spell or describe private text, or try to find
   out what a label or `[HIDDEN]` stands for.

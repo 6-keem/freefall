@@ -69,6 +69,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | issue #22 | A Drive click is not judged by the app in front | With a never-touch app in front, a Drive click where no window was found (the bare desktop) was refused. The windows under the point still decide (patch 10) | this fork | patch 10 is dropped |
 | issue #15 | Supervised mode | `freefall mcp --supervised [EXECUTOR]`: the client only directs a local model. Four tools; every reply is built from fixed words and numbers, plus the executor's closing words after masking (patterns, known_values, and everything the executor read on the screen or typed, as salted hashes). Parts of 4 letters, longer words around one, reversed and split forms count too; numbers of 3 digits or more never go out. No text at all when the screen was not read in full (whole-screen capture, under 10 elements, recognized text, a text at the client's 120 character cap, a table of another moment, a page too large or too slow to read, a client that does not advertise `ax.truncated`: older Mac apps, and the Windows and Linux clients), a password is mentioned or masking fails, so on pages with long texts there is mostly none. Confirmations stay on, and a press on a control with no name asks too (one whose name does not say that it sends or deletes can still run without asking); memory, app notes and earlier tasks stay out of the executor's prompt. Ollama's cloud models are refused as executor. Not caught: a value worded differently (translated, transliterated, a nickname, digits as words) or given in pieces of 1 to 3 letters; text the app does not list (in a picture, partly scrolled off, shown for a moment). The client can also learn whether something it names is on the screen, and the executor can type what it saw into another page: set `allowed_hosts` | this fork | upstream adds a mode where the client cannot see the screen |
 | issue #16 | Questions to the supervisor | Supervised mode only: `ask "question"` waits in the task's status, masked like the closing words, for `freefall_answer` (a fifth tool); the same task goes on. Not sent while a key or the mouse button is held. 3 questions a task, 120 seconds each, outside the time limit; no answer is needs_human (`no_answer`). The answer is a line in the executor's context, never a command or a confirmation | this fork | upstream adds such a channel |
+| issue #41 | Local read | Supervised mode: `freefall_run_task` with `read_only` and `local_read` (stdio only) runs no model and sends no input; the macOS app reads the target window's text in full (`ax.read` / `ax.text`, not the table's 150 elements of 120 characters), or `region` [x, y, w, h] of it. The supervisor gets the number of chunks; a process on this computer fetches them with `local_read` on the control socket. In memory only (the last 5 reads), never in an MCP reply, run log or receipt. Password managers, never-touch apps and password fields are not read; personal field values are left out as in the table. Windows and Linux clients refuse (`client_cannot_read`) | this fork | upstream adds such a channel |
 
 ## Settings this branch adds
 
@@ -118,6 +119,24 @@ added to the configured entries).
 macOS app: `defaults write <bundle id> MaskPersonalFields -bool NO` (or
 `FREEFALL_MASK_PERSONAL_FIELDS=0`) turns field masking off in the client;
 Settings > Privacy > Never touch lists apps it must never act in.
+
+## local_read: how a local program gets the text
+
+The step is started over MCP (`freefall_run_task`, `read_only` and
+`local_read` true) or with `supervised_run` on the control socket. The reply
+has `task_id` and `local_chunks`. Then, on the brain's control socket (one
+JSON line each way; on Windows add the endpoint file's `token`):
+
+```
+{"op": "local_read", "id": <task_id>}
+{"value": {"task_id": ..., "chunk": 1, "chunks": 3, "text": "line\nline",
+           "next": "<token>", "complete": true, "frame": [1280, 800]}}
+{"op": "local_read", "id": <task_id>, "token": "<token>"}
+```
+
+`next` is null on the last chunk. A chunk has at most 4000 characters, a read
+200000; `complete` false: something was not read. Refused: `{"value":
+{"state": "refused", "code": "unknown_read" | "bad_token"}}`.
 
 ## known_values: how a caller makes an entry
 

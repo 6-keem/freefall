@@ -18,6 +18,7 @@ public enum EventType {
     public static let liveStop = "live.stop"
     public static let axResult = "ax.result"
     public static let axElements = "ax.elements"
+    public static let axText = "ax.text"
     /// The user's local memory as short planner context ("" = none).
     public static let memorySet = "memory.set"
     public static let routinesSet = "routines.set"
@@ -30,6 +31,7 @@ public enum EventType {
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    public static let axRead = "ax.read"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -245,6 +247,41 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+}
+
+public struct AXRead: Codable, Equatable, Sendable {
+    public var query_id: String
+}
+
+/// `ax.text`: the whole text of the target app's windows, for `ax.read`.
+public struct AXText: Codable, Equatable, Sendable {
+    public struct Item: Codable, Equatable, Sendable {
+        public var text: String
+        public var x: Int
+        public var y: Int
+        public var w: Int
+        public var h: Int
+        public init(text: String, x: Int, y: Int, w: Int, h: Int) {
+            self.text = text
+            self.x = x
+            self.y = y
+            self.w = w
+            self.h = h
+        }
+    }
+
+    public var query_id: String
+    public var frame: [Int]
+    public var texts: [Item]
+    public var truncated: Bool?
+    public var blocked: Bool?
+    public init(queryID: String, frame: [Int], texts: [Item], truncated: Bool? = nil, blocked: Bool? = nil) {
+        query_id = queryID
+        self.frame = frame
+        self.texts = texts
+        self.truncated = truncated
+        self.blocked = blocked
+    }
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -724,7 +761,7 @@ public enum Freefall {
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
     /// ax.truncated: `AXElements.truncated` is set whenever the app was not read in full.
-    public static let capabilities = ["ax.query", "ax.elements", "ax.truncated", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.elements", "ax.truncated", "ax.read", "live", "voice.out"]
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

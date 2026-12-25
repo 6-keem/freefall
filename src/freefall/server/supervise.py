@@ -28,6 +28,12 @@ of it. A question that cannot be made private is not sent. At most
 MAX_QUESTIONS per task and ANSWER_WAIT_S each, outside the task's time limit
 (UserWait); no answer ends the task as needs_human.
 
+Local read: a step with read_only and local_read runs no model and sends no
+input. The client reads the target app's window text in full (`ax.read`) and
+it is kept, in memory only, for a process on this computer to fetch in chunks
+with `local_read` on the brain's control socket. No MCP tool returns it: the
+supervisor gets the number of chunks. It is not logged and has no receipt.
+
 Limits: not recognized are a value the executor words differently (translated,
 transliterated, a nickname, digits as words) or gives in pieces of one to three
 letters, and text the client's table leaves out: in a picture, in a control
@@ -63,6 +69,10 @@ STEPS_SHOWN = 10
 MAX_QUESTIONS = 3
 ANSWER_WAIT_S = 120.0
 MAX_ANSWER_CHARS = 500
+CHUNK_CHARS = 4000  # of one local_read reply
+MAX_READ_CHARS = 200_000  # of one read; more is dropped and it says incomplete
+READS_KEPT = 5
+READ_WAIT_S = 20.0
 MIN_ELEMENTS = 10  # below this the client itself calls an app unreadable (textThreshold)
 GRAM = 4  # letters of a longer word on the screen that are enough to hide a word
 MODES = ("dry-run", "background", "drive")  # not guide: it answers with what is on the screen
@@ -341,17 +351,131 @@ class Supervision:
         self.final, self.brain, self.job = final, None, None
 
 
+# ------------------------------------------------------------- the local read
+class LocalRead:
+    """The text of one read-only step. `status` is what the supervisor gets,
+    `chunk` what a process on this computer gets."""
+
+    question = None  # never asks
+
+    def __init__(self, texts: list[str], complete: bool, frame: list[int]) -> None:
+        self.id = secrets.randbits(48) + 2**48  # never a task's id
+        self.complete, self.frame = complete, frame
+        self.chunks = self._pack(texts)
+        self._key = secrets.token_hex(8)
+
+    def _pack(self, texts: list[str]) -> list[str]:
+        """Lines joined into chunks of at most CHUNK_CHARS; a longer line is split."""
+        chunks, now, total = [], "", 0
+        for text in texts:
+            if total + len(text) > MAX_READ_CHARS:
+                text, self.complete = text[: MAX_READ_CHARS - total], False
+            total += len(text)
+            while text:
+                if now and len(now) + 1 + len(text) > CHUNK_CHARS:  # a line starts a new chunk if it must
+                    chunks.append(now)
+                    now = ""
+                    continue
+                now += ("\n" if now else "") + text[:CHUNK_CHARS]
+                text = text[CHUNK_CHARS:]
+        return chunks + [now] if now else chunks
+
+    def status(self) -> dict:
+        n = len(self.chunks)
+        return dict(
+            task_id=self.id,
+            state="finished",
+            final_state="done",
+            code="done",
+            steps=0,
+            last_steps=[],
+            local_chunks=n,
+            local_complete=self.complete,
+            text=f"{n} chunks available locally",
+        )
+
+    def chunk(self, token) -> dict | None:
+        """The chunk `token` names (None: the first), or None for a wrong token."""
+        if token is None:
+            at = 0
+        else:
+            key, _, n = str(token).partition(".")
+            if key != self._key or not (n.isascii() and n.isdigit() and 0 < int(n) < len(self.chunks)):
+                return None
+            at = int(n)
+        return dict(
+            task_id=self.id,
+            chunk=at + 1 if self.chunks else 0,
+            chunks=len(self.chunks),
+            text=self.chunks[at] if self.chunks else "",
+            next=f"{self._key}.{at + 1}" if at + 1 < len(self.chunks) else None,
+            complete=self.complete,
+            frame=self.frame,
+        )
+
+
+def _inside(item: dict, region: list[int] | None) -> bool:
+    if region is None:
+        return True
+    x, y, w, h = region
+    return x <= item["x"] + item["w"] // 2 < x + w and y <= item["y"] + item["h"] // 2 < y + h
+
+
+async def _read(s, region, refused) -> dict:
+    if "ax.read" not in s.capabilities:
+        return refused("client_cannot_read")
+    if not s.target_app:
+        return refused("no_target_app")
+    if region is not None and not (
+        isinstance(region, list)
+        and len(region) == 4
+        and all(type(v) is int for v in region)
+        and region[2] > 0
+        and region[3] > 0
+    ):
+        return refused("invalid_request")
+    key = "read_" + secrets.token_hex(16)
+    reply = await s.request(key, "ax.read", READ_WAIT_S, query_id=key)
+    if not reply:
+        return refused("read_failed")
+    if reply.get("blocked"):  # a password manager, a never-touch app, or no window to read
+        return refused("app_excluded")
+    texts = []
+    for item in reply["texts"]:
+        text = item["text"].strip()
+        if text and _inside(item, region) and (not texts or texts[-1] != text):
+            texts.append(text)
+    read = LocalRead(texts, not reply.get("truncated"), reply["frame"])
+    s.supervised[read.id] = read
+    for old in [i for i, x in s.supervised.items() if isinstance(x, LocalRead)][:-READS_KEPT]:
+        del s.supervised[old]
+    return read.status()
+
+
 # ------------------------------------------------------------------ operations
-async def _run(s, text, mode=None, executor="") -> dict:
+async def _run(
+    s, text, mode=None, executor="", read_only=False, local_read=False, region=None, caller_local=True
+) -> dict:
     def refused(code):
         return dict(task_id=None, state="refused", code=code)
 
+    if local_read is True or read_only is True or region is not None:
+        # caller_local: the MCP server says it for its own caller; only stdio and
+        # the control socket are on this computer for certain.
+        if caller_local is not True:
+            return refused("caller_not_local")
+        if read_only is not True:
+            return refused("local_read_needs_read_only")
+        if local_read is not True:
+            return refused("read_only_needs_local_read")
     if s.local:
         return refused("app_not_attached")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TASK_CHARS:
         return refused("invalid_request")
     if s.turn_busy():
         return refused("busy")
+    if local_read is True:  # no model, no input: the mode and the executor do not matter
+        return await _read(s, region, refused)
     if (mode or s.mode) not in MODES:
         return refused("mode_unavailable")
     try:
@@ -403,6 +527,14 @@ async def _answer(s, id, question_id, text) -> dict:
     return dict(accepted=True, code="delivered")
 
 
+async def _local_read(s, id, token=None) -> dict:
+    """For a process on this computer, on the control socket only: no MCP tool calls this."""
+    read = s.supervised.get(id)
+    if not isinstance(read, LocalRead):
+        return dict(task_id=None, state="refused", code="unknown_read")
+    return read.chunk(token) or dict(task_id=None, state="refused", code="bad_token")
+
+
 async def _stop(s) -> dict:
     """Stops the supervisor's own task only."""
     if s.current not in s.supervised:
@@ -417,6 +549,7 @@ OPERATIONS = {
     "supervised_task_status": _task_status,
     "supervised_answer": _answer,
     "supervised_stop": _stop,
+    "local_read": _local_read,
 }
 
 

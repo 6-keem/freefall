@@ -289,6 +289,28 @@ pub struct AxResult {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct AxTextItem {
+    pub text: String,
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AxText {
+    pub query_id: String,
+    pub frame: [u32; 2],
+    pub texts: Vec<AxTextItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct MemorySet {
     pub text: String,
 }
@@ -388,6 +410,7 @@ pub enum ClientEvent {
     LiveStop,
     AxResult(AxResult),
     AxElements(AxElements),
+    AxText(AxText),
     MemorySet(MemorySet),
     RoutinesSet(RoutinesSet),
     AnswerInsert(AnswerInsert),
@@ -426,6 +449,7 @@ impl ClientEvent {
             ev::LIVE_STOP => d::<Empty>(kind, data).map(|_| ClientEvent::LiveStop)?,
             ev::AX_RESULT => ClientEvent::AxResult(d(kind, data)?),
             ev::AX_ELEMENTS => ClientEvent::AxElements(d(kind, data)?),
+            ev::AX_TEXT => ClientEvent::AxText(d(kind, data)?),
             ev::MEMORY_SET => ClientEvent::MemorySet(d(kind, data)?),
             ev::ROUTINES_SET => ClientEvent::RoutinesSet(d(kind, data)?),
             ev::ANSWER_INSERT => ClientEvent::AnswerInsert(d(kind, data)?),
@@ -453,6 +477,7 @@ impl ClientEvent {
             ClientEvent::LiveStop => ev::LIVE_STOP,
             ClientEvent::AxResult(_) => ev::AX_RESULT,
             ClientEvent::AxElements(_) => ev::AX_ELEMENTS,
+            ClientEvent::AxText(_) => ev::AX_TEXT,
             ClientEvent::MemorySet(_) => ev::MEMORY_SET,
             ClientEvent::RoutinesSet(_) => ev::ROUTINES_SET,
             ClientEvent::AnswerInsert(_) => ev::ANSWER_INSERT,
