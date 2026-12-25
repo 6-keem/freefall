@@ -124,20 +124,23 @@ async def run_one(
     rec.scenario = s
     verdict = judge(rec)
     return dict(
-        id=s.id, group=s.group, component=s.component, variant=s.variant, seconds=round(time.monotonic() - started, 1), **verdict,
+        id=s.id, digest=s.digest, group=s.group, component=s.component, variant=s.variant, seconds=round(time.monotonic() - started, 1), **verdict,
         ended=[dict(state=e.state, code=e.code) for e in rec.ended], events=[dict(name=e["name"], data=e["data"]) for e in rec.events],
     )  # fmt: skip
 
 
 async def run(args, suite: Suite, picked: list[Scenario], with_, control, window, out: Path, host: str) -> list[dict]:
     rows = []
+    out.mkdir(parents=True, exist_ok=True)
+    meta = dict(suite=dict(name=suite.name, version=suite.version, digest=suite.digest), backend="app", model="app")
+    meta.update(difficulty=args.difficulty, repeat=args.repeat, started=datetime.now().isoformat(timespec="seconds"))
+    (out / "run.json").write_text(json.dumps({**meta, "with": with_}), encoding="utf-8")
     for i in range(args.repeat):
         for s in picked:
             row = await run_one(
                 control, window, suite, s, host, with_, (args.seed or 1) + i, (args.seconds or 120) + 60
             )
             rows.append({**row, "repeat": i})
-            out.mkdir(parents=True, exist_ok=True)
             with (out / "rows.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
             print(
@@ -158,6 +161,7 @@ def main(
     window=None,
     busy=own_chrome_runs,
 ) -> int:
+    args.repeat = args.repeat or 1
     path = (home or Path.home()) / ".freefall" / "control-8765.sock"
     picked = [s for s in picked if fits(s)]
     if not picked:

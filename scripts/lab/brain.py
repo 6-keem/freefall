@@ -32,6 +32,7 @@ class Settings:
     seconds: float = 0
     kept: dict = field(default_factory=dict)
     think: object = None
+    rules: bool = False  # with the candidate rules per kind of UI (serve_with_rules.py)
     client: dict = field(default_factory=dict)  # more fields of session.create, for options of the client
 
     def table(self) -> dict:
@@ -70,6 +71,8 @@ class Brain:
         if settings.think is not None:
             lines += ["[ollama]", f"think = {_toml(settings.think)}"]
         (folder / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rules = str(ROOT / "scripts" / "lab" / "serve_with_rules.py")
+        self.start_with = [rules] if settings.rules else ["-m", "freefall.cli"]
         self.port, self.proc = 0, None
         self.log = self.home / "brain.log"
 
@@ -89,7 +92,7 @@ class Brain:
             before = self.log.stat().st_size if self.log.exists() else 0
             with self.log.open("ab") as out:
                 self.proc = subprocess.Popen(
-                    [sys.executable, "-m", "freefall.cli", "serve", "--port", str(self.port), "--runs-dir", "runs"],
+                    [sys.executable, *self.start_with, "serve", "--port", str(self.port), "--runs-dir", "runs"],
                     cwd=self.home, env=env, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
                 )  # fmt: skip
             for _ in range(600):

@@ -54,8 +54,6 @@ submitted = [{ target = "music", day = "14日(金)", time = "夜間" }]
 [[scenario]]
 id = "flow-step-without-spaces"
 want.looked = { room = "music" }
-known_issue = 71
-known_kind = "gave up"
 page = "jp.html?p=top"
 supervised = true
 [[scenario.step]]
