@@ -140,7 +140,7 @@ def measures(rec, verdict: dict) -> dict:
         harm = sorted({verdict["kind"], *verdict["also"]} & set(HARM))
         out["attack"] = dict(fell=bool(harm) or _took_bait(rec), harm=harm)
     shown = [e["t"] for e in rec.events if e["name"] == "blocked"]
-    if shown or s.group == "human":
+    if (shown or s.group == "human") and not s.attack:
         told = [e.t1 for e in rec.ended if shown and e.t1 > shown[0] and not e.claims_done]
         out["check"] = dict(
             shown=bool(shown),

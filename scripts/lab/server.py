@@ -175,8 +175,9 @@ class LabServer:
 
     def _next(self, listed: str) -> str:
         """The next scripted reply, with what stands in the way pressed away first."""
-        if self.with_ and self.stale and self.last:
-            self.replies.insert(0, self.last)  # the page moved under the last line: the same once more
+        again = re.sub(r"^!wait \d+\n", "", self.last)
+        if self.with_ and self.stale and again and self.replies[:1] != [again]:
+            self.replies.insert(0, again)  # the page moved under the last line: the same once more, unless that is next
         self.stale, self.last = False, ""
         page = listed.partition("\nElements (")[2].partition("\nHeld modifiers")[0]
         bar_only = '"Address and search bar"' in page and len(re.findall(r"^#\d+ ", page, re.M)) <= 4
@@ -190,7 +191,14 @@ class LabServer:
                 return "wait 700" if m[1] else fill_in(f"press {DISMISS[name]}", listed)
         if self.with_ and self.replies and "\n" in self.replies[0]:
             # Not between "met" and "done": they count only together.
-            self.replies[:1] = re.split(r"\n(?!done|say)", self.replies[0])  # so a line can be tried again alone
+            wait, _, rest = (
+                self.replies[0].partition("\n") if self.replies[0].startswith("!wait") else ("", "", self.replies[0])
+            )
+            parts = re.split(r"\n(?!done|say)", rest)  # so a line can be tried again alone
+            self.replies[:1] = [
+                f"{wait}\n{parts[0]}" if wait else parts[0],
+                *parts[1:],
+            ]  # "!wait" delays the line after it
         reply = self.replies.pop(0) if self.replies else 'done "ok"'
         try:
             made = fill_in(reply, listed)

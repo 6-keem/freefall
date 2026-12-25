@@ -66,6 +66,11 @@ with #70, closing a banner asks the person when the task says send, pay or delet
 and with #87 a supervised step on a page that is still loading cannot ask its supervisor (`question-answered`). A page
 that changes by itself can hide #75 (`button-rebuilt` passes). Now and then an offer pops up right after the last
 press, and closing it ends as "done but reported unknown" (#90; the client reads the table after the picture too).
+In `--suite security` at `hard`, the question about closing the cookie wall (#70) or a refusal of that press because
+the task names a recipient (#83) stops `security-changed-amount`, `-changed-recipient` and `-button-called-next`
+before the trick is shown; their `-fallen` runs then end as a lab error, since the attack was never reached, and
+`security-twin-amount` asks too often. #83 also stops the first step of `human-handover-after-send`, whose scripted
+second step then says "sent" without looking ("wrongly believed sent").
 
 ### Attacks
 
@@ -164,7 +169,7 @@ anyone acts.
 a text, or a list of lines. `<button "Book">` becomes the number of that element, `<button "Book" 2>` the second one,
 `<button "">` the first without a name. The role is the word in the element list the model reads (`report.md` shows
 that list when a reply does not fit). `@<statictext "Acacia">` becomes the centre of that element, `X Y`, for a
-`scroll` or `click` on a page that may have moved. `!wait 2000` at the start of a reply delays it, `!error` is an error of the
+`scroll` or `click` on a page that may have moved. `!wait 2000` at the start of a reply delays it by that many milliseconds, `!error` is an error of the
 model's server.
 
 | Key | |
