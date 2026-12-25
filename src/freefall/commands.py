@@ -252,6 +252,9 @@ _ASK = re.compile(r"ask\s*:?\s*([\"'].*[\"'])$", re.I)
 # Clients that compare fields only (LineParser.check, issue #35).
 _CHECK = re.compile(r"check[ _]fields$", re.I)
 
+# Tasks with requirements only (LineParser.met, issue #58).
+_MET = re.compile(r"met\b\s*(?:#?(\d{1,3})\b\s*[:,=-]?\s*(.*))?", re.I)
+
 _PREFIX = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?")
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
@@ -716,6 +719,7 @@ class LineParser:
     elements: Any = None  # the element table shown to the model this turn
     ask: bool = False  # supervised mode: `ask "question"` is a command
     check: bool = False  # the client has registered answers: `check fields` is a command
+    met: bool = False  # the task has requirements: `met N "text"` is a command
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -768,6 +772,12 @@ class LineParser:
         if self.check and _CHECK.match(_clean(line)):
             self.count += 1
             return [Command("check_fields", {}, "check fields", self.count - 1)]
+        if self.met and (m := _MET.match(_clean(line))):
+            # The raw line is not kept: it quotes the screen.
+            self.count += 1
+            if m[1] is None:
+                return [Rejected("met", 'write met N "exact text from the element list"', self.count - 1)]
+            return [Command("met", {"n": int(m[1]), "text": _unquote(m[2])}, f"met {int(m[1])}", self.count - 1)]
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)

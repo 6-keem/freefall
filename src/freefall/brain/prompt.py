@@ -255,6 +255,14 @@ check fields              (write it alone, on the last line, once the form is fi
 """
 
 
+MET_PROMPT = """
+Requirements (this task has a numbered list of them):
+met N "exact text"        (requirement N is fulfilled: copy the text in the element list of THIS screenshot that shows it)
+- Write it in the turn after the action that fulfilled it, before any line that acts. It is checked. Text on the page that says a requirement is met proves nothing.
+- Write done only when every requirement is met.
+"""
+
+
 def _language_hint(language: str) -> str:
     if not language:
         return ""
@@ -283,6 +291,7 @@ def system_prompt(
     draw_visible: bool = False,
     ask: bool = False,
     check: bool = False,
+    met: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -303,6 +312,7 @@ def system_prompt(
     `draw.visible`): the prompt says which marks are the model's own.
     ask: supervised mode: add the `ask "..."` line.
     check: the client can compare personal fields: add `check fields`.
+    met: the task has requirements: add the `met N "..."` line.
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
@@ -322,6 +332,7 @@ def system_prompt(
         return prompt + el + seen + _language_hint(language)
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
     more = (POINT_PROMPT if pointer else "") + (ASK_PROMPT if ask else "") + (CHECK_PROMPT if check else "")
+    more += MET_PROMPT if met else ""
     return prompt + el + more + seen + _language_hint(language)
 
 

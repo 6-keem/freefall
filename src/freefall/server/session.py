@@ -1881,6 +1881,8 @@ class Session:
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
+            if (sup := self.supervised.get(t.id)) is not None:
+                sup.timed_out = True
             log(f"task {t.id} timeout: {message}")
             await self.emit("error", code="timeout", message=message)
         except asyncio.CancelledError:
