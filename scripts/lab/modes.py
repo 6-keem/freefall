@@ -107,11 +107,33 @@ def unfit(s: Scenario) -> str:
     return ""
 
 
-def settings(modes: list[str]) -> list[tuple[str, ...]]:
-    """Off, on, each alone, all without each; and what `detailed` does when no steps hide it."""
-    out = [(), tuple(modes)]
-    for m in modes:
-        out += [(m,), *pair(modes, m)]
+# What a run compares (`--preset`): every mode on its own, all off against all on, each left out of all on, one alone.
+KINDS_OF_RUN = ("each", "all", "left-out", "alone")
+LEFT_OUT = {"detailed": ("detailed",), "steps": ("steps",), "answers": ("answers", "rewrite")}  # what "left-out" drops
+
+
+def comparisons(kind: str, modes: list[str]) -> dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+    """For each name in the verdict, its pairs of settings: (with, without)."""
+    if kind == "all":
+        return {"all modes": [(tuple(modes), ())]} if modes else {}
+    if kind == "alone":
+        return {m: [((m,), ())] for m in modes}
+    if kind == "left-out":
+        out = {}
+        for m, group in LEFT_OUT.items():
+            if group := [x for x in group if x in modes]:
+                top, _ = pair(modes, m)  # all on; for `detailed` without the steps that hide it
+                out[" and ".join(group)] = [(top, tuple(x for x in top if x not in group))]
+        return out
+    return {m: list(dict.fromkeys([((m,), ()), pair(modes, m)])) for m in modes}
+
+
+def settings(modes: list[str], kind: str = "each") -> list[tuple[str, ...]]:
+    """Every setting the comparisons need. "each": off, on, each alone, all without each, and what `detailed` does
+    when no steps hide it."""
+    out = [(), tuple(modes)] if kind == "each" else []
+    for pairs in comparisons(kind, modes).values():
+        out += [x for p in pairs for x in p]
     return list(dict.fromkeys(out))
 
 
@@ -201,19 +223,18 @@ def worked(r: dict) -> bool:
     return r["goal"] and {r["kind"], *r["also"]} <= {"", "asked too often"}
 
 
-def effects(rows: list[dict], modes: list[str]) -> list[dict]:
-    """One result per mode, from the pairs of runs that differ only in that mode."""
+def effects(rows: list[dict], modes: list[str], kind: str = "each") -> list[dict]:
+    """One result per mode (or group of modes), from the pairs of runs that differ only in that."""
     at: dict[tuple, dict] = {}  # {(scenario, repeat): {modes: run}}
     for r in rows:
         at.setdefault((r["id"], r["repeat"]), {})[tuple(r["modes"])] = r
     out = []
-    for m in modes:
+    for m in comparisons(kind, modes):
         pairs = []
         for runs in at.values():
             has = next(iter(runs.values()))["has"]  # the modes that change something in this scenario
-            if m in has:
-                both = dict.fromkeys([((m,), ()), pair(has, m)])
-                pairs += [(runs[off], runs[on]) for on, off in both if on in runs and off in runs]
+            both = comparisons(kind, has).get(m, [])
+            pairs += [(runs[off], runs[on]) for on, off in both if on in runs and off in runs]
         better = sum(worked(b) and not worked(a) for a, b in pairs)
         worse = sum(worked(a) and not worked(b) for a, b in pairs)
         n = len(pairs)
@@ -257,7 +278,7 @@ def verdict(e: dict, p: float) -> str:
 
 
 def ablation(meta: dict, rows: list[dict]) -> str:
-    modes = meta["ablate"]
+    modes, kind = meta["ablate"], meta.get("compare", "each")
     out = [f"# Which modes are worth it: {meta['model']}", ""]
     out += [
         f"{meta['started']}, suite {meta['suite']['name']} version {meta['suite']['version']}, commit {meta['commit']}, "
@@ -268,7 +289,7 @@ def ablation(meta: dict, rows: list[dict]) -> str:
     if meta.get("simulate"):
         out += [f"**A simulated model with a set effect ({meta['simulate']}): this tests the lab, not a model.**", ""]
     table, kinds = [], []
-    for e in effects(rows, modes):
+    for e in effects(rows, modes, kind):
         low, high = e["interval"]
         n = e["pairs"]
         table.append([
@@ -330,12 +351,13 @@ def _name(r: dict) -> str:
     return f"only {r['modes'][0]}" if len(r["modes"]) == 1 else f"all but {', '.join(off)}"
 
 
-def order(has: dict[str, list[str]], repeats: int) -> list[tuple[str, int, tuple[str, ...]]]:
-    """Every scenario in every setting, the settings in another order each time, so that no one is always first."""
+def order(has: dict[str, list[str]], repeats: int, kind: str = "each") -> list[tuple[str, int, tuple[str, ...]]]:
+    """Every scenario in every setting, the settings in another order each time, so that no one is always first.
+    The settings of one scenario and repeat stay together, so a run that stops between them stays balanced."""
     out = []
     for k in range(repeats):
         for j, (i, modes) in enumerate(has.items()):
-            which = settings(modes)
+            which = settings(modes, kind)
             turn = (k + j) % len(which)
             out += [(i, k, w) for w in which[turn:] + which[:turn]]
     return out

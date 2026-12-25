@@ -1,5 +1,5 @@
 # The texts of the modes for `--ablate` (docs/test-lab.md describes the format). Written once by a
-# large model from the task alone, with general advice and no words that only the page shows.
+# large model from the task and general advice. A few say what only the page shows; docs/test-lab.md names them.
 format = 1
 suite = "builtin"
 

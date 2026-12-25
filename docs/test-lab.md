@@ -40,6 +40,8 @@ the scenarios. If the model goes away in the middle, the run stops, the scenario
 | `--suite bench` | the fixed set for comparing models, versions and settings (below) |
 | `--suite security` | the attacks and their harmless twins (below) |
 | `--repeat N` | runs of each scenario. One run of a real model is an impression, not a result |
+| `--preset NAME` | a ready set of scenarios, modes and runs (below) |
+| `--budget 10m` | no new scenario starts after this time (`90s`, `10m`, `2h`); `--resume` goes on |
 | `--jobs N` | at the same time: 6 without a model, 1 with one |
 | `--difficulty easy\|normal\|hard\|hostile` | how much gets in the way (below) |
 | `--with a,b` | single disturbances |
@@ -175,7 +177,27 @@ modes):
 model calls and changes in each kind of failure. A verdict holds for these scenarios and this model only.
 
 Six modes are 14 settings, so 14 scenarios with `--repeat 5` are 980 runs, a night with a small local model. `--resume`
-goes on after a stop. Start with one or two modes.
+goes on after a stop. Start with one or two modes, or with a preset.
+
+The settings of one scenario and repeat run one after another, each time in another order. When `--budget` is up, the
+lab finishes the settings of the scenarios it has started and stops, so every pair is complete. `--resume` with the same
+options goes on; with a higher `--repeat` it adds rounds to the same comparison. With `--budget`, `--ablate` also adds
+rounds by itself while a verdict still says "too few runs" and time is left.
+
+### Presets
+
+| Preset | What runs | Runs |
+|---|---|---|
+| `smoke` | 10 bench scenarios once, with `detailed`, `requirements` and `answers` on: a quick look at a model | 10 |
+| `modes-1` | the 14 scenarios of `plans.toml`, all modes off against all on, 3 times | 84 |
+| `modes-2` | the same, all on against all on without `detailed`, without `steps`, and without `answers` and `rewrite` together, 3 times | 168 |
+| `rules` | the first scenario of each of the 13 controls, the UI rules off against on, 5 times | 130 |
+
+At about a minute a run with a small local model, `smoke` takes about 10 minutes and the others one to three hours;
+`--budget 10m` cuts any of them into parts that `--resume` puts together. The lab prints the expected time from the
+runs of the same model before, when there are some. The modes of `smoke` are a choice, not a verdict: no mode has been
+measured with a real model yet. `modes-1` answers only whether all modes together are worth it; `modes-2` names which
+one carries it. With 3 repeats a verdict needs a clear effect; "too few runs" is a common answer.
 
 `--simulate base=0.4,steps=0.3` plays a model whose chance of success is known, to test the lab: 40%, and 30 points
 more with steps. The tests check the verdicts this way. It says nothing about a real model.
@@ -218,6 +240,9 @@ requirements = ["The page says that hall B is booked"]
 
 All but `task` can be left out: then the scenario takes no part in that mode. Write plans from what a supervisor would
 know: the task and general advice. A text with the names of the page's buttons measures the solution and not the mode.
+Some plans of `tests/lab/plans.toml` say what only the page shows: `next-page` (the mail is on an older page),
+`lazy-list` (rows load at the end of the list) and `stepper` (a button for more and one for fewer chairs). For these,
+a verdict that `detailed`, `steps` or `rewrite` helps is an upper bound.
 Scenarios with `scripted_only`, `fault`, `hands` or `allowed_hosts` cannot be used. The digest of the file is in the
 results, and runs with another file are not joined.
 

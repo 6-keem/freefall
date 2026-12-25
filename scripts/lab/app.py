@@ -161,6 +161,7 @@ def main(
     window=None,
     busy=own_chrome_runs,
 ) -> int:
+    args.repeat = args.repeat or 1
     path = (home or Path.home()) / ".freefall" / "control-8765.sock"
     picked = [s for s in picked if fits(s)]
     if not picked:

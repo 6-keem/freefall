@@ -12,7 +12,7 @@ from .report import PARTS, _s, _table, _task_ms
 NEEDED = 3  # repeated runs, to know how much they differ by themselves
 LEAST = 0.05  # and less than this is no change worth a word
 # Runs belong to one line of the history only when all of these are the same.
-SAME = ("model", "backend", "difficulty", "with", "settings", "machine", "jobs", "repeat", "picked")
+SAME = ("model", "backend", "difficulty", "with", "settings", "machine", "jobs", "repeat", "picked", "preset")
 
 
 def change(old: list[float], new: list[float]) -> str:

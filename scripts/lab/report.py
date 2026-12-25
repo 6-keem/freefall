@@ -297,7 +297,10 @@ def compare(first: Path, second: Path) -> str:
     (ma, a), (mb, b) = load(first), load(second)
     if ma.get("ablate") or mb.get("ablate"):
         raise SuiteError("a run of --ablate has its own report; it cannot be compared as a whole")
-    sa, sb = ({r["id"]: r.get("digest") for r in rows} for rows in (a, b))
+    # A run from before scenarios had digests: then the digest of the whole suite stands in for each.
+    sa, sb = (
+        {r["id"]: r.get("digest") or f"suite {m['suite']['digest']}" for r in rows} for m, rows in ((ma, a), (mb, b))
+    )
     changed = sorted(i for i in sa if i in sb and sa[i] != sb[i])
     named = ma["suite"]["name"] == mb["suite"]["name"]
     if not named or not any(i in sb and i not in changed for i in sa):
