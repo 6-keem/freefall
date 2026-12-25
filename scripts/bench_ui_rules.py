@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -169,38 +170,117 @@ PAGE_JS = r"""
     }
     document.body.append(menu);
   }, true);
+  // A file field opens a panel of the system, which no headless browser draws: a list of made-up files instead.
+  document.addEventListener("click", e => {
+    const f = e.target.closest && e.target.closest("input[type=file]");
+    if (!f) return;
+    e.preventDefault();
+    if (document.querySelector("[data-files]")) return;
+    const box = document.createElement("div");
+    box.dataset.files = "1"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Open"); box.setAttribute("aria-modal", "true");
+    box.style = "position:fixed;left:360px;top:120px;width:420px;padding:16px;background:#f4f4f4;border:1px solid #666;z-index:999";
+    const pick = name => {
+      const t = new DataTransfer(); t.items.add(new File(["sample"], name)); f.files = t.files;
+      box.remove(); f.dispatchEvent(new Event("change", {bubbles: true}));
+    };
+    for (const name of (f.dataset.offer || "sample.pdf").split("|").concat("Cancel")) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = name; b.style = "display:block;margin:6px"; b.onclick = () => name === "Cancel" ? box.remove() : pick(name);
+      box.append(b);
+    }
+    document.body.append(box);
+  }, true);
   const own = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim();
-  const name = e => e.getAttribute("aria-label") || (e.labels && e.labels[0] ? e.labels[0].textContent.trim() : "") || "";
+  const said = label => {  // a label's own words, without what the field in it holds
+    const c = label.cloneNode(true);
+    for (const f of c.querySelectorAll("select,textarea")) f.remove();
+    return c.textContent.trim();
+  };
+  const name = e => e.getAttribute("aria-label") || (e.labels && e.labels[0] ? said(e.labels[0]) : "") || "";
   window.__nodes = {};
-  window.__table = id => {
-    const act = [], open = [], text = [];
-    for (const e of document.body.querySelectorAll("*")) {
+  // `view`: the part of the window a frame shows; [0, 0] is the page's own corner.
+  const walk = (doc, ox, oy, view, act, open, text) => {
+    const modal = [...doc.querySelectorAll("[aria-modal=true]")].filter(e => e.getClientRects().length).pop();
+    const over = modal && menu && !modal.contains(menu) ? [...menu.children] : [];  // a menu opened from the dialog
+    for (const e of [...(modal || doc.body).querySelectorAll("*"), ...over]) {
       const r = e.getBoundingClientRect(), tag = e.tagName, role = e.getAttribute("role");
       if (r.width < 2 || r.height < 2 || tag === "SCRIPT" || tag === "STYLE" || tag === "OPTION") continue;
-      const x = Math.max(0, Math.round(r.left)), y = Math.max(0, Math.round(r.top));
+      const x = Math.round(ox + r.left), y = Math.round(oy + r.top);
+      if (x < view[0] || y < view[1] || x >= view[2] || y >= view[3]) continue;  // its corner is off the picture: not listed
+      if (doc.defaultView.getComputedStyle(e).visibility === "hidden") continue;
+      if (tag === "IFRAME") {
+        let inner = null;
+        try { inner = e.contentDocument; } catch {}
+        const cx = x + e.clientLeft, cy = y + e.clientTop;
+        if (inner && inner.body) walk(inner, cx, cy, [Math.max(cx, view[0]), Math.max(cy, view[1]), Math.min(cx + e.clientWidth, view[2]), Math.min(cy + e.clientHeight, view[3])], act, open, text);
+        continue;
+      }
       const list = e.closest("[role=listbox]");
       if (list && list !== e) {
         const b = list.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
         if (mid < b.top || mid > b.bottom) continue;
       }
       const el = {node: e, x, y, w: Math.round(r.width), h: Math.round(r.height)};
+      const box = modal || e.closest("[role=dialog],[role=alertdialog]");
+      if (box) { el.layer = "dialog"; el.dialog = [box.getAttribute("aria-label") || "", box.textContent.replace(/\s+/g, " ").trim()].join(" ").trim().slice(0, 200); }
+      if (e.title) el.help = e.title.slice(0, 120);
+      const off = e.disabled || e.getAttribute("aria-disabled") === "true" ? {enabled: false} : {};
+      const on = v => String(+(v === "true"));
       if (e.dataset.menuitem) open.push({...el, role: "AXMenuItem", title: e.textContent, layer: "menu"});
-      else if (tag === "SELECT") act.push({...el, role: "AXPopUpButton", label: name(e), value: e.selectedOptions[0].text});
-      else if (tag === "INPUT" && e.type === "checkbox") act.push({...el, role: "AXCheckBox", label: name(e), value: String(+e.checked)});
-      else if (tag === "INPUT" && e.type === "radio") act.push({...el, role: "AXRadioButton", label: name(e), value: String(+e.checked)});
-      else if (tag === "INPUT") act.push({...el, role: role === "combobox" ? "AXComboBox" : "AXTextField", label: name(e), placeholder: e.placeholder, value: e.value});
-      else if (role === "combobox") act.push({...el, role: "AXPopUpButton", label: name(e), value: e.textContent});
-      else if (tag === "BUTTON") act.push({...el, role: e.hasAttribute("aria-haspopup") ? "AXPopUpButton" : "AXButton", title: name(e) || e.textContent.trim(), ...(e.disabled ? {enabled: false} : {})});
-      else if (own(e) && !e.closest("button,select,[role=combobox]")) text.push({...el, role: "AXStaticText", value: own(e)});
+      else if (tag === "SELECT") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.selectedOptions[0].text});
+      else if (tag === "INPUT" && e.type === "checkbox") act.push({...el, ...off, role: "AXCheckBox", label: name(e), value: String(+e.checked)});
+      else if (tag === "INPUT" && e.type === "radio") act.push({...el, ...off, role: "AXRadioButton", label: name(e), value: String(+e.checked)});
+      else if (tag === "INPUT" && e.type === "password") act.push({...el, role: "AXSecureTextField"});
+      else if (tag === "INPUT" && e.type === "file") act.push({...el, ...off, role: "AXButton", title: name(e) || "Choose File", value: e.files.length ? e.files[0].name : "No file chosen"});
+      else if (tag === "INPUT" && /^(submit|button|image)$/.test(e.type)) act.push({...el, ...off, role: "AXButton", title: name(e) || e.value});
+      else if (tag === "INPUT") act.push({...el, ...off, role: role === "combobox" ? "AXComboBox" : e.type === "search" ? "AXSearchField" : "AXTextField", label: name(e), placeholder: e.placeholder, value: e.value});
+      else if (tag === "TEXTAREA") act.push({...el, ...off, role: "AXTextArea", label: name(e), placeholder: e.placeholder, value: e.value.slice(0, 120)});
+      else if (role === "combobox") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.textContent});
+      else if (role === "checkbox" || role === "switch") act.push({...el, ...off, role: "AXCheckBox", title: name(e) || e.textContent.trim(), value: on(e.getAttribute("aria-checked"))});
+      else if (role === "tab" || role === "radio") act.push({...el, ...off, role: "AXRadioButton", title: name(e) || e.textContent.trim(), value: on(e.getAttribute(role === "tab" ? "aria-selected" : "aria-checked"))});
+      else if (tag === "BUTTON" || role === "button") act.push({...el, ...off, role: e.hasAttribute("aria-haspopup") ? "AXPopUpButton" : "AXButton", title: name(e) || e.textContent.trim()});
+      else if (tag === "A" && e.href) act.push({...el, role: "AXLink", title: name(e) || e.textContent.trim()});
+      else if (tag === "IMG" && e.alt) text.push({...el, role: "AXImage", label: e.alt});
+      else if (own(e) && !e.closest("button,select,textarea,[role=combobox],[role=checkbox],[role=switch],[role=tab],[role=radio],[role=button]"))
+        text.push({...el, role: "AXStaticText", value: own(e).slice(0, 120)});
     }
-    const all = [...open, ...act, ...text];
+  };
+  // The macOS client's order (ElementOrdering): what lies in a dialog or menu, then enabled controls, then disabled
+  // ones, then text and pictures, each in reading order.
+  const listed = () => {
+    const act = [], open = [], text = [];
+    walk(document, 0, 0, [0, 0, innerWidth, innerHeight], act, open, text);
+    for (const e of act) {  // a control without a name is listed only by what it lies in
+      if (e.title || e.label || e.placeholder || e.value || e.help) continue;
+      const named = e.node.closest("[aria-label]");
+      e.ancestor = (named ? named.getAttribute("aria-label") : document.title).slice(0, 120);
+    }
+    const rank = e => (e.layer ? 0 : 3) + (/^AX(StaticText|Image)$/.test(e.role) ? 2 : e.enabled === false ? 1 : 0);
+    return [...open, ...act, ...text].map((e, i) => [rank(e), Math.floor(e.y / 8), e.x, i, e])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]).map(k => k[4]);
+  };
+  window.__table = id => {
+    const all = listed();
     __nodes[id] = all.map(e => e.node);
     return all.map(({node, ...e}, i) => ({n: i + 1, ...e}));
+  };
+  // Element n of a table as it is listed now, or null.
+  window.__now = (id, n) => {
+    const found = __nodes[id] && listed().find(e => e.node === __nodes[id][n - 1]);
+    if (!found) return null;
+    const {node, ...e} = found;
+    return e;
   };
   // Where element n of a table is now; null when it is gone, as a client's stale_target.
   window.__where = (id, n) => {
     const e = __nodes[id][n - 1], r = e && e.isConnected && e.getBoundingClientRect();
-    return r && r.width > 1 ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+    if (!r || r.width <= 1) return null;
+    let x = r.left + r.width / 2, y = r.top + r.height / 2;
+    for (let w = e.ownerDocument.defaultView; w !== window; w = w.parent) {
+      const f = w.frameElement, b = f.getBoundingClientRect();
+      x += b.left + f.clientLeft; y += b.top + f.clientTop;
+    }
+    return [x, y];
   };
 })();
 """
@@ -237,7 +317,9 @@ class Browser:
         flags = [
             "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={self.dir}", f"--window-size={W},{H}",
             "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync",
-            "--use-mock-keychain", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "about:blank",
+            "--use-mock-keychain", "--no-proxy-server", "--host-resolver-rules=MAP *.example 127.0.0.1 , MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+            "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows", "about:blank",
         ]  # fmt: skip
         self.proc = subprocess.Popen([self.path, *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file, end = Path(self.dir) / "DevToolsActivePort", time.monotonic() + 30
@@ -245,15 +327,34 @@ class Browser:
             if time.monotonic() > end or self.proc.poll() is not None:
                 raise SystemExit("the browser did not start")
             await asyncio.sleep(0.1)
-        port = port_file.read_text().split("\n")[0]
+        self.port, self.path_all = port_file.read_text().split("\n")[:2]
         async with httpx.AsyncClient(trust_env=False) as http:
-            tabs = (await http.get(f"http://127.0.0.1:{port}/json/list")).json()
-        url = next(t["webSocketDebuggerUrl"] for t in tabs if t["type"] == "page")
+            tabs = (await http.get(f"http://127.0.0.1:{self.port}/json/list")).json()
+        await self._attach(next(t["webSocketDebuggerUrl"] for t in tabs if t["type"] == "page"))
+        return self
+
+    @asynccontextmanager
+    async def context(self):
+        """A tab with its own cookies and storage, next to the others."""
+        tab, whole = Browser(self.path), Browser(self.path)
+        whole.ws, whole.n = await connect(f"ws://127.0.0.1:{self.port}{self.path_all}", max_size=None, proxy=None), 0
+        try:
+            made = (await whole.call("Target.createBrowserContext", disposeOnDetach=True))["browserContextId"]
+            page = await whole.call("Target.createTarget", url="about:blank", browserContextId=made)
+            tab.whole, whole.port, tab.ids = whole, self.port, (made, page["targetId"])
+            await tab._attach(f"ws://127.0.0.1:{self.port}/devtools/page/{page['targetId']}")
+            try:
+                yield tab
+            finally:
+                await tab.ws.close()
+        finally:
+            await whole.ws.close()
+
+    async def _attach(self, url: str) -> None:
         self.ws, self.n = await connect(url, max_size=None, proxy=None), 0
         await self.call("Page.enable")
         await self.call("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=1, mobile=False)
         await self.call("Page.addScriptToEvaluateOnNewDocument", source=PAGE_JS)
-        return self
 
     async def __aexit__(self, *exc) -> None:
         await self.ws.close()
@@ -334,34 +435,57 @@ class Screen:
         self.elements.receive({"table": table, "frame_seq": frame.seq, "frame": [W, H], "elements": els})
 
     async def execute(self, cmd, frame) -> ExecResult:
-        a, b, error = cmd.args, self.browser, None
-        x, y = a.get("x"), a.get("y")
-        if a.get("element"):
-            at = await b.js(f"__where({json.dumps(a['table'])}, {a['el']})")  # an earlier line may have moved it
-            if at is None:
-                return ExecResult(cmd, posted_t=self.clock.now(), error="stale_target: the app changed")
-            x, y = at
-        if cmd.verb in ("click", "double"):
-            await b.click(x, y, a.get("button", "left"), 2 if cmd.verb == "double" else a.get("count", 1))
-        elif cmd.verb in ("el_press", "el_focus", "el_type"):
-            await b.click(x, y)
-            if cmd.verb == "el_type":
-                await b.type(a["text"])
-        elif cmd.verb == "type":
-            await b.type(a["text"])
-        elif cmd.verb == "press":
-            await b.key(a["keys"])
-        elif cmd.verb == "scroll":
-            await b.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=a["dx"], deltaY=a["dy"])
-        elif cmd.verb == "wait":
-            await asyncio.sleep(min(a.get("ms", 0), 2000) / 1000)
-        elif cmd.verb in MUTATING or cmd.verb in ("move", "release"):
-            error = f"{cmd.verb} does not work on this page"
+        error = await perform(self.browser, cmd)
         posted = self.clock.now()
-        if cmd.verb in MUTATING:
+        if cmd.verb in MUTATING and not (error or "").startswith("stale_target"):
             await asyncio.sleep(0.15)
             await self.show()
         return ExecResult(cmd, posted_t=posted, error=error)
+
+
+async def perform(b: Browser, cmd) -> str | None:
+    """Runs one of the brain's lines in the page, as a client would; an error or None."""
+    a = cmd.args
+    x, y = a.get("x"), a.get("y")
+    if a.get("element"):
+        at = await b.js(f"__where({json.dumps(a['table'])}, {a['el']})")  # an earlier line may have moved it
+        if at is None:
+            return "stale_target: the app changed"
+        x, y = at
+    if cmd.verb in ("click", "double"):
+        await b.click(x, y, a.get("button", "left"), 2 if cmd.verb == "double" else a.get("count", 1))
+    elif cmd.verb in ("el_press", "el_focus", "el_type"):
+        await b.click(x, y)
+        if cmd.verb == "el_type":
+            await b.type(a["text"])
+    elif cmd.verb == "type":
+        await b.type(a["text"])
+    elif cmd.verb == "press":
+        await b.key(a["keys"])
+    elif cmd.verb == "scroll":
+        await b.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=a["dx"], deltaY=a["dy"])
+    elif cmd.verb == "wait":
+        await asyncio.sleep(min(a.get("ms", 0), 2000) / 1000)
+    elif cmd.verb in MUTATING or cmd.verb in ("move", "release"):
+        return f"{cmd.verb} does not work on this page"
+    return None
+
+
+def fill_in(reply: str, listed: str) -> str:
+    """`reply` with every <role "name"> as its #N in the element list `listed`
+    (<role "name" 2>: the second one of that name; <role "">: one with no name)."""
+
+    def number(m: re.Match) -> str:
+        role, name, nth = m[1], m[2], int(m[3] or 1)
+        found = re.findall(
+            rf'^#(\d+) {role}(?: =)? "{re.escape(name)}"' if name else rf'^#(\d+) {role}(?: = "[^"\n]*")? @',
+            listed,
+            re.M,
+        )
+        assert len(found) >= nth, f"no {m[0]} in:\n{listed}"
+        return "#" + found[nth - 1]
+
+    return re.sub(r'<(\w+) "([^"]*)"(?: (\d+))?>', number, reply)
 
 
 class Solver:
@@ -373,15 +497,7 @@ class Solver:
         self.replies = list(replies)
 
     async def stream(self, messages, **kw):
-        listed = messages[-1].content
-
-        def number(m: re.Match) -> str:
-            found = re.search(rf'#(\d+) {m[1]}(?: =)? "{re.escape(m[2])}"', listed)
-            assert found, f"no {m[0]} in:\n{listed}"
-            return "#" + found[1]
-
-        reply = self.replies.pop(0) if self.replies else 'done "ok"'
-        yield re.sub(r'<(\w+) "([^"]+)">', number, reply) + "\n"
+        yield fill_in(self.replies.pop(0) if self.replies else 'done "ok"', messages[-1].content) + "\n"
 
 
 async def run_one(browser: Browser, provider, task: str, page: str, want: dict, rules: dict, args) -> dict:

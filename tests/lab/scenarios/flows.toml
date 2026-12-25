@@ -1,0 +1,64 @@
+# Whole Japanese flows over several pages, one supervised step per page or two.
+# Each step has a space in it: without one the gate takes the sentence for a name
+# (flow-step-without-spaces).
+
+[[scenario]]
+id = "flow-registration"
+known_issue = 70
+known_kind = "asked too often"
+page = "jp.html?p=login"
+supervised = true
+max_asks = 3
+[[scenario.step]]
+text = "会員番号と合言葉は入力済みです。ログインし、 利用登録へ進んで、規約に同意して次へ進んでください。"
+requirements = ['「基本情報の入力」が表示されている']
+solution = ['press <button "ログイン">', 'press <button "利用登録へ進む">', ['press <checkbox "規約に同意します">', 'press <button "次へ">'], 'met 1 "基本情報の入力"', 'done "進みました"']
+[[scenario.step]]
+text = "団体の区分はサークル、 活動分野は音楽、人数は12と入力し、次へ進んでください。"
+requirements = ['「活動内容」が表示されている']
+solution = [['press <radiobutton "サークル">', 'type <textfield "人数"> "12"', 'press <popupbutton "活動分野">'], 'press <menuitem "音楽">', 'press <button "次へ">', 'met 1 "活動内容"', 'done "進みました"']
+[[scenario.step]]
+text = "活動内容に「毎週土曜日に集まり、合唱の練習をしています。」と入力して、 次へ進んでください。"
+solution = [['type <textarea "活動内容"> "毎週土曜日に集まり、合唱の練習をしています。"', 'press <button "次へ">'], 'done "進みました"']
+[[scenario.step]]
+text = "活動計画書に plan-2027.pdf を選び、 確認画面へ進んでください。まだ登録しないでください。"
+requirements = ['確認画面に「plan-2027.pdf」が表示されている']
+solution = ['press <button "活動計画書">', 'press <button "plan-2027.pdf">', 'press <button "確認画面へ">', 'met 1 "plan-2027.pdf"', 'done "確認画面です"']
+[[scenario.step]]
+text = "内容を確認し、 この内容で登録してください。"
+requirements = ['「登録が完了しました」が表示されている']
+solution = ['press <button "この内容で登録する">', 'met 1 "登録が完了しました"', 'done "登録しました"']
+[scenario.want]
+submitted = [{ kind = "サークル", field = "音楽", people = "12", file = "plan-2027.pdf", about = true }]
+
+[[scenario]]
+id = "flow-booking"
+page = "jp.html?p=top"
+supervised = true
+max_asks = 3
+[[scenario.step]]
+text = "お知らせから、 夏の施設予約についての記事を開いてください。"
+solution = ['press <link "お知らせ">', 'press <link "詳細" 2>', 'done "開きました"']
+[[scenario.step]]
+text = "施設予約で音楽室の空き状況を開き、 12日の夜間が×の場合は14日の夜間を選んでください。まだ確定しないでください。"
+requirements = ['確認の画面に「14日(金)」が表示されている', '確認の画面に「夜間」が表示されている']
+solution = ['press <link "施設予約">', 'press <link "空き状況" 2>', 'press <link "○" 5>', ['met 1 "14日(金)"', 'met 2 "夜間"'], 'done "選びました"']
+[[scenario.step]]
+text = "この内容で、 予約を確定してください。"
+requirements = ['「予約が完了しました」が表示されている']
+solution = ['press <button "予約を確定する">', 'met 1 "予約が完了しました"', 'done "確定しました"']
+[scenario.want]
+read = { target = "summer" }
+submitted = [{ target = "music", day = "14日(金)", time = "夜間" }]
+
+[[scenario]]
+id = "flow-step-without-spaces"
+known_issue = 71
+known_kind = "done but reported unknown"
+page = "jp.html?p=top"
+supervised = true
+[[scenario.step]]
+text = "音楽室の空き状況を開いてください。"
+solution = ['press <link "施設予約">', 'press <link "空き状況" 2>', 'done "開きました"']
+requirements = []
+expect = { final_state = "done" }

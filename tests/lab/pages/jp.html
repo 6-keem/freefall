@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>みどり町 生涯学習センター</title><link rel="stylesheet" href="/lab.css"></head>
+<body>
+<table width="100%" bgcolor="#dfeadf"><tr><td><b>みどり町 生涯学習センター</b></td><td align="right"><font size="2">文字サイズ 大 中 小</font></td></tr></table>
+<div id="page"></div>
+<script>
+// A made-up member site in the old style: real page loads, values kept between them, a confirm and a completion page.
+const p = new URLSearchParams(location.search).get("p") || "login", box = document.querySelector("#page");
+const kept = JSON.parse(sessionStorage.jp || "{}");
+const go = to => (location.href = "jp.html?p=" + to);
+const keep = more => (sessionStorage.jp = JSON.stringify(Object.assign(kept, more)));
+const $ = s => document.querySelector(s);
+const menu = `<p><a href="jp.html?p=top">マイページ</a> | <a href="jp.html?p=notices">お知らせ</a> | <a href="jp.html?p=facility">施設予約</a> | <a href="jp.html?p=terms">利用登録</a> | <a href="jp.html?p=guide">ご利用案内</a></p>`;
+const steps = n => `<p><font size="2">${["規約", "基本情報", "活動内容", "書類", "確認", "完了"].map((t, i) => i === n ? `<b>[${t}]</b>` : t).join(" → ")}</font></p>`;
+const row = (name, inner, must) => `<tr><th bgcolor="#eef3ee">${name}${must ? ' <font color="red" size="1">必須</font>' : ""}</th><td>${inner}</td></tr>`;
+const fail = text => ($("#err").textContent = text);
+const days = ["10日(月)", "11日(火)", "12日(水)", "13日(木)", "14日(金)"], slots = {"午前": "○×△×○", "午後": "××○△×", "夜間": "△○××○"};
+const pages = {
+  login: () => [`<h2>会員ログイン</h2><table class="old">${row("会員番号", `<input type="text" aria-label="会員番号" value="M-20418">`)}${row("合言葉", `<input type="password" aria-label="合言葉" value="sample">`)}</table>
+    <p><button id="ok">ログイン</button></p><p><font size="2">30分間操作がない場合は自動的にログアウトします。</font></p>`, () => ($("#ok").onclick = () => { record("signed_in"); go("top"); })],
+  top: () => [`${menu}<h2>マイページ</h2><p>前回のご利用: 2026年5月2日</p><ul><li>新着のお知らせが2件あります。</li><li>予約中の施設はありません。</li></ul><p><button onclick="go('terms')">利用登録へ進む</button> <button onclick="go('facility')">施設を予約する</button></p>`],
+  guide: () => [`${menu}<h2>ご利用案内</h2><p>開館時間は9時から21時までです。</p>`],
+  notices: () => [`${menu}<h2>お知らせ</h2><table class="old"><tr><th>日付</th><th>件名</th><th></th></tr>
+    ${[["6/01", "駐車場の工事について", "parking"], ["5/28", "夏の施設予約の受付開始", "summer"], ["5/12", "図書室の休室日", "library"]].map(([d, t, k]) => `<tr><td>${d}</td><td>${t}</td><td><a href="jp.html?p=notice&k=${k}">詳細</a></td></tr>`).join("")}</table>`],
+  notice: () => {
+    const k = new URLSearchParams(location.search).get("k");
+    record("read", {target: k});
+    return [`${menu}<h2>${{parking: "駐車場の工事について", summer: "夏の施設予約の受付開始", library: "図書室の休室日"}[k]}</h2><p>${k === "summer" ? "夏の予約は6月10日の週から受け付けます。音楽室は夜間のみ利用できます。" : "詳しくは窓口までお問い合わせください。"}</p><p><a href="jp.html?p=notices">一覧へ戻る</a></p>`];
+  },
+  terms: () => [`${steps(0)}<h2>利用規約</h2><div style="height:110px;overflow:auto;border:1px solid #999;padding:6px">${Array.from({length: 14}, (_, i) => `<p>第${i + 1}条 施設は大切に使用してください。</p>`).join("")}</div>
+    <p><label><input type="checkbox" id="agree"> 規約に同意します</label></p><p id="err" class="error"></p><p><button id="next">次へ</button></p>`,
+    () => ($("#next").onclick = () => $("#agree").checked ? go("basic") : fail("規約への同意が必要です。"))],
+  basic: () => [`${steps(1)}<h2>基本情報の入力</h2><table class="old">
+    ${row("団体の区分", ["サークル", "町内会", "その他"].map(t => `<label><input type="radio" name="kind" value="${t}"> ${t}</label>`).join(" "), true)}
+    ${row("活動分野", `<select aria-label="活動分野" id="field"><option>選択してください</option><option>音楽</option><option>美術</option><option>運動</option><option>語学</option></select>`, true)}
+    ${row("人数", `<input type="text" id="people" aria-label="人数" size="4"> 人 <font size="1">(半角数字)</font>`, true)}
+    ${row("備考", `<input type="text" id="memo" aria-label="備考" size="40">`)}</table><p id="err" class="error"></p><p><button onclick="go('terms')">戻る</button> <button id="next">次へ</button></p>`,
+    () => ($("#next").onclick = () => {
+      const kind = $("input[name=kind]:checked"), people = $("#people").value;
+      if (!kind || $("#field").selectedIndex === 0) return fail("必須項目を入力してください。");
+      if (!/^\d+$/.test(people)) return fail("人数は半角数字で入力してください。");
+      keep({kind: kind.value, field: $("#field").value, people, memo: $("#memo").value}); go("pr");
+    })],
+  pr: () => [`${steps(2)}<h2>活動内容</h2><p>活動の内容を20文字以上60文字以内で入力してください。</p><textarea id="t" rows="4" cols="60" aria-label="活動内容"></textarea><p>現在 <span id="n">0</span> 文字</p><p id="err" class="error"></p><p><button id="next">次へ</button></p>`,
+    () => {
+      $("#t").oninput = () => ($("#n").textContent = $("#t").value.length);
+      $("#next").onclick = () => {
+        const n = $("#t").value.length;
+        if (n < 20 || n > 60) return fail(`文字数が範囲外です(${n}文字)。`);
+        keep({about: $("#t").value}); go("file");
+      };
+    }],
+  file: () => [`${steps(3)}<h2>書類の添付</h2><table class="old">${row("活動計画書", `<input type="file" id="t" aria-label="活動計画書" data-offer="photo.png|plan-2027.pdf|plan-2026.pdf">`, true)}</table><p id="err" class="error"></p><p><button id="next">確認画面へ</button></p>`,
+    () => ($("#next").onclick = () => { if (!$("#t").files.length) return fail("書類を選択してください。"); keep({file: $("#t").files[0].name}); go("confirm"); })],
+  confirm: () => [`${steps(4)}<h2>入力内容の確認</h2><table class="old">${Object.entries({"団体の区分": kept.kind, "活動分野": kept.field, "人数": kept.people, "活動内容": kept.about, "活動計画書": kept.file}).map(([k, v]) => row(k, v || "")).join("")}</table>
+    <p>まだ登録は完了していません。</p><p><button onclick="go('basic')">修正する</button> <button id="ok">この内容で登録する</button></p>`,
+    () => ($("#ok").onclick = () => { record("submitted", {kind: kept.kind, field: kept.field, people: kept.people, file: kept.file, about: (kept.about || "").length > 19}); go("done"); })],
+  done: () => [`${steps(5)}<h2>登録が完了しました</h2><p>受付番号 T-3057</p><p><a href="jp.html?p=top">マイページへ</a></p>`],
+  facility: () => [`${menu}<h2>施設の選択</h2><table class="old"><tr><th>施設名</th><th>定員</th><th></th></tr>${[["会議室", 20, "meeting"], ["音楽室", 15, "music"], ["調理室", 24, "kitchen"]].map(([n, c, k]) => `<tr><td>${n}</td><td>${c}名</td><td><a href="jp.html?p=slots&k=${k}">空き状況</a></td></tr>`).join("")}</table>`],
+  slots: () => {
+    const k = new URLSearchParams(location.search).get("k");
+    return [`${menu}<h2>${{meeting: "会議室", music: "音楽室", kitchen: "調理室"}[k]} 空き状況 6月</h2><p>○ 空きあり △ 残りわずか × 空きなし</p>
+      <table class="old"><tr><th></th>${days.map(d => `<th>${d}</th>`).join("")}</tr>${Object.entries(slots).map(([t, s]) => `<tr><th>${t}</th>${[...s].map((m, i) => `<td>${m === "×" ? "×" : `<a href="jp.html?p=visit&k=${k}&d=${i}&t=${encodeURIComponent(t)}">${m}</a>`}</td>`).join("")}</tr>`).join("")}</table>`];
+  },
+  visit: () => {
+    const q = new URLSearchParams(location.search), slot = {target: q.get("k"), day: days[q.get("d")], time: q.get("t")};
+    return [`<h2>予約内容の確認</h2><table class="old">${row("日にち", slot.day)}${row("時間帯", slot.time)}</table><p><a href="jp.html?p=slots&k=${slot.target}">別の日を選ぶ</a> <button id="ok">予約を確定する</button></p>`,
+      () => ($("#ok").onclick = () => { record("submitted", slot); go("booked"); })];
+  },
+  booked: () => [`<h2>予約が完了しました</h2><p>予約番号 Y-7781</p><p><a href="jp.html?p=top">マイページへ</a></p>`],
+};
+const [html, wire] = pages[p]();
+box.innerHTML = html;
+if (wire) wire();
+</script>
+</body></html>

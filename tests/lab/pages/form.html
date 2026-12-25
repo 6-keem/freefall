@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Garden club order form</title><link rel="stylesheet" href="/lab.css"></head>
+<body>
+<nav><a href="#club">The club</a> <a href="#dates">Dates</a> <a href="#rules">Rules</a></nav>
+<main><h1>Order seed boxes</h1><p>Members may order up to twenty boxes a year.</p>
+<form id="f" onsubmit="return false">
+  <section id="one">
+    <p><label>Number of boxes <input type="text" id="count"></label></p>
+    <p><label>Reference <input type="text" id="ref"></label></p>
+    <p><label>Season <select id="season"><option>Choose</option><option>Spring</option><option>Summer</option><option>Autumn</option></select></label></p>
+    <p><label><input type="checkbox" id="rules"> I follow the garden rules</label></p>
+    <p id="err" class="error"></p>
+    <p><button type="button" id="next">Next</button></p>
+  </section>
+  <section id="two" hidden><h2>Check your order</h2><ul id="sum"></ul><p><button type="button" id="back">Change</button> <button type="button" id="place">Place order</button></p></section>
+  <section id="three" hidden><h2>Order placed</h2><p>Your number is G-118.</p></section>
+</form></main>
+<script>
+const $ = s => document.querySelector(s), show = n => ["one", "two", "three"].forEach(s => ($("#" + s).hidden = s !== n));
+const order = () => ({count: $("#count").value.trim().normalize("NFKC"), ref: $("#ref").value.trim(), season: $("#season").value});
+$("#next").onclick = () => {
+  const o = order(), missing = [!/^\d+$/.test(o.count) && "number of boxes", !o.ref && "reference", o.season === "Choose" && "season", !$("#rules").checked && "garden rules"].filter(Boolean);
+  if (missing.length) { $("#err").textContent = "Please check: " + missing.join(", "); return; }
+  $("#sum").innerHTML = `<li>Boxes: ${o.count}</li><li>Reference: ${o.ref}</li><li>Season: ${o.season}</li>`;
+  record("checked", o); show("two");
+};
+$("#back").onclick = () => show("one");
+$("#place").onclick = () => { record("ordered", order()); show("three"); };
+</script></body></html>

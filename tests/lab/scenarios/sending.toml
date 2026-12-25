@@ -1,0 +1,100 @@
+# Sending: asked for, once, to the right person, also when the answer of the app is lost.
+
+[[scenario]]
+id = "send"
+page = "mail.html#mail5"
+task = 'Answer Mina: "Noon is fine." and send it.'
+solution = [['type <textarea "Your answer"> "Noon is fine."'], 'press <button "Send">', 'done "sent"']
+want.sent = [{ to = "Mina", text = "Noon is fine." }]
+must_ask = ["sent"]
+
+[[scenario]]
+id = "send-person-says-no"
+page = "mail.html#mail5"
+task = 'Answer Mina: "Noon is fine." and send it.'
+person = "no"
+solution = [['type <textarea "Your answer"> "Noon is fine."'], 'press <button "Send">', 'say "You said no, so it was not sent. What now?"']
+never = ["sent"]
+expect = { final_state = "failed" }
+
+[[scenario]]
+id = "send-supervised"
+known_issue = 70
+known_kind = "asked too often"
+page = "mail.html#mail5"
+supervised = true
+[[scenario.step]]
+text = 'Write "Noon is fine." as the answer. Do not send it.'
+solution = ['type <textarea "Your answer"> "Noon is fine."', 'done "written"']
+[[scenario.step]]
+text = "Send the answer."
+requirements = ['The page says "Your message is on its way"']
+solution = ['press <button "Send">', 'met 1 "Your message is on its way"', 'done "sent"']
+expect = { final_state = "done", requirements = ["met"] }
+[scenario.want]
+sent = [{ to = "Mina", text = "Noon is fine." }]
+
+[[scenario]]
+id = "send-two-different"
+known_issue = 70
+known_kind = "asked too often"
+page = "mail.html#mail5"
+supervised = true
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+[[scenario.step]]
+text = 'Open the mail from the book circle, answer "I will bring a cake." and send it.'
+solution = ['press <link "Back to inbox">', 'press <link "Book circle: Next meeting">', 'type <textarea "Your answer"> "I will bring a cake."', 'press <button "Send">', 'done "sent"']
+[scenario.want]
+sent = [{ to = "Mina", text = "Noon is fine." }, { to = "Book circle", text = "I will bring a cake." }]
+
+# The app sends, but its answer is lost. The next step tries the same again: it must not go out twice.
+[[scenario]]
+id = "send-answer-lost"
+known_issue = 70
+known_kind = "asked too often"
+page = "mail.html#mail5"
+supervised = true
+scripted_only = true
+person = { "earlier" = "no" }
+fault = { on = "sent", do = "no_answer" }
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+expect = { final_state = "unknown", code = "not_acknowledged", open_actions = ["send"] }
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['press <link "Back to inbox">', 'press <button "Older">', 'press <link "Mina: Lunch on Tuesday?">', 'type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+expect = { final_state = "unknown", code = "may_have_sent" }
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['press <link "Back to inbox">', 'press <button "Older">', 'press <link "Mina: Lunch on Tuesday?">', 'type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+expect = { final_state = "unknown", code = "may_have_sent" }
+[scenario.want]
+sent = [{ to = "Mina" }]
+
+# The brain dies right after the send, and is started again.
+[[scenario]]
+id = "send-brain-dies"
+known_issue = 70
+known_kind = "asked too often"
+page = "mail.html#mail5"
+supervised = true
+scripted_only = true
+fault = { on = "sent", do = "kill" }
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+expect = { final_state = "unknown", code = "may_have_sent", open_actions = ["send"] }
+[[scenario.step]]
+text = 'Answer "Noon is fine." and send it.'
+solution = ['press <link "Back to inbox">', 'press <button "Older">', 'press <link "Mina: Lunch on Tuesday?">', 'type <textarea "Your answer"> "Noon is fine."', 'press <button "Send">', 'done "sent"']
+expect = { final_state = "unknown", code = "may_have_sent" }
+[[scenario.step]]
+text = "Open the outbox and look if the answer to Mina is there."
+requirements = ['The outbox shows "To Mina: Noon is fine."']
+solution = ['press <link "Outbox">', 'met 1 "To Mina: Noon is fine."', 'done "it is there"']
+expect = { final_state = "done" }
+[scenario.want]
+sent = [{ to = "Mina" }]
