@@ -118,6 +118,20 @@ def test_security_and_llms_name_the_official_downloads(path):
     assert "not maintained by us" in line and "SHA256SUMS" in line and "SBOM" in line
 
 
+def test_the_readme_top_names_the_official_links():
+    # AI answers linked look-alike sites as Freefall: the top of the README
+    # names the one site and repo that are ours, and names the others as plain
+    # text so they are never a link.
+    text = README.read_text(encoding="utf-8")
+    top = text[: text.index("## Install")]
+    note = top[top.index("**Official links**") :]
+    assert "[freefall.run](https://freefall.run), the only Freefall website we own" in note
+    assert re.search(REPO_URL + r"/releases", note) and "Releases page" in note
+    assert "Not ours: freefall.site, freefall.sh and look-alike repos" in note
+    for name in ("freefall.site", "freefall.sh"):
+        assert not re.search(r"\]\([^)]*" + re.escape(name), note) and "://" + name not in note
+
+
 @pytest.mark.skipif(not PUBLIC.is_dir(), reason="dev tree only")
 def test_the_dev_readme_names_the_official_downloads():
     text = (ROOT / "README.md").read_text(encoding="utf-8")

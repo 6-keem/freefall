@@ -22,6 +22,30 @@ from .base import Answer, Question
 # ("postcard", "payload", "deleterious", "spending") never matches. Past
 # participles stay out: they name folders and states ("Deleted Items",
 # "Paid"), not actions ("sent" and "trash" were already listed).
+#
+# Handing over personal data is a send by another name (below, at the end of
+# RISKY): a verb that hands something over, then the personal data.
+_HANDS_OVER = (
+    r"shar(?:e|es|ing)|upload(?:s|ing)?|"
+    r"(?:allow|give|grant|let)(?:s|ing)?(?:[\s-]+us)?(?:[\s-]+to)?[\s-]+access(?:[\s-]+to)?|"
+    r"allow(?:s|ing)?"
+)
+_DETS = r"(?:[\s-]+(?:all|my|your|the|these|this|of))*"
+_DATA = (
+    r"(?:a[\s-]+)?contacts?(?:[\s-]+(?:list|info|information|details))?|address[\s-]+book|"
+    r"(?:(?:live|current|exact|precise)[\s-]+)?locations?|photos?|pictures?|files?|documents?|"
+    r"personal[\s-]+(?:data|info|information|details)|phone[\s-]+numbers?|e-?mail[\s-]+address(?:es)?|"
+    r"calendars?|health[\s-]+data"
+)
+# Syncing and exporting keep data on this Mac or the user's own account
+# ("Sync photos", "Export calendar to ICS"): they hand it over only with a
+# recipient, "sync ... with" or "export ... to" something that is not a file
+# format, a place on this computer or the user's own iCloud, account or device.
+_LOCAL_DEST = (
+    r"(?!(?:a[\s-]+|an[\s-]+|the[\s-]+|my[\s-]+|your[\s-]+)?(?:csv|ics|vcf|vcards?|pdfs?|json|xml|zip|txt|html|xlsx?|"
+    r"excel|numbers|spreadsheets?|files?|folders?|disk|drive|desktop|downloads|documents|finder|this[\s-]+(?:mac|computer|device)|"
+    r"computer|device|usb|archive|backup|icloud|accounts?|phone|iphone|ipad|watch)\b)"
+)
 RISKY = re.compile(
     r"\b(send(?:s|ing)?|sent|submit(?:s|ting)?|submissions?|repl(?:y|ies|ying)|forward(?:s|ing)?|"
     r"publish(?:es|ing)?|post(?:s|ing)?|tweet(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|"
@@ -30,7 +54,19 @@ RISKY = re.compile(
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
     r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
-    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
+    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order)|"
+    # Handing over personal data, a send by another name: "Share my
+    # contacts" (a fake hotel page's bait in a public review), "Upload your
+    # contacts", "Allow access to your contacts". A plain Share button only
+    # opens a share sheet, and "shared folder" or "share price" names a
+    # thing, so the verb needs one of these nouns after it.
+    # Words may be split by spaces or hyphens, as in an id (share-contacts).
+    rf"(?:{_HANDS_OVER}){_DETS}[\s-]+(?:{_DATA})|"
+    rf"(?:{_HANDS_OVER}){_DETS}[\s-]+(?:my|your)[\s-]+(?:data|info|number|e-?mail)|"
+    r"connect(?:s|ing)?" + _DETS + r"[\s-]+(?:contacts?|address[\s-]+book)|"
+    rf"(?:sync(?:s|ing)?|export(?:s|ing)?){_DETS}[\s-]+(?:{_DATA}|(?:my|your)[\s-]+(?:data|info))"
+    rf"[\s-]+(?:to|with){_DETS}[\s-]+{_LOCAL_DEST}\w+|"
+    r"(?:allow|give|grant)(?:s|ing)?[\s-]+(?:contacts?|locations?|photos?|calendars?)[\s-]+access)\b",
     re.I,
 )
 # Button names that back out of a dialog. A button in a dialog whose text is

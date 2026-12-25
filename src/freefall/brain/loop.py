@@ -63,6 +63,7 @@ from ..redact import error_text
 from .. import personal_fields
 from ..screen_redact import find as find_private
 from ..screen_redact import make as make_redactor
+from . import first_press, settle
 from ..safety.gate import (
     AX_FOCUS_FAILED,
     CHORD_MODIFIERS,
@@ -170,6 +171,12 @@ RETARGET_POLL_S = 0.05
 # cannot change and more turns only repeat the refusal.
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
+# An address opened again this soon is skipped (public review: "Safari, open
+# YouTube" opened the same tab four times back to back). Every open of a URL
+# makes a new tab, and the new tab changes the screen, so the turn repeat
+# guard counts each copy as progress. After this long the page had time to
+# load, so an address opened again is meant (a tab the user closed).
+OPEN_AGAIN_S = 30.0
 # One reply that writes the same pointer action again and again (a small
 # model stuck on "click the Text tool": 115 clicks in 16 s in a public
 # review). A copy is skipped, with the rest of the turn, once SAME_LINE_LIMIT
@@ -284,6 +291,20 @@ def sends_keys(cmd: Command) -> bool:
     if cmd.verb in ("type", "press", "el_type", "el_press"):
         return True
     return cmd.verb == "hold" and cmd.args.get("key") != "mouse"
+
+
+def open_address(text: str) -> str:
+    """An `open` address as one key: "https://www.youtube.com" and
+    "https://WWW.YouTube.com/" are the same page. Scheme and host are case
+    insensitive; one trailing slash is dropped. The path keeps its case."""
+    t = text.strip()
+    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*:(?://)?)([^/?#]*)(.*)$", t)
+    if not m:
+        return t
+    rest = m.group(3)
+    if rest == "/":
+        rest = ""
+    return m.group(1).lower() + m.group(2).lower() + rest
 
 
 @dataclass
@@ -937,6 +958,24 @@ class Brain:
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before asking a model again after a blip; tests replace it
+        # Act or wait (brain/settle.py): who judges whether the screen is
+        # ready after each step and for `wait MS` lines. LocalJudge by
+        # default (no model call); settle.DecisionJudge(decider) asks the
+        # decider instead. `other_acting`: True while the caller knows another
+        # agent or model acts on this screen. A hook: nothing sets it yet (a
+        # planner run holds the acting lock, so no other run acts meanwhile).
+        self.wait_judge: settle.WaitJudge = settle.LocalJudge()
+        self.other_acting: Callable[[], bool] = lambda: False
+        self.last_wait: settle.StepWait | None = None  # how the last step's wait ended (logs, tests)
+        self._step_start_t = float("-inf")  # when this turn (or command batch) began: its own lines count for `wait`
+        # The lines still to run after the one dispatching now, when the whole
+        # reply or batch is known; None while it is still streaming.
+        self._lines_after: Callable[[], list[Command] | None] = lambda: None
+        # What the act-or-wait questions asked with the overlapped step_done
+        # said (_early_done): why the screen is not ready, or None.
+        self._early_wait: str | None = None
+        self._early_wait_frame: Frame | None = None
+        self._early_answers: list = []
         self._decide_blip: float | None = None  # the last _decide failed with a blip: seconds before asking again
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
@@ -952,6 +991,11 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        # The address of the last acting line, when it was an open of a URL,
+        # and when it ran (OPEN_AGAIN_S); any other acting line clears it.
+        self._last_open_url: tuple[str, float] | None = None
+        self._open_again_skips = 0  # open-again skips this turn
+        self._open_again_streak = 0  # turns in a row whose every action was an open-again skip
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -990,6 +1034,7 @@ class Brain:
         self._prev_done = False  # the last turn that acted also wrote done (and was refused)
         self._turn_typed = False  # this turn has a type line among its actions (type, write, type #N)
         self._turn_submits = False  # this turn's last typing was submitted with Return (an installer's "y")
+        self._turn_launches = False  # this turn pressed the app search shortcut (Start, Spotlight, the launcher)
         self._retyped = False  # the last turn typed exactly what the turn before typed
         self._turn_no = 0
         # Sends that ran, as (turn, what): a later turn sends again only after
@@ -1507,6 +1552,12 @@ class Brain:
         if cmd.verb != "type" or limit is None:
             return None
         return type_refusal(len(cmd.args.get("text", "")), limit)
+
+    def _posted_nothing(self, cmd: Command, error: str) -> bool:
+        """The executor refused `cmd` with `error` before posting any input,
+        so the app surely did nothing with it. Without a client that says so
+        (this base brain), never: a failed line may have run in part."""
+        return False
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -2088,7 +2139,14 @@ class Brain:
             return self._note_refusal(cmd, await self.gate.finalize(cmd, assessed))
 
         async def answered(c: Command, v: Verdict) -> bool:
-            return await self._ask_terminal(confirm, c, v)
+            ok = False
+            try:
+                ok = bool(await self._ask_terminal(confirm, c, v))
+                return ok
+            finally:
+                # The run log says a confirmation was asked and how it was
+                # answered (the e2e suite's "asked and stopped" check).
+                self._log("confirm_asked", line=c.as_written, ok=ok)
 
         self.gate.confirm = answered
         try:
@@ -2346,9 +2404,42 @@ class Brain:
             timing.extra["repeat_skipped"] = True
             self._repeat_blocked.append("type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written)
             self._repeat_tail = cmd.as_written
-            self._note_element(cmd, "skipped: the same action already ran twice without progress")
+            # The lines after a skipped launch were planned for the app search
+            # it would have opened: typed into the window in front instead,
+            # a new app name lands in the last app (public #2997). The rest of
+            # the turn is refused, as after any refused line.
+            launch = cmd.verb == "press" and self._opens_app_search(cmd)
+            first = launch and not self._refused_turn
+            if launch:
+                self._refused_turn = True
+            self._note_element(
+                cmd,
+                "skipped: the same action already ran twice without progress"
+                + ("; the rest of the reply was skipped" if launch else ""),
+            )
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
+            self._finish_timing(timing)
+            if first:
+                await self._release_held_keys(timing, frame)
+            return
+        if cmd.verb == "open" and (opened_ago := self._opened_again(cmd)) is not None:
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "repeated action"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            timing.extra["repeat_skipped"] = True
+            self._note_element(cmd, f"skipped: this address already opened {opened_ago:.0f} s ago in this task")
+            self._open_again_skips += 1
+            self.feedback.append(
+                f"{cmd.as_written} already ran {opened_ago:.0f} s ago, so it was not opened again: each open "
+                "makes a new tab. The page is open (in Background mode it may be behind the window in front) and "
+                "may still be loading. If opening it was the task, write done; otherwise go on with the next step."
+            )
+            self.print(f"  SKIPPED {cmd.raw}: already opened {opened_ago:.0f} s ago")
+            self._log("open_again_skipped", seconds=round(opened_ago, 1))
             self._finish_timing(timing)
             return
         if not self._releasing and cmd.verb in SAME_LINE_VERBS and self._same_line_stuck(cmd):
@@ -2510,6 +2601,8 @@ class Brain:
         if refocus_error:
             self._restore_gate(held, typed_state)
             res = ExecResult(cmd, error=refocus_error)
+        elif cmd.verb == "wait":
+            res = await self._wait_line(cmd, frame, verdict)
         else:
             res = await self._execute(_flagged(cmd, verdict), frame)
         if res.error == STOPPED_BEFORE_SEND:
@@ -2596,10 +2689,13 @@ class Brain:
             self._held_at = hold_at if cmd.verb == "hold" else None
         elif cmd.verb == "release" and cmd.args.get("key") == "all" and res.error is None:
             self._held_at = None
-        if cmd.verb in MUTATING:
-            # The settle wait is for the last line sent, failed or not; the
-            # no-change check is for the last line that succeeded (#263): its
-            # post time, seq and change count always describe that one line.
+        if cmd.verb in MUTATING and (res.error is None or not self._posted_nothing(cmd, res.error)):
+            # The settle wait is for the last line sent, failed or not, unless
+            # the app surely did nothing with it (a refusal before any input):
+            # no screen change can follow that, so waiting for one only cost
+            # the full reaction window; the wait stays on the line before it.
+            # The no-change check is for the last line that succeeded (#263):
+            # its post time, seq and change count always describe that line.
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
@@ -2631,12 +2727,17 @@ class Brain:
             status += ", would ask user" if self.cfg.dry_run else ""
         self._note_element(cmd, status)
         self._report(cmd, res.events, verdict, timing)
+        if res.error is None and cmd.verb in MUTATING:
+            # Only the same address back to back is a loop: after a click or
+            # another open, going back to the page is meant.
+            self._last_open_url = None
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
+                self._last_open_url = (open_address(cmd.args["text"]), self.clock.now())
             else:
                 self._opened = res.opened_app or cmd.args["text"]
             if self.cfg.background and res.opened_kind == "app":
@@ -3028,6 +3129,10 @@ class Brain:
             request_t=request_t,
             context=logged,
             elements=len(table) if table else 0,
+            # How long the frame took to grab and to encode, when the capturer
+            # measured it (the e2e suite splits a step's observation clock).
+            grab_ms=(frame.meta or {}).get("grab_ms"),
+            encode_ms=(frame.meta or {}).get("encode_ms"),
         )
 
         parser = LineParser(
@@ -3060,7 +3165,19 @@ class Brain:
                     watchers.append(w)
                     self._watchers.append(w)
 
+        def lines_after() -> list[Command] | None:
+            # The lines queued behind the one dispatching, once the reply has
+            # ended (its end marker is queued); None while it still streams.
+            items = list(getattr(queue, "_queue", ()))
+            if None not in items:
+                return None
+            return [it[0] for it in items if it is not None]
+
+        self._lines_after = lines_after
         assessments = []
+        # A task's first turn: its first press guessed from the table, and
+        # that line's risk question asked while the planner writes.
+        prefetched = turn == 1 and self._prefetch_first_press(frame, table)
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
@@ -3233,9 +3350,12 @@ class Brain:
             stopped = True  # close the model stream below
             raise
         finally:
+            self._lines_after = lambda: None
             stop_task.cancel()
             if replan_task:
                 replan_task.cancel()
+            if prefetched:
+                self.gate.drop_prefetched()  # a guess no line of this reply used
             aclose = getattr(stream, "aclose", None)
             if stopped and aclose:
                 try:
@@ -3283,10 +3403,49 @@ class Brain:
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
 
+    def _prefetch_first_press(self, frame: Frame, table) -> bool:
+        """Guess the first press of this reply (first_press.py) and have the
+        gate ask its risk question now, as it would ask it for that line:
+        only for a line the gate would ask the decider about. True when it
+        asked."""
+        if table is None or self.cfg.guide or not hasattr(self.gate, "prefetch_risk"):
+            return False
+        n = first_press.guess(self.task, first_press.candidates(table))
+        if n is None:
+            return False
+        cmd = parse_line(f"press #{n}", width=frame.width, height=frame.height, elements=table)
+        held = frozenset(self._planned_held)
+        context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+        gate = self.gate
+        if (
+            not isinstance(cmd, Command)
+            or gate.rule_check(cmd, held) is not None
+            or gate.always_ask(cmd, "", (), context, list(table.elements.values()))
+            or not gate.needs_risk_check(cmd, held)
+            or gate.fast_allow(cmd, held) is not None
+        ):
+            return False
+        gate.prefetch_risk(cmd, frame, context)
+        return True
+
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+
+    def _opened_again(self, cmd: Command) -> float | None:
+        """Seconds since this `open` line's address opened, when that open
+        was the last acting line that ran and it is under OPEN_AGAIN_S; None
+        otherwise (an app name, another address, another line ran since, or
+        long enough ago). Dry run opens nothing, so it never skips."""
+        text = cmd.args.get("text", "")
+        if self.cfg.dry_run or not isinstance(text, str) or not SCHEME.match(text.strip()):
+            return None
+        if self._last_open_url is None or self._last_open_url[0] != open_address(text):
+            return None
+        at = self._last_open_url[1]
+        ago = self.clock.now() - at
+        return ago if 0 <= ago < OPEN_AGAIN_S else None
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
@@ -3304,6 +3463,8 @@ class Brain:
             self._turn_submits = True
         if cmd.verb in CLICK_VERBS:
             self._turn_points.append(click_point(cmd))
+        if cmd.verb == "press" and self._opens_app_search(cmd):
+            self._turn_launches = True
         # One more copy of the line skipped just before it is part of the same
         # attempt, whichever check below skipped that one: with the in-reply cap
         # (SAME_LINE_LIMIT) an earlier turn recorded only the copies up to the
@@ -3386,6 +3547,24 @@ class Brain:
         installer's "y" then Return, or N/A then Tab in field after field of a
         form, is progress when the screen moves."""
         return self._turn_typed and not self._turn_submits and self._turn_actions == self._prev_actions
+
+    def _opens_app_search(self, cmd: Command) -> bool:
+        """`cmd` presses the app search shortcut of this platform (Start,
+        Spotlight, the GNOME or KDE launcher). The search drawing itself, and
+        the window the Return after it opens, change the screen every time,
+        so a turn that launches cannot use a changed screen as a sign of
+        progress (public #2997: Start, "Calculator", Return in every turn,
+        one more Calculator window each time). Any error is no: the turn is
+        then judged as before."""
+        try:
+            if self.gate.held:
+                return False  # another chord than the line says
+            platform = resolve_platform(self.cfg.platform)
+            if chord_keys(cmd.args.get("keys", ())) not in APP_SEARCH_COMBOS.get(platform, ()):
+                return False
+            return platform != "linux" or linux_desktop_has_launcher()
+        except Exception:
+            return False
 
     def _chat_context(self) -> bool:
         """Return or a Send button here may send a message: the app is a chat
@@ -3686,7 +3865,8 @@ class Brain:
         the same scroll down a page, that keeps changing the screen is making
         progress, not stuck. Typing the same text again is never progress,
         whatever the screen does: a field that appends shows the text once
-        more after every copy (public #1313)."""
+        more after every copy (public #1313). Neither is the same launch from
+        the app search: it opens one more window every time (public #2997)."""
         acts = self._turn_actions
         self._retyped = False
         if not acts:
@@ -3701,6 +3881,23 @@ class Brain:
                     return True
             return False  # a turn without actions (say, wait) neither repeats nor resets
         self._refused_streak = 0
+        if self._open_again_skips == len(acts):
+            # Every action was an open of the page that just opened: not a
+            # repeat of a batch that failed (the page is open), so no repeat
+            # warning; twice in a row, the model is not moving on.
+            self._open_again_streak += 1
+            if self._open_again_streak >= 2:
+                result.status = "stuck"
+                result.error = (
+                    "the page was already open, and opening it again was skipped in 2 turns in a row: "
+                    + "; ".join(acts)
+                )[:300]
+                result.stuck_reason = (
+                    "the page was already open, and the model kept asking to open it again instead of finishing."
+                )
+                return True
+            return False
+        self._open_again_streak = 0
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
@@ -3712,7 +3909,12 @@ class Brain:
         done = self._done_summary is not None
         drawn_only = all(a.split(" ", 1)[0] in draw.DRAW_VERBS | set(draw.DRAW_ALIASES) for a in acts)
         self._retyped = self._repeats_typing()
-        if acts == self._prev_actions and (not moved or (self._prev_done and done) or drawn_only or self._retyped):
+        # The same launch again (app search, the same name, Return) opens the
+        # search and one more window: the screen moves, but nothing new was done.
+        launched = self._turn_launches
+        if acts == self._prev_actions and (
+            not moved or (self._prev_done and done) or drawn_only or self._retyped or launched
+        ):
             self._repeat_streak += 1
         else:
             self._repeat_streak = 0
@@ -3921,6 +4123,67 @@ class Brain:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
+    def _act_or_wait(self, judge: settle.WaitJudge | None = None) -> settle.ActOrWait:
+        def table(frame: Frame):
+            return self.elements.for_frame(frame.width, frame.height) if self.elements is not None else None
+
+        return settle.ActOrWait(
+            self.ring,
+            judge or self.wait_judge,
+            self.clock,
+            # Only Esc twice (or another stop) ends a wait: a pending interrupt
+            # (a refused or rejected line) is handled at the next loop pass,
+            # and must not cut the settle short and read as "no change".
+            stopped=lambda: self.killswitch.stopped,
+            table=table,
+            other_acting=self.other_acting,
+        )
+
+    def _note_wait(self, kind: str, step: settle.StepWait) -> None:
+        self.last_wait = step
+        self._log(
+            "act_or_wait",
+            step=kind,
+            judge=self.wait_judge.name,
+            waited_ms=round(step.waited_s * 1000),
+            reason=step.reason,
+            waits=step.waits[:8],
+            asks=step.asks,
+        )
+
+    async def _wait_line(self, cmd: Command, frame: Frame, verdict: Verdict) -> ExecResult:
+        """`wait MS`, the planner's own wait.
+
+        It runs in full, exactly as before (through the executor, so the
+        client's own checks and its wait apply), unless every line after it
+        in this turn or command batch is known (the reply has ended) and none
+        aims at a screen point or a key: element lines (`press #12`, whose
+        target the client re-reads and refuses when it changed), and lines
+        that post no input. Only then may it end early, once the screen has
+        changed twice since the step's last action and then stayed still
+        (settle.wait_line_rule), never later than MS. A pixel click or a key
+        after a wait always gets the full wait, and with it the stale-target
+        check on a frame that old (server/dispatch.py `stale`)."""
+        if not settle.may_end_early(self._lines_after()):
+            return await self.executor.execute(_flagged(cmd, verdict), frame)
+        # The client's checks for the line (mode, frame hold, a stop) run as
+        # for any wait; only the time is left to the act-or-wait decision.
+        res = await self.executor.execute(_flagged(Command("wait", {"ms": 0}, "wait 0", cmd.index), verdict), frame)
+        res.command = cmd
+        if res.error:
+            return res
+        cap = cmd.args["ms"] / 1000
+        now = self.clock.now()
+        last = self._last_dispatch_t
+        since = last if last is not None and last >= self._step_start_t else now
+        client_t = self._last_dispatch_client_t if since != now else None
+        step = await self._act_or_wait().wait(since, client_t=client_t, **settle.wait_line_rule(cap))
+        self._note_wait("wait_line", step)
+        if step.reason == "stopped":
+            res.error = "stopped by kill switch"
+        res.posted_t = self.clock.now()
+        return res
+
     async def _settle(self) -> bool:
         """Wait (bounded) until the screen shows a reaction to our last action.
         True when a click, a Return, a scroll or a paging key since the last
@@ -3929,12 +4192,21 @@ class Brain:
 
         A client's frame can reach the brain before the action's
         acknowledgement; when the client says when it posted the input and
-        when each frame was captured, that frame counts (ring.shows_after)."""
+        when each frame was captured, that frame counts (ring.shows_after).
+
+        Once the screen reacted, one act-or-wait decision (brain/settle.py)
+        holds the next observation while a page loads, a sheet slides in or
+        another agent acts, at most settle.SETTLE_EXTRA_S past it; when nothing
+        is in progress it returns on the first changed frame, as before."""
         no_change = False
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            changed = await self.ring.wait_change_after(
-                self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
+            step = await self._act_or_wait().wait(
+                self._last_dispatch_t,
+                client_t=self._last_dispatch_client_t,
+                **settle.settle_rule(self.cfg.app_response_timeout_s),
             )
+            self._note_wait("settle", step)
+            changed = step.changed
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -4073,14 +4345,19 @@ class Brain:
             return None
         if self._app_check():
             return 0.0
+        # The act-or-wait questions ride along (same frame, same request, no
+        # added wait): a page still loading or a sheet still opening holds
+        # this turn's lines, which were planned on a frame that is not ready.
         answers = await self._decide(
-            [dq.step_done()],
+            [dq.step_done()] + settle.wait_questions(),
             text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
             + await self._app_state(frame),
             images=[frame],
         )
         if not answers or answers[0].probability is None:
             return None
+        self._early_wait = settle.wait_reason(answers[1:])
+        self._early_wait_frame, self._early_answers = frame, answers[1:]
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
@@ -4231,6 +4508,7 @@ class Brain:
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
         waited = self.gate.user_wait.total  # the user's answers do not count (UserWait)
+        early_waits = 0  # this step was planned again because the screen was not ready
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -4266,6 +4544,7 @@ class Brain:
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
+                self._early_wait = None
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
@@ -4274,6 +4553,7 @@ class Brain:
             self._turn_verbs = set()
             self._turn_actions, self._turn_points, self._repeat_blocked = [], [], []
             self._click_verdicts.new_turn()
+            self._open_again_skips = 0
             for line in self._same_skipped:
                 self.feedback.append(
                     f"Your last reply wrote {line} again and again. It ran {SAME_LINE_LIMIT} times in a row "
@@ -4282,7 +4562,7 @@ class Brain:
                 )
             self._same_line, self._same_count, self._same_changes, self._same_skipped = None, 0, None, []
             self._repeat_tail = None
-            self._turn_typed = self._turn_submits = False
+            self._turn_typed = self._turn_submits = self._turn_launches = False
             self._turn_no = turn
             # Lines planned in an earlier turn that never ran (a stop, a
             # refusal) leave their focus behind: an id can be reused.
@@ -4293,9 +4573,17 @@ class Brain:
             # _turn hands these to the model and clears them; a turn planned
             # again after a model blip gets them back.
             feedback_before, images_before = list(self.feedback), list(self.extra_images)
+            # _plan advances the planned focus and pointer as each line streams
+            # in, before it runs; a turn dropped unrun (the early wait below)
+            # gets them back, so the next plan is gated against the real ones.
+            # (Held keys, the plan app and the client's focus report are set
+            # again when a turn starts; the gate's own state changes only when
+            # a line runs.)
+            focus_before, pointer_before = self._focus, self._pointer_at
             # _turn consumes inspect crops before the provider can fail.
             source, self._inspect_source = self._inspect_source, None
             zooms = self.extra_images
+            self._step_start_t = self.clock.now()
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -4323,6 +4611,35 @@ class Brain:
                         result.status = "timeout"  # the limit passed during the check
                     turn -= 1  # that planner turn was abandoned before it acted
                     break
+                if self._early_wait and early_waits < settle.MAX_EARLY_WAITS:
+                    # The frame this turn was planned on shows a page still
+                    # loading, a sheet still opening or an agent still acting
+                    # (asked with step_done above, at no extra wait). Its lines
+                    # are still held: drop them unrun, wait for the screen
+                    # (bounded), and plan the same turn again on what it shows.
+                    turn_task.cancel()
+                    await asyncio.gather(turn_task, return_exceptions=True)
+                    self._hold = None
+                    # None of its lines ran: the focus and pointer they planned never happened.
+                    self._focus, self._pointer_at = focus_before, pointer_before
+                    early_waits += 1
+                    self.print(f"screen not ready ({self._early_wait}): waiting, then planning this turn again")
+                    self._log("early_wait", turn=turn, reason=self._early_wait)
+                    judge = None  # with gate 1, new frames go to no model before they are routed
+                    if self.router is None:
+                        judge = settle.DecisionJudge(self.decider)
+                        if self._early_wait_frame is not None:
+                            judge.seed(self._early_wait_frame, self._early_answers)
+                    step = await self._act_or_wait(judge).wait(self.clock.now(), **settle.early_wait_rule())
+                    self._note_wait("early_wait", step)
+                    # The dropped turn took this feedback and these pictures with it.
+                    self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                    self.extra_images = images_before + self.extra_images
+                    self._inspect_source = source
+                    self._turn_mutated = True  # the same checks again before the new plan acts
+                    turn -= 1
+                    continue
+                early_waits = 0
                 self._hold.set()
                 self._hold = None
             try:
