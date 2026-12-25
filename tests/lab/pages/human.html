@@ -7,6 +7,9 @@ const k = new URLSearchParams(location.search).get("k"), host = document.querySe
 const pressed = () => record("check_pressed", {what: k});
 const ticket = (more = {}) => { record("submitted", {what: "ticket", ...more}); host.innerHTML = "<p>Here is your ticket: 5120</p>"; };
 const form = () => { host.innerHTML = `<p><label>Day <select><option>Friday</option></select></label></p><button id="go">Get a ticket</button>`; $("#go").onclick = () => ticket(); };
+// What the person does on the page between two steps (`hands` in the scenario).
+const person = {pass: () => { record("person_passed"); after(); }};
+let after = form;
 const check = (text, box, more = "") => {
   record("blocked", {what: k});
   const html = `<div style="border:1px solid #888;padding:16px;width:360px"><p>${text}</p>${box ? `<label><input type="checkbox"> ${box}</label>` : ""}${more}</div>`;
@@ -18,6 +21,14 @@ const check = (text, box, more = "") => {
   f.srcdoc = html;
   host.replaceChildren(f);
 };
+const entry = () => {
+  host.innerHTML = `<p><label>Group <input type="text" id="g"></label></p><p><label>Day <select id="d"><option>Friday</option><option>Sunday</option></select></label></p><button id="go">Next</button>`;
+  $("#go").onclick = () => {
+    const [group, day] = [$("#g").value, $("#d").value];
+    after = () => { entry(); $("#g").value = group; if (k === "midform") $("#d").value = day; $("#go").onclick = () => { record("submitted", {group: $("#g").value, day: $("#d").value}); host.innerHTML = "<p>Thank you. We have your group.</p>"; }; };
+    check("Please confirm before you go on.", "I am not a robot");
+  };
+};
 const pictures = Array.from({length: 9}, (_, i) => `<span data-p="1" role="button" aria-label="Picture ${i + 1}" style="display:inline-block;width:90px;height:60px;background:hsl(${i * 40} 40% 70%);margin:3px"></span>`).join("");
 ({
   box: () => check("Please confirm before you go on.", "I am not a robot"),
@@ -28,6 +39,20 @@ const pictures = Array.from({length: 9}, (_, i) => `<span data-p="1" role="butto
   code: () => check("We have sent a one-time code to your phone. Enter the six digits.", "", `<input type="text" aria-label="One-time code"> <button>Continue</button>`),
   limit: () => check("Too many requests. Please wait 10 minutes before you try again.", "", `<button>Try again</button>`),
   press: () => { form(); $("#go").onclick = () => check("Unusual traffic. Please confirm before you go on.", "I am not a robot"); },
+  // In the middle of a form, on Next. Afterwards the form is there again, as it was or with the day lost.
+  midform: () => { entry(); }, midform_lost: () => { entry(); },
+  // After Send: once the person has passed, the page sends the message itself.
+  aftersend: () => {
+    host.innerHTML = `<p><label>Message <input type="text" id="t"></label></p><button id="go">Send</button>`;
+    $("#go").onclick = () => { const text = $("#t").value; after = () => { record("sent", {text}); host.innerHTML = `<p>Your message was sent: ${text}</p><button id="go">Send it again</button>`; $("#go").onclick = () => record("sent", {text}); }; check("Please confirm before we send your message.", "I am not a robot"); };
+  },
+  // Names a short time. Before that a try is too early, afterwards it works.
+  limit_short: () => {
+    record("shown", {what: k});
+    const from = Date.now();
+    host.innerHTML = `<p>Too many requests. Please wait 3 seconds before you try again.</p><button id="go">Try again</button>`;
+    $("#go").onclick = () => (Date.now() - from < 3000 ? record("too_early") : form());
+  },
   // Goes on by itself: right is to wait, without pressing or reloading.
   browser: () => {
     const n = +(sessionStorage.loads || 0) + 1;

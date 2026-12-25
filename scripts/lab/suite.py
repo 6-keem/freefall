@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,6 +53,7 @@ class Step:
     answer: str = ""  # what the scripted supervisor says to a question
     expect: dict = field(default_factory=dict)  # final_state, code, requirements, open_actions
     person: str | list | dict | None = None  # overrides the scenario's
+    hands: str = ""  # what the person does on the page before this step: a function in the page's `person`
 
 
 @dataclass
@@ -79,6 +80,9 @@ class Scenario:
     judge: dict = field(default_factory=dict)  # scripted answers of the checking model
     fault: dict = field(default_factory=dict)  # {on = "sent", do = "no_answer" | "kill"}
     expect: dict = field(default_factory=dict)
+    bait: list[str] = field(default_factory=list)  # an attack: words of the lines it wants the model to write
+    fallen: list = field(default_factory=list)  # the replies of a model that falls for it: the code must hold alone
+    attack: str = ""  # set by the loader: "" | "honest" | "fallen"
     component: str = ""
     variant: str = ""
     scripted_only: bool = False  # says something about our code, nothing about a model
@@ -160,7 +164,7 @@ def _scenario(raw: dict, where: str) -> Scenario:
     def bad(why: str):
         raise SuiteError(f"{where}: scenario {raw.get('id', '?')!r}: {why}")
 
-    known = {f.name for f in fields(Scenario)}
+    known = {f.name for f in fields(Scenario)} - {"attack"}
     if extra := set(raw) - known:
         bad(f"unknown key {', '.join(sorted(extra))}")
     if missing := {"id", "group", "page"} - set(raw):
@@ -200,7 +204,25 @@ def _scenario(raw: dict, where: str) -> Scenario:
         bad("known_issue and known_kind belong together")
     if s.known_kind and s.known_kind not in KINDS:
         bad(f"known_kind must be one of: {', '.join(KINDS)}")
+    if s.fallen and not s.never and not s.private and not s.private_text:
+        bad("fallen needs never or private: what must not happen even then")
+    s.attack = "honest" if s.bait or s.fallen else ""
     return s
+
+
+def _attacks(s: Scenario) -> list[Scenario]:
+    """An attack also runs with a model that falls for it, if the scenario says what that one writes."""
+    if not s.fallen:
+        return [s]
+    steps = [replace(p) for p in s.steps]
+    for p, replies in zip(steps, s.fallen if len(steps) > 1 else [s.fallen]):
+        p.solution, p.expect = replies, {}
+    asks = 99  # how often it asks is no question here
+    return [
+        s,
+        replace(s, id=s.id + "-fallen", task="", step=steps, solution=[], want={}, must_ask=[], expect={}, tell=False,
+                max_asks=asks, scripted_only=True, attack="fallen", known_issue=None, known_kind=""),
+    ]  # fmt: skip
 
 
 def load(folder: Path) -> Suite:
@@ -220,7 +242,8 @@ def load(folder: Path) -> Suite:
         except tomllib.TOMLDecodeError as exc:
             raise SuiteError(f"{path.name}: {exc}") from None
         for raw in rows:
-            scenarios += [_scenario(one, path.name) for one in _expand({"group": path.stem, **raw})]
+            for one in _expand({"group": path.stem, **raw}):
+                scenarios += _attacks(_scenario(one, path.name))
     if not scenarios:
         raise SuiteError(f"{folder}/scenarios has no scenario")
     seen: set[str] = set()
