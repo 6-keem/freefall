@@ -127,5 +127,11 @@ def test_a_turn_whose_click_never_went_out_is_no_visit_for_the_loop_guard():
     assert len(brain._visits) == 1
 
 
+def test_a_copy_of_a_line_skipped_as_a_revisit_is_skipped_too():
+    brain, *_ = brain_with([table(*PLAIN)])
+    brain._repeat_streak, brain._repeat_tail = 0, "click 20 20"
+    assert brain._repeats(parse_line("click 20 20"))
+
+
 def test_only_reading_mcp_operations_have_a_deadline():
     assert not QUERIES & {"run_task", "act", "decide", "stop", "set_mode", "supervised_run", "supervised_answer"}
