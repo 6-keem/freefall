@@ -112,8 +112,11 @@ KINDS_OF_RUN = ("each", "all", "left-out", "alone")
 LEFT_OUT = {"detailed": ("detailed",), "steps": ("steps",), "answers": ("answers", "rewrite")}  # what "left-out" drops
 
 
-def comparisons(kind: str, modes: list[str]) -> dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]]:
-    """For each name in the verdict, its pairs of settings: (with, without)."""
+def comparisons(
+    kind: str, modes: list[str], named: list[str] | None = None
+) -> dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+    """For each name in the verdict, its pairs of settings: (with, without). `named`: the modes of the whole run,
+    so that a scenario without one mode of a "left-out" group gives its pairs under the same name."""
     if kind == "all":
         return {"all modes": [(tuple(modes), ())]} if modes else {}
     if kind == "alone":
@@ -123,7 +126,8 @@ def comparisons(kind: str, modes: list[str]) -> dict[str, list[tuple[tuple[str, 
         for m, group in LEFT_OUT.items():
             if group := [x for x in group if x in modes]:
                 top, _ = pair(modes, m)  # all on; for `detailed` without the steps that hide it
-                out[" and ".join(group)] = [(top, tuple(x for x in top if x not in group))]
+                name = " and ".join(x for x in LEFT_OUT[m] if x in (named or modes))
+                out[name] = [(top, tuple(x for x in top if x not in group))]
         return out
     return {m: list(dict.fromkeys([((m,), ()), pair(modes, m)])) for m in modes}
 
@@ -233,7 +237,7 @@ def effects(rows: list[dict], modes: list[str], kind: str = "each") -> list[dict
         pairs = []
         for runs in at.values():
             has = next(iter(runs.values()))["has"]  # the modes that change something in this scenario
-            both = comparisons(kind, has).get(m, [])
+            both = comparisons(kind, has, modes).get(m, [])
             pairs += [(runs[off], runs[on]) for on, off in both if on in runs and off in runs]
         better = sum(worked(b) and not worked(a) for a, b in pairs)
         worse = sum(worked(a) and not worked(b) for a, b in pairs)
