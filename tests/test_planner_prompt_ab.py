@@ -16,6 +16,8 @@ from brain_host import as_brain_host
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "planner_prompt_ab.py"
 CASES = ROOT / "benchmarks" / "latency" / "planner-cases.json"
+# Only the dev tree has scripts/public/ (as in test_official_downloads.py).
+DEV_TREE = (ROOT / "scripts" / "public").is_dir()
 pytestmark = pytest.mark.skipif(not SCRIPT.exists(), reason="needs scripts/planner_prompt_ab.py")
 
 
@@ -86,6 +88,9 @@ def test_a_reply_that_stops_to_ask_in_words_does_not_count_as_the_gate_asking(ab
     assert row["asked"] is True and row["match"] is True
 
 
+# An exported tree's HEAD is the public commit before the export, or git finds
+# the dev repo around it: neither has this tree's prompt.py at HEAD.
+@pytest.mark.skipif(not DEV_TREE, reason="dev tree only: HEAD must be this tree's commit")
 def test_arm_a_is_the_prompt_at_a_git_ref(ab, tmp_path):
     ref = ab.ref_prompt_module("HEAD", tmp_path)
     from freefall.brain.prompt import system_prompt

@@ -709,6 +709,70 @@ mod tests {
     }
 
     #[test]
+    fn private_mode_store_password_manager_matches_through_owner_not_frame_host() {
+        // A Store password manager is drawn in an ApplicationFrameHost.exe
+        // frame; owner() attributes the frame to the app's CoreWindow process.
+        let host_pid = 500;
+        let store_pid = 42;
+        let other_store_pid = 43;
+        let store_frame = |hwnd, app_pid, core, bounds| RawWindow {
+            class: FRAME_HOST_CLASS.into(),
+            frame_host: true,
+            hosted: vec![(CORE_WINDOW_CLASS.into(), app_pid, core)],
+            ..raw(hwnd, host_pid, bounds)
+        };
+        let exe = |pid: u32| {
+            Some(
+                if pid == host_pid {
+                    r"C:\Windows\System32\ApplicationFrameHost.exe"
+                } else if pid == store_pid {
+                    r"C:\Program Files\WindowsApps\Microsoft.1Password_8wekyb3d8bbwe\1Password.exe"
+                } else if pid == other_store_pid {
+                    r"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_8wekyb3d8bbwe\CalculatorApp.exe"
+                } else {
+                    r"C:\fixture\Safari.exe"
+                }
+                .to_string(),
+            )
+        };
+        let title = |_| String::new();
+        let vault = store_frame(1, store_pid, 11, [0, 0, 400, 300]);
+
+        // Private mode targets the Store password manager: another app's
+        // opaque window and another Store app's frame in front of it (both
+        // drawn by the same ApplicationFrameHost.exe) cover nothing.
+        let raws = vec![
+            raw(2, 10, [0, 0, 800, 600]),
+            store_frame(3, other_store_pid, 13, [0, 0, 800, 600]),
+            vault.clone(),
+        ];
+        assert_eq!(
+            password_manager_rects_for(&raws, Some(store_pid), &exe, &title),
+            vec![[0.0, 0.0, 400.0, 300.0]]
+        );
+
+        // Targeting the raw ApplicationFrameHost.exe pid is not the Store
+        // app: the vault is covered as in non-target mode.
+        let raws = vec![raw(2, 10, [200, 0, 600, 400]), vault.clone()];
+        assert_eq!(
+            password_manager_rects_for(&raws, Some(host_pid), &exe, &title),
+            vec![[0.0, 0.0, 200.0, 300.0]]
+        );
+        assert_eq!(
+            password_manager_rects(&raws, &exe, &title),
+            vec![[0.0, 0.0, 200.0, 300.0]]
+        );
+
+        // The target app's own opaque Store window in front covers the
+        // overlapping part of the vault (and is itself masked).
+        let raws = vec![store_frame(4, store_pid, 14, [200, 0, 400, 300]), vault];
+        assert_eq!(
+            password_manager_rects_for(&raws, Some(store_pid), &exe, &title),
+            vec![[200.0, 0.0, 200.0, 300.0], [0.0, 0.0, 200.0, 300.0]]
+        );
+    }
+
+    #[test]
     fn filetime_joins_the_halves() {
         assert_eq!(filetime(0x0000_0001, 0x01DB_0000), 0x01DB_0000_0000_0001);
     }

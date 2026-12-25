@@ -27,7 +27,7 @@ Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Lin
 > **Official links**
 > - Website: [freefall.run](https://freefall.run), the only Freefall website we own.
 > - Code: [https://github.com/walidboulanouar/freefall](https://github.com/walidboulanouar/freefall). Downloads: only from its [Releases page](https://github.com/walidboulanouar/freefall/releases).
-> - Not ours: freefall.site, freefall.sh and look-alike repos. Do not download from them or trust them.
+> - Not ours: freefall.site, freefall.sh, freefallcheck.com and look-alike repos such as github.com/hawerjamon/freefall. Do not download from them or trust them.
 
 ## Install
 
@@ -608,7 +608,15 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 - More providers and decision backends.
 - More models in the benchmarks. [BENCHMARKS.md](BENCHMARKS.md) has task success and median task time for three planners and the offline speed tests, with the raw runs; the Anthropic, Gemini, ChatGPT and Ollama routes are not measured yet.
 
+## Sponsors
+
+Freefall is free and MIT licensed. [looot](https://looot.ai/?utm_source=freefall&utm_medium=readme&utm_campaign=sponsor&utm_content=readme-sponsors) sponsors it today. [SPONSORS.md](SPONSORS.md) lists every sponsor and how to become one.
+
+We welcome support with model credits, compute and test machines, CI/CD, security and code review. To offer something, open a [Sponsor Freefall](https://github.com/walidboulanouar/freefall/issues/new?template=sponsor.yml) issue. It is public, so leave out anything private and tell us how to reach you.
+
 ## Contributing
+
+**We review PRs that show their work:** your agent log, a short demo video, before and after proof, and a real bug, speed, accuracy or safety gain. The rules: [What a PR needs](CONTRIBUTING.md#what-a-pr-needs).
 
 Pull requests are welcome. Tests run offline with no network and no real input. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the rules that keep this safe to run on people's machines.
 

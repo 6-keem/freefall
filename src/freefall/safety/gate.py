@@ -101,6 +101,9 @@ from ..decide.local import (
     BACKS_OUT,
     SORTED_ORDER,
     LocalDecider,
+    empties_bin,
+    empty_label,
+    names_bin,
     names_recipient,
     normalize,
     readings,
@@ -109,6 +112,7 @@ from ..decide.local import (
     separate_cjk,
     target_verdict,
 )
+from ..elements import TEXT_KEYS
 from ..platforms import resolve_platform
 from ..types import Frame
 from .hosts import BROWSER_BUNDLES
@@ -2401,6 +2405,37 @@ def _described(under: str) -> dict | None:
     return {"role": m.group(1), "title": m.group(2)} if m else None
 
 
+def empties_bin_target(
+    els: Sequence[dict], under: str = "", screen: Sequence[dict] = (), app: str | None = None
+) -> str:
+    """Why the target empties a trash or bin, or "": its own name says so
+    ("Empty Recycle Bin"), or it is a short "Empty" (Vider, Leeren) with a
+    bin named in its ancestor or dialog, or as an element of this turn's
+    table ("Trash" in Finder's Trash window), or anywhere in Finder (`app`,
+    its bundle id), whose only Empty button empties the Trash: the client
+    sends no window titles. A floor on every path, whatever the decider
+    scored (SafetyGate._checked)."""
+    if not els and under:
+        d = _described(under)
+        els = [d] if d is not None else []
+    for el in els:
+        names = element_names(el)
+        if any(empties_bin(n) for n in names):
+            return f"target is {element_describe(el)}, which empties a bin"
+        if not any(empty_label(n) for n in names):
+            continue
+        around = [el.get(k) for k in ("ancestor", "dialog", "layer", "context")]
+        place = next((a.strip() for a in around if isinstance(a, str) and names_bin(a, whole=False)), "")
+        if not place:
+            texts = (v for e in screen for k in TEXT_KEYS if isinstance(v := e.get(k), str))
+            place = next((t.strip() for t in texts if names_bin(t, whole=True)), "")
+        if not place and (app or "").lower() == "com.apple.finder":
+            place = "the Trash in Finder"
+        if place:
+            return f"target is {element_describe(el)}, which empties {quote(place[:80])}"
+    return ""
+
+
 TAB_UNREAD = "the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name"
 BREAK_UNREAD = (
     "the text presses Enter in a single-line or unknown field and goes on typing into a field the gate cannot name"
@@ -3158,7 +3193,7 @@ class SafetyGate:
             unread = self._leaves_field(cmd, targets, app, screen)
         if unread:
             allow_fast = False
-        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked)
+        v = await self._checked(cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked, screen)
         if unread and v.action != "deny":
             if v.action == "allow":
                 return Verdict("confirm", f"always asks: {unread}", v.risk, v.decision_ms, v.backend, force=True)
@@ -3205,9 +3240,10 @@ class SafetyGate:
         return ""
 
     async def _checked(
-        self, cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked
+        self, cmd, v, frame, context, under, targets, held, allow_fast, app, task, in_clicked, screen=()
     ) -> Verdict:
-        """The rules' verdict `v` (None: no rule matched) and the risk check."""
+        """The rules' verdict `v` (None: no rule matched) and the risk check.
+        `screen`: every element of this turn's table (empties_bin_target)."""
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -3256,6 +3292,13 @@ class SafetyGate:
                 # without an element table (Drive, full screen): a click on
                 # Send scored as an ordinary click and ran (public #1573).
                 floor = "the target is unknown and a direct command has no task to check it against"
+            if not floor:
+                # Emptying a bin is a delete, and deletes always ask, whatever
+                # any decider (vision, text-only or offline) scored: Finder's
+                # Trash names its button only "Empty", which the offline check
+                # read as harmless while "Empty Trash" asked, and a vision
+                # decider's score varies from call to call.
+                floor = empties_bin_target(self._elements(cmd, targets), under, screen, app)
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.

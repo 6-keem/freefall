@@ -25,9 +25,10 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 RATE = 16_000
 THREADS = 4  # more is slower for Parakeet on the machines measured
@@ -186,6 +187,20 @@ def is_local(spec: str) -> bool:
     return spec in MODELS
 
 
+# The loopback Whisper server's vendor name (stt.LocalWhisper).
+LOCAL_VENDOR = "whisper-local"
+
+
+def voice_stays_local(config) -> bool:
+    """True when speech-to-text is the loopback Whisper server or a speech
+    model the brain runs itself ("Voice stays on this Mac"). Live mode, which
+    streams the mic to its model, is refused then. Here, not in stt, so the
+    brain can say it in session.created before the speech clients load."""
+    from ..config import split_spec
+
+    return split_spec(config.stt)[0] == LOCAL_VENDOR or is_local(config.stt)
+
+
 def models_root() -> Path:
     root = os.environ.get("FREEFALL_MODELS_DIR")
     if root:
@@ -258,6 +273,8 @@ def install(
 ) -> Path:
     """Copy or download the model. A file appears under its name only after
     its hash matched, so a stopped download never looks installed."""
+    import httpx  # only a download needs it; the brain imports this module at start
+
     model = MODELS[spec]
     folder = model_dir(spec)
     try:
