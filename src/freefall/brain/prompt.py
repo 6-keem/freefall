@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
@@ -314,6 +315,23 @@ def system_prompt(
     )
 
 
+# Not strftime's %A: that follows the computer's language.
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def local_now() -> datetime:
+    """The time on the computer that runs the brain, with its time zone."""
+    return datetime.now().astimezone()
+
+
+def today_line() -> str:
+    """The date without the time: the start of the context stays the same from
+    turn to turn, so a model server can reuse it."""
+    now = local_now()
+    offset = f"{now:%z}"
+    return f"Today: {_DAYS[now.weekday()]} {now:%Y-%m-%d} (time zone UTC{offset[:3]}:{offset[3:5]})"
+
+
 def build_context(
     *,
     task: str,
@@ -338,7 +356,7 @@ def build_context(
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
-    lines = [f"{'User asks' if guide else 'Task'}: {task}"]
+    lines = [f"{'User asks' if guide else 'Task'}: {task}", today_line()]
     if transcript:
         lines.append("User said (latest last): " + " | ".join(transcript[-5:]))
     if tasks_summary and tasks_summary != "none":
