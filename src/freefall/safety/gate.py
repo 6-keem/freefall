@@ -3098,13 +3098,18 @@ class SafetyGate:
             # not who gets it: only its dialog can name someone.
             dialog = element_dialog(els[0])
             visible = " ".join(part for part in (under, quote(dialog) if dialog else "") if part)
-        elif els and element_role(els[0]) == "button" and element_name(els[0]):
-            # A button's first word says what it does ("Check the message"),
-            # the rest may name someone ("Pay Priya") (issue #83).
-            named = " ".join(filter(None, map(names_on_control, element_names(els[0]))))
+        elif (
+            els
+            and element_role(els[0]) == "button"
+            and element_name(els[0])
+            and not any(map(names_on_control, element_names(els[0])))
+        ):
+            # A button whose words name nobody ("Check the message": its first
+            # word says what it does): only its dialog can (issue #83). One
+            # that may name someone ("Pay Priya", "John Smith") is compared
+            # whole, as before, so a check can only turn a refusal into a question.
             dialog = element_dialog(els[0])
-            parts = (under, quote(named) if named else "", quote(dialog) if dialog else "")
-            visible = " ".join(part for part in parts if part)
+            visible = " ".join(part for part in (under, quote(dialog) if dialog else "") if part)
         offline = target_verdict(entity, visible)
         if self.decider is None:
             return offline

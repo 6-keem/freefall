@@ -505,14 +505,18 @@ def names_recipient(label: str) -> bool:
 def names_on_control(name: str) -> str:
     """The words of a button's name that may name someone, as written: after
     its first word, which says what it does (Check, Pay, Send), the words a
-    reader sees capitalized or in a script without capitals, and numbers and
-    addresses ("010-1234-5678", "sam@example.com"); not ordinary words.
-    "Pay Priya" gives "Priya", "Check the message" nothing."""
+    reader sees capitalized, and numbers and addresses ("010-1234-5678",
+    "sam@example.com"); not ordinary words. "Pay Priya" gives "Priya",
+    "Check the message" nothing. A name that is not all ASCII comes back
+    whole: in Korean, Japanese or Chinese the person often comes first and
+    the verb last ("김민수 님께 보내기")."""
+    if not name.isascii():
+        return name.strip()
     out = []
     for raw in re.findall(r"\S+", name)[1:]:
         word = normalize(raw).strip(".,;:!?()[]{}\u2014\u2013-\"\u201c\u201d\u2018\u2019'")
         if word and word not in _NOT_A_NAME and len(word) > 1 and not word.isdigit():
-            if raw[:1].isupper() or not word.isascii() or "@" in word or any(c.isdigit() for c in word):
+            if raw[:1].isupper() or "@" in word or any(c.isdigit() for c in word):
                 out.append(raw.strip(".,;:!?()[]{}\"\u201c\u201d\u2018\u2019'"))
     return " ".join(out)
 
