@@ -120,6 +120,16 @@ public struct ElementTableStore<Ref> {
         return id
     }
 
+    /// Put new entries under a table id that is still kept: the same table
+    /// on screen, read from elements the app made anew (a list or form drawn
+    /// again), so commands for that id reach the elements that are there now.
+    public mutating func replace(_ id: String, with entries: [ElementEntry<Ref>]) {
+        guard tables[id] != nil else { return }
+        var byN: [Int: ElementEntry<Ref>] = [:]
+        for e in entries { if let n = e.info.n { byN[n] = e } }
+        tables[id] = byN
+    }
+
     public var latest: String? { order.last }
 
     public func lookup(table: String, n: Int) -> ElementEntry<Ref>? { tables[table]?[n] }

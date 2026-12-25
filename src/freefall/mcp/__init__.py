@@ -163,7 +163,8 @@ def supervised_tools(m, bridge, executor, caller_local=True):
         app window's text (or `region` [x, y, w, h] in frame pixels) is kept for a program on this
         computer. You get local_chunks, never the text.
         requirements: at most 10 results (300 characters each) that must each be seen on the screen
-        before the step counts as done. Put a text in double quotes only when it must be visible then."""
+        before the step counts as done. Put a text in double quotes only when it must be visible then.
+        Only what showed after the step acted counts: a text there before never does."""
         return await call(
             "supervised_run",
             text=text,
@@ -182,9 +183,14 @@ def supervised_tools(m, bridge, executor, caller_local=True):
         the number of command lines and the last ones (verb, result, check). waiting_for_answer has a
         question_id and a question for you: answer with freefall_answer within 2 minutes. When
         finished: final_state (done, needs_human, unknown, failed), a code, and for done or
-        question_for_person a short text with private parts replaced. fields: after the executor ran
+        question_for_person a short text with private parts replaced. human_check (needs_human): the page
+        asks whether a person is there; tell the user, do not retry, and run the step again after they
+        did it. fields: after the executor ran
         `check fields`, match, mismatch, empty or unverified per kind of personal field, compared on
         the user's computer with values the user registered there; gone once the executor acts again.
+        field_errors: fields the page complained about in this step, each {field, kind}: kind is
+        required, width, kana, digits, hyphen, length, format or unknown; field is the label when your
+        step named it, else [HIDDEN]; never the value or the page's message.
         requirements: met, unmet or unverified for each one you sent, in your order; code
         requirements_open (final_state unknown): the executor said done, but not all were met.
         open_actions: kinds of actions (send, submit, return, open) that went out with no known result:

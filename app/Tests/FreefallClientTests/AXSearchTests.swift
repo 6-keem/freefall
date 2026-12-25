@@ -96,6 +96,24 @@ import Testing
         }
     }
 
+    @Test func anUnchangedTableOfNewElementsResolvesToTheNewOnes() {
+        // A page that draws the same list again: the brain gets "unchanged", and a press must reach the new element.
+        let s = ClientSession(config: SessionConfig())
+        func entries(_ x: Int) -> [ElementEntry<ElementTarget>] {
+            let info = AXElementInfo(role: "AXButton", title: "Open", x: 1, y: 2, w: 3, h: 4, n: 1)
+            let snap = ElementSnapshot(role: "AXButton", name: "Open", frame: [1, 2, 3, 4], enabled: true, pid: 42)
+            return [ElementEntry(info: info, actionable: true, snapshot: snap, ref: .text(TextTarget(x: x, y: 0, w: 1, h: 1)))]
+        }
+        let first = s.tableMessage(seq: 1, size: [100, 100], entries: entries(1), truncated: false)
+        let again = s.tableMessage(seq: 2, size: [100, 100], entries: entries(2), truncated: false)
+        #expect(again.unchanged == true && again.table == first.table)
+        guard case .text(let t)? = s.tables.lookup(table: first.table, n: 1)?.ref else {
+            Issue.record("no entry")
+            return
+        }
+        #expect(t.x == 2)
+    }
+
     @Test func aTableThatIsNowCutIsNotSentAsUnchanged() {
         let s = ClientSession(config: SessionConfig())
         func send(_ seq: UInt32, _ truncated: Bool) -> AXElements {

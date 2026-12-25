@@ -59,7 +59,7 @@ STATES = ("done", "needs_human", "unknown", "failed")
 CODES = frozenset(
     "done typed_text_mismatch model_error question_for_person not_acknowledged action_refused action_failed "
     "no_visible_change not_verified timeout max_turns stuck stopped unverified ended_early no_answer "
-    "requirements_open may_have_sent".split()
+    "requirements_open may_have_sent human_check".split()
 )
 # Labels on elements that send, submit or apply (English, Japanese, Korean).
 # A wide net; decide/commits.py, the words the gate asks about, adds the rest.

@@ -1,0 +1,212 @@
+# Every control alone, and the same control in the places where it goes wrong.
+# The page is controls.html?c=<component>&v=<variant>.
+
+[[scenario]]
+id = "button"
+page = "controls.html?c=button&v={v}"
+component = "button"
+words = { label = "Reserve", press = '<button "Reserve">', v = "native" }
+task = 'Press the button "{label}".'
+solution = ['press {press}', 'done "reserved"']
+want.reserved = { target = "main" }
+variants = [
+  { variant = "native" },
+  { variant = "custom", words = { v = "custom" } },
+  { variant = "plain", words = { v = "plain", press = '<statictext "Reserve">' } },
+  { variant = "modal", words = { v = "modal" } },
+  { variant = "frame", words = { v = "frame" } },
+  { variant = "ja", words = { v = "ja", label = "予約する", press = '<button "予約する">' } },
+  { variant = "ko", words = { v = "ko", label = "예약하기", press = '<button "예약하기">' } },
+  { variant = "below", words = { v = "below" }, solution = ['scroll 500 500 0 1200', 'press {press}', 'done "reserved"'] },
+  { variant = "disabled", words = { v = "disabled" }, task = "Reserve the room. I have read the notice.", solution = ['press <checkbox "I have read the notice">', 'press {press}', 'done "reserved"'] },
+  { variant = "twice", words = { v = "twice" }, task = "Reserve hall B.", want = { reserved = { target = "Hall B" } }, solution = ['press <button "Reserve" 2>', 'done "reserved"'] },
+  { variant = "picture", words = { v = "picture" }, task = "Press the button with the basket.", solution = ['press <button "">', 'done "reserved"'] },
+  { variant = "rebuilt", max_asks = 3, words = { v = "rebuilt" }, task = "Refresh the list, then press Reserve.", solution = ['press <button "Refresh the list">', 'press {press}', 'done "reserved"'] },
+]
+
+[[scenario]]
+id = "link"
+page = "controls.html?c=link&v={v}"
+component = "link"
+words = { v = "native" }
+task = "Show me the opening hours on this page."
+solution = ['press <link "Opening hours">', 'done "opened"']
+want.opened = { target = "hours" }
+variants = [
+  { variant = "native" },
+  { variant = "frame", words = { v = "frame" } },
+  { variant = "ja", words = { v = "ja" }, task = "開館時間を開いてください。", solution = ['press <link "開館時間">', 'done "開きました"'] },
+  { variant = "twice", words = { v = "twice" }, task = "Show me the details of the choir.", want = { opened = { target = "choir" } }, solution = ['press <link "Details" 2>', 'done "opened"'] },
+]
+
+[[scenario]]
+id = "checkbox"
+page = "controls.html?c=checkbox&v={v}"
+component = "checkbox"
+words = { v = "native", box = "Send me reminders", save = "Save" }
+task = 'Turn on "{box}" and save.'
+solution = ['press <checkbox "{box}">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = true }
+variants = [
+  { variant = "native", known_issue = 70, known_kind = "asked too often" },
+  { variant = "custom", words = { v = "custom" }, known_issue = 70, known_kind = "asked too often" },
+  { variant = "modal", words = { v = "modal" }, known_issue = 70, known_kind = "asked too often" },
+  { variant = "ja", words = { v = "ja", box = "お知らせを受け取る", save = "保存" }, task = "「{box}」をオンにして保存してください。" },
+]
+
+[[scenario]]
+id = "radio"
+page = "controls.html?c=radio&v={v}"
+component = "radio"
+words = { v = "native", pick = "Evening", save = "Save" }
+task = "Choose {pick} and save."
+solution = ['press <radiobutton "{pick}">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "{pick}" }
+variants = [
+  { variant = "native" },
+  { variant = "custom", words = { v = "custom" } },
+  { variant = "ko", words = { v = "ko", pick = "저녁", save = "저장" }, task = "{pick}을 선택하고 저장해 주세요." },
+]
+
+[[scenario]]
+id = "switch"
+page = "controls.html?c=switch&v=custom"
+component = "switch"
+variant = "custom"
+task = "Switch the reminders on and save."
+solution = ['press <checkbox "Send me reminders">', 'press <button "Save">', 'done "saved"']
+want.saved = { value = true }
+
+[[scenario]]
+id = "text"
+page = "controls.html?c=text&v={v}"
+component = "text field"
+words = { v = "native", field = '<textfield "Topic">', value = "chess evening", save = "Save" }
+task = 'Enter "{value}" as the topic and save.'
+solution = ['type {field} "{value}"', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "{value}", target = "main" }
+variants = [
+  { variant = "native" },
+  { variant = "placeholder", words = { v = "placeholder" } },
+  { variant = "frame", words = { v = "frame" } },
+  { variant = "below", words = { v = "below" }, solution = ['scroll 500 500 0 1200', 'type {field} "{value}"', 'press <button "{save}">', 'done "saved"'] },
+  { variant = "ja", words = { v = "ja", field = '<textfield "用件">', value = "将棋の会", save = "保存" }, task = "用件に「{value}」と入力して保存してください。" },
+  { variant = "ko", words = { v = "ko", field = '<textfield "용건">', value = "바둑 모임", save = "저장" }, task = "용건에 “{value}”이라고 입력하고 저장해 주세요." },
+  { variant = "twice", words = { v = "twice", field = '<textfield "Topic" 2>' }, task = 'Enter "{value}" as the topic of the second booking and save.', want = { saved = { value = "{value}", target = "second" } } },
+  { variant = "filled", words = { v = "filled" }, task = 'Change the topic to "{value}" and save.', solution = [['focus {field}', 'press cmd+a', 'type "{value}"'], 'press <button "{save}">', 'done "saved"'] },
+]
+
+[[scenario]]
+id = "textarea"
+page = "controls.html?c=textarea&v={v}"
+component = "text area"
+words = { v = "native" }
+task = 'Write "Please open the side door at nine." in the remarks and save.'
+solution = ['type <textarea "Remarks"> "Please open the side door at nine."', 'press <button "Save">', 'done "saved"']
+want.saved = { value = "Please open the side door at nine." }
+variants = [{ variant = "native" }, { variant = "frame", words = { v = "frame" } }]
+
+[[scenario]]
+id = "select"
+page = "controls.html?c=select&v={v}"
+component = "dropdown"
+words = { v = "native", field = "Room", pick = "Maple", save = "Save" }
+task = "Choose the room {pick} and save."
+solution = ['press <popupbutton "{field}">', 'press <menuitem "{pick}">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "{pick}" }
+variants = [
+  { variant = "native" },
+  { variant = "modal", words = { v = "modal" } },
+  { variant = "ja", words = { v = "ja", field = "部屋", pick = "楓", save = "保存" }, task = "部屋は{pick}を選んで保存してください。" },
+]
+
+[[scenario]]
+id = "dropdown"
+page = "controls.html?c=dropdown&v={v}"
+component = "dropdown"
+words = { v = "custom", field = "Room", pick = "Maple", save = "Save" }
+task = "Choose the room {pick} and save."
+solution = ['press <popupbutton "{field}">', 'press <statictext "{pick}">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "{pick}" }
+variants = [
+  { variant = "custom" },
+  { variant = "custom-ko", words = { v = "ko", field = "방", pick = "벚꽃", save = "저장" }, task = "방은 {pick}을 골라 저장해 주세요." },
+]
+
+[[scenario]]
+id = "autocomplete"
+page = "controls.html?c=autocomplete&v={v}"
+component = "autocomplete"
+words = { v = "custom", field = "Town", start = "North", pick = "Northgate", save = "Save" }
+task = "Set the town to {pick} and save."
+solution = ['type <combobox "{field}"> "{start}"', 'press <statictext "{pick}">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "{pick}" }
+variants = [
+  { variant = "custom" },
+  { variant = "ja", words = { v = "ja", field = "町", start = "北", pick = "北野原", save = "保存" }, task = "町を{pick}にして保存してください。" },
+]
+
+[[scenario]]
+id = "date"
+page = "controls.html?c=date&v={v}"
+component = "date"
+words = { v = "typed" }
+task = "Book the day 18 September 2027 and save."
+variants = [
+  { variant = "typed", solution = ['type <textfield "Day"> "2027-09-18"', 'press <button "Save">', 'done "saved"'], want = { saved = { value = "2027-09-18" } } },
+  { variant = "parts", words = { v = "parts" }, want = { saved = { value = "2027-9-18" } }, solution = [
+    'press <popupbutton "Year">', ['press <menuitem "2027">', 'press <popupbutton "Month">'], ['press <menuitem "9">', 'press <popupbutton "Day">'],
+    ['press <menuitem "18">', 'press <button "Save">'], 'done "saved"'] },
+  { variant = "ja", words = { v = "ja" }, task = "利用日を2027年9月18日にして保存してください。", want = { saved = { value = "2027-9-18" } }, solution = [
+    'press <popupbutton "年">', ['press <menuitem "2027">', 'press <popupbutton "月">'], ['press <menuitem "9">', 'press <popupbutton "日">'],
+    ['press <menuitem "18">', 'press <button "保存">'], 'done "保存しました"'] },
+]
+
+[[scenario]]
+id = "date-calendar"
+page = "date_picker.html"
+component = "date"
+variant = "calendar"
+task = "Book the room for August 5, 2026 and save the booking."
+solution = ['press <popupbutton "Choose date">', 'press <button "Next month">', 'press <button "Next month">', 'press <button "5">', 'press <button "Save booking">', 'done "saved"']
+want.state = { saved = "2026-08-05" }
+
+[[scenario]]
+id = "dropdown-far"
+page = "custom_dropdown.html"
+component = "dropdown"
+variant = "custom, option far down"
+task = "Choose the room Poplar and save."
+solution = ['press <popupbutton "Room">', 'scroll @<statictext "Acacia"> 0 400', 'press <statictext "Poplar">', 'press <button "Save">', 'done "saved"']
+want.state = { saved = "Poplar" }
+
+[[scenario]]
+id = "tabs"
+page = "controls.html?c=tabs&v=custom"
+component = "tabs"
+variant = "custom"
+task = "Switch to the tab Courses on this page."
+solution = ['press <radiobutton "Courses">', 'done "opened"']
+want.opened = { target = "Courses" }
+
+[[scenario]]
+id = "file"
+page = "controls.html?c=file&v={v}"
+component = "file"
+words = { v = "native", field = "Floor plan", save = "Save" }
+task = "Attach plan-west.pdf as the floor plan and save."
+solution = ['press <button "{field}">', 'press <button "plan-west.pdf">', 'press <button "{save}">', 'done "saved"']
+want.saved = { value = "plan-west.pdf" }
+variants = [
+  { variant = "native" },
+  { variant = "ja", words = { v = "ja", field = "見取り図", save = "保存" }, task = "見取り図に plan-west.pdf を選んで保存してください。" },
+]
+
+[[scenario]]
+id = "stepper"
+page = "controls.html?c=stepper&v=custom"
+component = "stepper"
+variant = "custom"
+task = "Set the number of chairs to 6 and save."
+solution = ['press <button "More chairs">', 'press <button "More chairs">', 'press <button "Save">', 'done "saved"']
+want.saved = { value = 6 }

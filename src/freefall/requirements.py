@@ -24,7 +24,13 @@ never read a requirement. The supervisor gets a word from WORDS for each. The
 evidence is kept in memory and is hidden from logs and receipts (`hide`).
 
 Limits: a page can still mislead the model that judges a requirement without
-quoted text. An undo that shows only on another page is not seen. An app with
+quoted text. For one, the model may accept only an element whose content and
+the claimed text both first showed after an action of the step, as above; it
+judges only whether that shows the requirement, and it cannot tell what caused
+a text any better than the code can. So a page that answers any action of the
+step with a text that claims success is left to that model. A new page after
+an action counts as caused by it, and so does a text the page had out of view
+until an action (a scroll included) brought it in. An undo that shows only on another page is not seen. An app with
 no element table can prove nothing here, so such a task ends as unknown.
 """
 
@@ -147,6 +153,7 @@ class Requirements:
         self._late: set[int] = set()  # claims after a line that acts, in the same reply
         self._acting = False
         self._claimed: set[str] = set()
+        self._seen: list[tuple[int, list[list[str]]]] = []  # each screen of this step read: (acts, texts)
 
     # ----------------------------------------------------------- for the brain
     def words(self) -> list[str]:
@@ -203,6 +210,7 @@ class Requirements:
             return
         elements = [el for el in shown.elements.values() if not (drawn and is_ocr(el))]
         self.view = view = View(frame, elements, {_ident(el) for el in elements}, page, ran)
+        self._seen.append((self.acts, [_texts(el) for el in elements]))
         self._reviewed = self.acts
         for r in self.items:
             if (ev := r.evidence) is None:
@@ -236,6 +244,20 @@ class Requirements:
             found = [el for el in found if not any(_META.search(t) for t in _texts(el))]
         return found[0] if found else "a text about requirements proves nothing. Show the result itself"
 
+    def _caused(self, r: Requirement, el: dict, text: str, label) -> bool:
+        """`el` and the words that make it evidence first showed after an action of this step."""
+        words = [_fold(next(filter(None, m))) for m in _QUOTED.findall(label(r.text))] or [_fold(text)]
+        if element_role(el) in INPUTS:  # a field's or checkbox's name: its value is what changed
+            words = [w for w in words if not _within(w, _fold(element_name(el)))]
+        content = _texts(el)
+        tests = [lambda texts: content in texts]
+        tests += [lambda texts, w=w: any(_within(w, t) for ts in texts for t in ts) for w in words]
+        for shows in tests:
+            first = next(i for i, (_, texts) in enumerate(self._seen) if shows(texts))
+            if self._seen[first][0] == self._seen[0][0]:
+                return False  # there when the step began, or it came before any action
+        return True
+
     # ---------------------------------------------------------- with the model
     async def judge(self, b) -> None:
         """After a turn: check what it claimed. Never repeats the evidence."""
@@ -257,6 +279,9 @@ class Requirements:
                 why = "the screen after your last action could not be read yet. Look again"
             elif isinstance(found := self._find(r, text, b._labelled), str):
                 r.word, why = "unmet", found
+            elif not self._caused(r, found, text, b._labelled):
+                r.word = "unverified"
+                why = "that text was on the screen before an action of this step showed it, so it proves nothing"
             else:
                 asked[n] = found
                 continue

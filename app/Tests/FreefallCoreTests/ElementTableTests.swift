@@ -95,6 +95,19 @@ import Testing
         #expect(s.lookup(table: c, n: 1)?.ref == 9 && s.lookup(table: c, n: 2) == nil)
     }
 
+    @Test func aTableDrawnAgainKeepsItsIdAndTakesTheNewElements() {
+        var s = ElementTableStore<Int>(capacity: 2)
+        let (old, _) = ElementOrdering.numbered([entry("AXButton", 0, 0, actionable: true, ref: 9)])
+        let id = s.add(old)
+        var drawn = old
+        drawn[0].ref = 10  // the same button, made anew by the page
+        s.replace(id, with: drawn)
+        #expect(s.lookup(table: id, n: 1)?.ref == 10 && s.latest == id)
+        let a = s.add(old), b = s.add(old)
+        s.replace(id, with: drawn)  // evicted: nothing comes back
+        #expect(s.lookup(table: id, n: 1) == nil && s.order == [a, b])
+    }
+
     @Test func wireShapes() throws {
         let w = try Envelope.decode(#"{"type":"computer.commands","id":"e","ts":1,"data":{"cmds":[{"cmd_id":"c_1","line":"press #3","element":{"table":"e4","n":3}}]}}"#)
         let c = try w.payload(CommandsEvent.self).cmds[0]

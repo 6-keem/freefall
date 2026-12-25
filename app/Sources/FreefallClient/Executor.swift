@@ -93,14 +93,15 @@ public final class Executor {
     public private(set) var lastPID: pid_t?
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
-    /// Settings > Input: one key at a time, the pointer through the way. Off by default.
+    /// Settings > Input: one key at a time, the pointer through the way, human-like input. Off by default.
     public var inputOptions = InputOptions()
     /// The options that apply in this mode: per-key typing in Background and
-    /// Drive, the pointer's way in Drive only (Background never moves it).
+    /// Drive, the pointer's way and human-like input in Drive only (Background
+    /// never moves the pointer).
     var planOptions: InputOptions {
         var o = inputOptions
         if mode != .background && mode != .drive { o.typePerKey = false }
-        if mode != .drive { o.pointerPath = false }
+        if mode != .drive { o.pointerPath = false; o.humanLike = false }
         return o
     }
     /// OS events actually posted (not planned), for proofs and tests.
@@ -513,7 +514,7 @@ public final class Executor {
         var out = executeUnchecked(cmd, mapping: mapping, confirmed: confirmed)
         guard out.ok, mode != .dryRun, mode != .guide, case .type(let text) = cmd else { return out }
         // How it was typed, when one key at a time is on.
-        if planOptions.typePerKey {
+        if planOptions.typePerKey || planOptions.humanLike {
             if !planOptions.typesPerKey(text) {
                 out.observed["typing"] = "input_method"
             } else if out.via == "pid-events" || out.via == "hid-events" {
@@ -575,6 +576,24 @@ public final class Executor {
         return readable ? "mismatch" : nil
     }
 
+    /// A human-like way or miss crossed a never-touch window (issue #69):
+    /// plan the line again without it. True when that plan is not refused, so
+    /// the option never refuses a line that would go without it.
+    func replannedWithoutHumanWay(_ cmd: Command, mapping: Mapping?, held planHeld: inout HeldState, planned: inout [OSEvent],
+                                  cursor: CGPoint?) -> Bool {
+        var options = planOptions
+        guard options.humanLike else { return false }
+        options.humanLike = false
+        var again = held
+        guard let plain = try? EventPlanner.plan(cmd, mapping: mapping, held: &again, options: options,
+                                                 pointer: options.walksPointer ? pointerLocation() : nil),
+              !neverTouchRefusal(cmd: cmd, planned: plain, cursor: cursor)
+        else { return false }
+        planned = plain
+        planHeld = again
+        return true
+    }
+
     func executeUnchecked(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
@@ -591,7 +610,7 @@ public final class Executor {
             do {
                 let options = planOptions
                 planned = try EventPlanner.plan(cmd, mapping: mapping, held: &planHeld, options: options,
-                                                pointer: options.pointerPath ? pointerLocation() : nil)
+                                                pointer: options.walksPointer ? pointerLocation() : nil)
             } catch {
                 planFailed = true
             }
@@ -603,6 +622,7 @@ public final class Executor {
         // every mode (including Guide, Dry-run, Background and Drive).
         if hasNeverTouch && Self.touchesApps(cmd) && !cmd.isShow
             && neverTouchRefusal(cmd: cmd, planned: planned, cursor: cursor)
+            && !replannedWithoutHumanWay(cmd, mapping: mapping, held: &planHeld, planned: &planned, cursor: cursor)
         {
             return ExecOutcome(ok: false, error: "never_touch_app", via: "none", planned: planned, cursor: cursor)
         }

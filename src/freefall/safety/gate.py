@@ -104,6 +104,7 @@ from ..decide.local import (
     empties_bin,
     empty_label,
     names_bin,
+    names_on_control,
     names_recipient,
     normalize,
     readings,
@@ -3095,6 +3096,18 @@ class SafetyGate:
         if els and text_field(els[0]) and not any(names_recipient(n) for n in element_names(els[0])):
             # "Editor", "Card number" or "Search" says what goes in the field,
             # not who gets it: only its dialog can name someone.
+            dialog = element_dialog(els[0])
+            visible = " ".join(part for part in (under, quote(dialog) if dialog else "") if part)
+        elif (
+            els
+            and element_role(els[0]) == "button"
+            and element_name(els[0])
+            and not any(map(names_on_control, element_names(els[0])))
+        ):
+            # A button whose words name nobody ("Check the message": its first
+            # word says what it does): only its dialog can (issue #83). One
+            # that may name someone ("Pay Priya", "John Smith") is compared
+            # whole, as before, so a check can only turn a refusal into a question.
             dialog = element_dialog(els[0])
             visible = " ".join(part for part in (under, quote(dialog) if dialog else "") if part)
         offline = target_verdict(entity, visible)

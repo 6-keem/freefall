@@ -46,7 +46,15 @@ import Testing
         config.inputTap = false
         #expect(ClientSession(config: config).executor.inputOptions == InputOptions())
         let e = Executor(mode: .drive, poster: RecordingPoster())
-        #expect(!e.planOptions.typePerKey && !e.planOptions.pointerPath)
+        #expect(!e.planOptions.typePerKey && !e.planOptions.pointerPath && !e.planOptions.humanLike)
+    }
+
+    @Test func humanLikeAppliesInDriveOnly() {
+        for mode in InputMode.allCases {
+            let e = Executor(mode: mode, poster: RecordingPoster())
+            e.inputOptions = InputOptions(humanLike: true)
+            #expect(e.planOptions.humanLike == (mode == .drive), "\(mode)")
+        }
     }
 
     @Test func backgroundTypesOneKeyAtATimeToTheTargetOnly() {

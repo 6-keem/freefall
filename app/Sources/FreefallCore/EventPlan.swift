@@ -74,8 +74,8 @@ public struct HeldState: Equatable, Sendable {
     public var names: [String] { keys + (button.map { ["mouse_\($0.rawValue)"] } ?? []) }
 }
 
-/// Two input options (Settings > Input), both off by default. Intervals are
-/// fixed: nothing here varies from one run to the next.
+/// Input options (Settings > Input), all off by default. The first two use
+/// fixed intervals and straight lines; `humanLike` varies them.
 ///
 /// * `typePerKey`: `type` sends one character per event, `keyIntervalMs`
 ///   apart, for pages that act on each key (suggestion lists, fields that
@@ -85,24 +85,67 @@ public struct HeldState: Equatable, Sendable {
 ///   to the point in a straight line, one step every `pointerStepMs`, at
 ///   most `maxMoveMs` per move, for menus that open while the pointer passes
 ///   over them.
+/// * `humanLike` (issue #69): in Drive, input goes the way a person's does.
+///   `type` goes one character at a time, `humanKeyMs` apart at random
+///   (instead of `keyIntervalMs`); text that needs an input method still goes
+///   the usual way. Before a press, drag or hover the pointer goes along a
+///   curved, slightly shaky way, `humanStepMs` a step at random, at most
+///   `maxMoveMs` per move (instead of the straight way). Before a click it
+///   sometimes stops `humanMissPoints` off the point, waits `humanCorrectMs`,
+///   then moves onto the point and presses there. It takes the place of the
+///   other two where it applies, so nothing is split or walked twice. A
+///   drag's own stroke stays straight (the line is the action there), the
+///   way and the miss stay `humanEdgePoints` inside the display, and one
+///   `type` pauses `humanTypeBudgetMs` at most in all, so a long text is
+///   still acknowledged within the brain's wait.
+///   `seed` makes it repeatable (tests); nil draws a new one per command.
 public struct InputOptions: Equatable, Sendable {
     public var typePerKey = false
     public var keyIntervalMs = 30
     public var pointerPath = false
     public var pointerStepMs = 15
+    public var humanLike = false
+    public var seed: UInt64?
 
     public static let keyIntervalRange = 10...200
     public static let pointerStepRange = 5...50
     public static let maxMoveMs = 300
     /// Points per step before the step count is capped by `maxMoveMs`.
     public static let pathStepPoints = 20.0
+    public static let humanKeyMs = 30...140
+    public static let humanStepMs = 6...14
+    public static let humanMissPoints = 2.0...5.0
+    public static let humanCorrectMs = 40...120
+    /// Share of clicks that stop off the point first.
+    public static let humanMissChance = 0.3
+    /// Sideways bow of the way, as a share of its length, and the shake of each step.
+    static let humanBow = 0.08...0.22
+    static let humanShakePoints = 1.5
+    /// How far inside the display's edges the way and the miss stay.
+    public static let humanEdgePoints = 2.0
+    /// Most pause one human-like `type` takes in all: the brain waits 30 s for a line.
+    public static let humanTypeBudgetMs = 15_000
 
-    public init(typePerKey: Bool = false, keyIntervalMs: Int = 30, pointerPath: Bool = false, pointerStepMs: Int = 15) {
+    /// The pause range between keys for a text of `count` characters: the
+    /// usual one, narrowed so the pauses stay within `humanTypeBudgetMs`.
+    static func humanKeyRange(count: Int) -> ClosedRange<Int> {
+        guard count > 1 else { return humanKeyMs }
+        let hi = min(humanKeyMs.upperBound, max(1, humanTypeBudgetMs / (count - 1)))
+        return min(humanKeyMs.lowerBound, hi)...hi
+    }
+
+    public init(typePerKey: Bool = false, keyIntervalMs: Int = 30, pointerPath: Bool = false, pointerStepMs: Int = 15,
+                humanLike: Bool = false, seed: UInt64? = nil) {
         self.typePerKey = typePerKey
         self.keyIntervalMs = keyIntervalMs
         self.pointerPath = pointerPath
         self.pointerStepMs = pointerStepMs
+        self.humanLike = humanLike
+        self.seed = seed
     }
+
+    /// The pointer walks a way before it acts: straight or human-like.
+    public var walksPointer: Bool { pointerPath || humanLike }
 
     var keyInterval: Int { min(max(keyIntervalMs, Self.keyIntervalRange.lowerBound), Self.keyIntervalRange.upperBound) }
     var pointerStep: Int { min(max(pointerStepMs, Self.pointerStepRange.lowerBound), Self.pointerStepRange.upperBound) }
@@ -127,7 +170,20 @@ public struct InputOptions: Equatable, Sendable {
 
     /// `type` with these options goes one character at a time.
     public func typesPerKey(_ text: String) -> Bool {
-        typePerKey && !text.contains(where: Self.needsInputMethod)
+        (typePerKey || humanLike) && !text.contains(where: Self.needsInputMethod)
+    }
+}
+
+/// SplitMix64: a small, seedable generator for the human-like option.
+struct InputRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64?) { state = seed ?? UInt64.random(in: .min ... .max) }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }
 
@@ -153,6 +209,44 @@ public enum EventPlanner {
         return evs
     }
 
+    /// The human-like way from `a` to `b`, `b` itself left out: a curved,
+    /// slightly shaky line, eased in and out, a random pause after each step,
+    /// at most `maxMoveMs` in all.
+    static func humanPath(from a: (x: Double, y: Double), to b: (Double, Double), kind: OSEvent.Kind, button: MouseButton = .left,
+                          flags: UInt64, inside: DisplayGeometry, rng: inout InputRandom) -> [OSEvent] {
+        let d = hypot(b.0 - a.x, b.1 - a.y)
+        guard d >= 1 else { return [] }
+        let most = InputOptions.maxMoveMs / InputOptions.humanStepMs.upperBound
+        let n = min(max(Int((d / InputOptions.pathStepPoints).rounded(.up)), 2), most)
+        let bow = Double.random(in: InputOptions.humanBow, using: &rng) * d * (Bool.random(using: &rng) ? 1 : -1)
+        // The control point: the midpoint pushed sideways along the normal.
+        let cx = (a.x + b.0) / 2 - (b.1 - a.y) / d * bow
+        let cy = (a.y + b.1) / 2 + (b.0 - a.x) / d * bow
+        let shake = InputOptions.humanShakePoints
+        var evs: [OSEvent] = []
+        for i in 1..<n {
+            var t = Double(i) / Double(n)
+            t = t * t * (3 - 2 * t)
+            let x = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * cx + t * t * b.0
+            let y = (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * cy + t * t * b.1
+            let p = keepInside(x + Double.random(in: -shake...shake, using: &rng),
+                               y + Double.random(in: -shake...shake, using: &rng), inside)
+            evs.append(OSEvent(kind, x: p.x, y: p.y, button: button, flags: flags))
+            evs.append(OSEvent(.sleep, ms: Int.random(in: InputOptions.humanStepMs, using: &rng)))
+        }
+        return evs
+    }
+
+    /// `(x, y)` moved `humanEdgePoints` inside the display, off its edges and
+    /// corners (the Dock, hot corners, the display next to it).
+    static func keepInside(_ x: Double, _ y: Double, _ d: DisplayGeometry) -> (x: Double, y: Double) {
+        let e = InputOptions.humanEdgePoints
+        func clamp(_ v: Double, _ lo: Double, _ size: Double) -> Double {
+            size > 2 * e ? min(max(v, lo + e), lo + size - e) : lo + size / 2
+        }
+        return (clamp(x, d.x, d.widthPt), clamp(y, d.y, d.heightPt))
+    }
+
     /// Translate one command into OS events. Mutates `held` for hold/release.
     /// `options`: the input options that apply in this mode; `pointer`: where
     /// the real pointer is, the start of the way when `pointerPath` is on.
@@ -164,19 +258,47 @@ public enum EventPlanner {
             let p = m.toGlobal(Double(x), Double(y))
             return (p.x, p.y)
         }
-        let from = options.pointerPath ? pointer : nil
+        func display() throws -> DisplayGeometry {
+            guard let m = mapping else { throw PlanError.noMapping }
+            return m.display
+        }
+        let from = options.walksPointer ? pointer : nil
+        var rng = InputRandom(seed: options.seed)
+        /// The way from `a` to `b`: human-like when that option is on, else
+        /// straight. A stroke with a button down stays straight: it is the action.
+        func way(_ a: (x: Double, y: Double), _ b: (Double, Double), _ kind: OSEvent.Kind, _ button: MouseButton = .left) -> [OSEvent] {
+            if options.humanLike, kind == .mouseMove, let d = mapping?.display {
+                return humanPath(from: a, to: b, kind: kind, button: button, flags: f, inside: d, rng: &rng)
+            }
+            return path(from: a, to: b, kind: kind, button: button, flags: f, options: options)
+        }
         switch cmd {
         case .move(let x, let y):
             let (gx, gy) = try g(x, y)
             if let b = held.button {
-                let way = from.map { path(from: $0, to: (gx, gy), kind: .mouseDrag, button: b, flags: f, options: options) } ?? []
-                return way + [OSEvent(.mouseDrag, x: gx, y: gy, button: b, flags: f)]
+                let w = from.map { way($0, (gx, gy), .mouseDrag, b) } ?? []
+                return w + [OSEvent(.mouseDrag, x: gx, y: gy, button: b, flags: f)]
             }
-            let way = from.map { path(from: $0, to: (gx, gy), kind: .mouseMove, flags: f, options: options) } ?? []
-            return way + [OSEvent(.mouseMove, x: gx, y: gy, flags: f)]
+            let w = from.map { way($0, (gx, gy), .mouseMove) } ?? []
+            return w + [OSEvent(.mouseMove, x: gx, y: gy, flags: f)]
         case .click(let x, let y, let button, let count):
             let (gx, gy) = try g(x, y)
-            var evs = from.map { path(from: $0, to: (gx, gy), kind: .mouseMove, flags: f, options: options) } ?? []
+            var evs: [OSEvent] = []
+            if let start = from {
+                var to = (gx, gy)
+                if options.humanLike && Double.random(in: 0..<1, using: &rng) < InputOptions.humanMissChance {
+                    // A little off the point first, then onto it: the press is on the point.
+                    let angle = Double.random(in: 0..<(2 * .pi), using: &rng)
+                    let r = Double.random(in: InputOptions.humanMissPoints, using: &rng)
+                    let miss = keepInside(gx + r * cos(angle), gy + r * sin(angle), try display())
+                    to = (miss.x, miss.y)
+                    evs = way(start, to, .mouseMove)
+                    evs.append(OSEvent(.mouseMove, x: to.0, y: to.1, flags: f))
+                    evs.append(OSEvent(.sleep, ms: Int.random(in: InputOptions.humanCorrectMs, using: &rng)))
+                } else {
+                    evs = way(start, to, .mouseMove)
+                }
+            }
             evs.append(OSEvent(.mouseMove, x: gx, y: gy, flags: f))
             for n in 1...count {
                 evs.append(OSEvent(.mouseDown, x: gx, y: gy, button: button, clickState: n, flags: f))
@@ -188,10 +310,10 @@ public enum EventPlanner {
         case .drag(let x1, let y1, let x2, let y2):
             let (ax, ay) = try g(x1, y1)
             let (bx, by) = try g(x2, y2)
-            var evs = from.map { path(from: $0, to: (ax, ay), kind: .mouseMove, flags: f, options: options) } ?? []
+            var evs = from.map { way($0, (ax, ay), .mouseMove) } ?? []
             evs += [OSEvent(.mouseMove, x: ax, y: ay, flags: f), OSEvent(.mouseDown, x: ax, y: ay, flags: f), OSEvent(.sleep, ms: 50)]
             if from != nil {
-                evs += path(from: (ax, ay), to: (bx, by), kind: .mouseDrag, flags: f, options: options)
+                evs += way((ax, ay), (bx, by), .mouseDrag)
                 evs.append(OSEvent(.mouseDrag, x: bx, y: by, flags: f))
                 evs.append(OSEvent(.sleep, ms: options.pointerStep))  // a beat at the drop point, as without the way
                 evs.append(OSEvent(.mouseUp, x: bx, y: by, flags: f))
@@ -215,8 +337,12 @@ public enum EventPlanner {
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
         case .type(let text) where options.typesPerKey(text):
             var evs: [OSEvent] = []
+            let human = InputOptions.humanKeyRange(count: text.count)
             for ch in text {
-                if !evs.isEmpty { evs.append(OSEvent(.sleep, ms: options.keyInterval)) }
+                if !evs.isEmpty {
+                    let ms = options.humanLike ? Int.random(in: human, using: &rng) : options.keyInterval
+                    evs.append(OSEvent(.sleep, ms: ms))
+                }
                 evs.append(OSEvent(.unicode, flags: f, text: String(ch)))
             }
             return evs

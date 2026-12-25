@@ -7,7 +7,7 @@ import FreefallCore
 //   freefall-client connect [--brain URL] [--mode background|dry-run|drive|guide] [--target-app NAME] [--capture screen|app]
 //               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--drive-consent] [--once SECONDS]
 //               [--tts system|openai|off]
-//               [--live [--live-provider gemini-live:gemini-4-live] [--speak]] [--type-per-key] [--pointer-path]
+//               [--live [--live-provider gemini-live:gemini-4-live] [--speak]] [--type-per-key] [--pointer-path] [--human-like]
 //   freefall-client act [--mode ...] [--target-app NAME] LINE...      run lines locally (no brain)
 //   freefall-client ax --app NAME [--depth N]                         print the AX tree
 //   freefall-client locate --app NAME --id IDENT [--in-app-frame] [--rect]   element center (or x y w h) in frame pixels
@@ -25,7 +25,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "type-per-key", "pointer-path"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "type-per-key", "pointer-path", "human-like"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {
