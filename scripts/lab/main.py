@@ -396,11 +396,17 @@ def _main(args) -> int:
         picked = [x for x in picked if not x.scripted_only]
         if not picked:
             raise SuiteError("only scenarios for the script were chosen: they say nothing about a model")
-    plans, digest, names = {}, "", []
+    plans, digest, names, skipped = {}, "", [], {}
     fixed = preset.get("fixed", ())
     if fixed:  # one setting only, as a plain run
         plans, digest = modes.load_plans(args.plans or args.scenarios / "plans.toml", suite)
-        picked = [modes.with_modes(x, plans[x.id], tuple(m for m in fixed if plans[x.id].has(m))) for x in picked]
+        on = {x.id: tuple(m for m in fixed if plans[x.id].has(m)) for x in picked}
+        if not s.upstream:  # #117: the script cannot play these; they are no failures, and a model runs them
+            skipped = {x.id: why for x in picked if (why := modes.needs_model(x, plans[x.id], on[x.id]))}
+            picked = [x for x in picked if x.id not in skipped]
+            for id_, why in skipped.items():
+                print(f"needs model {id_}: {why}")
+        picked = [modes.with_modes(x, plans[x.id], on[x.id]) for x in picked]
     if args.ablate or args.simulate:
         names = list(modes.MODES) if args.ablate in (None, "all") else args.ablate.split(",")
         if unknown := set(names) - set(modes.MODES):
@@ -439,6 +445,8 @@ def _main(args) -> int:
             raise SuiteError(f"{path} already has results; go on with --resume, or name another folder")
         meta = describe(args, suite, picked, s, seed, jobs, with_)
         meta.update(ablate=names, plans=digest, simulate=args.simulate, compare=args.compare_kind)
+        if skipped:
+            meta["needs_model"] = sorted(skipped)
     if s.upstream:
         meta.update(reach(s))
     # The one that waits half a minute for a lost answer goes first, so the others run next to it.
@@ -478,7 +486,9 @@ def _main(args) -> int:
     fixed = [r for r in rows if r["ok"] and r["known_issue"]]
     print(
         f"\n{sum(r['ok'] for r in rows)} of {len(rows)} runs without a failure, {len(new)} new failures, "
-        f"{sum(report.known(r) for r in rows)} known, {time.monotonic() - t0:.0f} s\n{out}"
+        f"{sum(report.known(r) for r in rows)} known"
+        + (f", {len(skipped) * args.repeat} skipped (need a model)" if skipped else "")
+        + f", {time.monotonic() - t0:.0f} s\n{out}"
     )
     if lost or late:
         with contextlib.suppress(ValueError):

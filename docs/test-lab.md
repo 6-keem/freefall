@@ -196,6 +196,10 @@ runs of the same model before, when there are some. The modes of `smoke` are a c
 measured with a real model yet. `modes-1` answers only whether all modes together are worth it; `modes-2` names which
 one carries it. With 3 repeats a verdict needs a clear effect; "too few runs" is a common answer.
 
+Without a model, `smoke` skips the runs the script cannot play: a plan with requirements (the script writes no `met`
+lines) and a scenario of several steps. They are marked "needs model", counted apart in the summary and do not fail
+the run; with `--model` they run.
+
 `--simulate base=0.4,steps=0.3` plays a model whose chance of success is known, to test the lab: 40%, and 30 points
 more with steps. The tests check the verdicts this way. It says nothing about a real model.
 

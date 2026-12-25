@@ -147,6 +147,16 @@ def pair(modes: list[str], mode: str) -> tuple[tuple[str, ...], tuple[str, ...]]
     return top, tuple(m for m in top if m != mode)
 
 
+def needs_model(s: Scenario, plan: Plan, modes: tuple[str, ...]) -> str:
+    """Why the script cannot play this setting, or nothing: it writes no `met N` lines, and the solutions of several
+    steps joined into one stop at the first step's `done` (#117)."""
+    if any(p.requirements for p in with_modes(s, plan, modes).steps):
+        return "the plan has requirements"
+    if len(s.steps) > 1:
+        return "the scenario has several steps"
+    return ""
+
+
 def with_modes(s: Scenario, plan: Plan, modes: tuple[str, ...]) -> Scenario:
     """The scenario under these modes. Always through supervised mode, so that only the modes differ."""
     solution = [r for p in s.steps for r in p.solution]
