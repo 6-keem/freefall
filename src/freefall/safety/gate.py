@@ -2520,7 +2520,10 @@ CLASSIFY_KINDS = frozenset(f"{a}_{w}" for a in ("press", "type") for w in CLASSI
 # supervisor, whatever the score (`_commits_word`). Money moved, bought, sold,
 # charged or refunded, a cart or a card, a reply, a forward, an upload or an
 # invite, an approval or a grant, a block, an unsubscribe, a
-# decline, a leave, a clear or reset, a final confirm or finish.
+# decline, a leave, a clear or reset, a final confirm or finish. A fund, a
+# swap, a trade, a bid or a bet, an upgrade, a renewal or a trial, and a
+# Cancel only with a plan or a membership (issue #120): plain Cancel closes a
+# dialog and goes to the supervisor.
 _COMMIT_WORDS = re.compile(
     r"\b(?:transfer|wire|withdraw|cash[\s-]?out|sell|buy|purchas|checkout|check[\s-]out|cart|card|1-click|"
     r"one[\s-]click|wipe|erase|block|archive|unsubscri|opt[\s-]?out|stop receiving|decline|unlock|order|pay|paid|"
@@ -2528,7 +2531,13 @@ _COMMIT_WORDS = re.compile(
     r"subscri|sign|execute|charg|refund|top[\s-]?up|request|claim|redeem|reserv|regist|enrol|apply|join\b|"
     r"approv|authori[sz]|allow|grant|install|upload|reply|respond|forward|invite|"
     r"vote|report\b|ship\b|dispatch|leave\b|deactivat|close (?:\w+ )?account|clear\b|reset\b|empty\b|"
-    r"transmit|broadcast|destroy|purge)"
+    r"transmit|broadcast|destroy|purge|fund(?:s|ed|ing)?\b|swap|bid(?:s|ding)?\b|bet(?:s|ting)?\b|wager|"
+    r"cancel[\s-]?(?:\w+ )?(?:plan|membership|renewal|trial)\b)"
+    r"|펀딩|스왑|거래하기|입찰|베팅|배팅|팁주|업그레이드|갱신|무료체험|체험시작|현금화|(?:멤버십|플랜|요금제)취소|"
+    r"スワップ|取引する|入札|賭|(?<!ファ)ベット|チップ|アップグレード|契約更新|自動更新|無料体験|お試し|換金|引き換え|引換|"
+    r"(?:プラン|会員|メンバーシップ)を?(?:キャンセル|解除|取り消|取消)|"
+    r"提现|提現|取款|提款|存入|交易|兑换|兌換|出价|出價|竞拍|競拍|下注|投注|打赏|打賞|升级|升級|续费|續費|试用|試用|"
+    r"取消(?:会员|會員|套餐|计划|計劃)"
     r"|이체|송금|출금|입금|매수|매도|구매|구입|결제|납부|지불|지급|충전|환불|청구|주문|장바구니|카드|삭제|제거|지우|비우|"
     r"초기화|공유|게시|전송|발송|보내|전달|답장|회신|업로드|초대|제출|신청|요청|가입|구독|예매|참여|참가|승인|"
     r"허용|설치|투표|기부|후원|신고|차단|탈퇴|해지|나가기|받지|그만|확인|확정|완료|예약|등록|실행|"
