@@ -163,8 +163,8 @@ struct SettingsView: View {
         }
     }
 
-    /// Shown under the input options (issue #68).
-    static let inputNotice = "Both make tasks slower. Typing one key at a time can go wrong with input methods and in some apps, "
+    /// Shown under the input options (issues #68, #69).
+    static let inputNotice = "They make tasks slower. Typing one key at a time can go wrong with input methods and in some apps, "
         + "and sites can still tell automated input apart. Use them only where a page needs them and where the site allows "
         + "automated use: that is your responsibility."
 
@@ -192,6 +192,13 @@ struct SettingsView: View {
             if state.pointerPath {
                 Stepper(value: $state.pointerStepMs, in: InputOptions.pointerStepRange, step: 5) {
                     HStack { Text("Each step"); Spacer(); Text("\(state.pointerStepMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                }
+            }
+            Toggle(isOn: $state.humanLike) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Human-like input")
+                    Text("Keys go one at a time at a varying pace, the pointer goes along a curved, slightly shaky way, and a click sometimes stops a few points off before it moves onto the point and presses there. Used instead of the two options above where they overlap. Drive only.")
+                        .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Text(Self.inputNotice).font(T.callout).foregroundStyle(P.ink2)

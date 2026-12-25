@@ -33,6 +33,12 @@ shows you the screen.
    `failed`, or `unknown` (it may have happened: check before repeating it).
    `code` says why.
 
+`code` `human_check` (`needs_human`): the page asks whether a person is there
+("I am not a robot", pictures to pick, a code sent to a phone, "too many
+requests"). Nothing was pressed or typed into it. Tell the user what is needed
+and wait for them; do not retry or reword the step, and never try to solve or
+get around the check. When they say it is done, run the same step again.
+
 `open_actions` in a finished status lists the kinds of actions (`send`,
 `submit`, `return`, `open`) that went out in a step with no known result, in
 this step or an earlier one. `code` is then often `not_acknowledged` or
@@ -73,6 +79,14 @@ version or later), `no_target_app`, `app_excluded`,
 `site_not_allowed` (the user limits the sites; do not try another way),
 `read_failed`. No chunks with `local_complete` false: the screen was too large
 to find every personal field in it, so nothing was kept.
+
+`field_errors` appears when the page complained about a field during the
+step: one entry per field, `{"field": label, "kind": kind}`. `kind` is one of
+`required`, `width` (full-width or half-width), `kana`, `digits`, `hyphen`,
+`length`, `format`, `unknown`. `field` is the label as you wrote it in the
+step when you named that field, else `[HIDDEN]`. You never get the value or
+the page's message. Give the next step the rule in plain words ("type the
+reading in full-width katakana") and name the field; do not ask what was typed.
 
 `fields` appears after a step that said to check the fields of a form, when the
 user registered their own values: `match`, `mismatch`, `empty` or `unverified`

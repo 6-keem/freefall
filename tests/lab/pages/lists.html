@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Town library</title><link rel="stylesheet" href="/lab.css">
+<style>header{position:sticky;top:0;background:#dfe6f2;padding:12px;z-index:5} .row{padding:10px;border-bottom:1px solid #ddd}</style></head>
+<body><header><b>Town library</b> <a href="#new">New books</a> <a href="#hours">Hours</a></header><main><h1></h1><div id="rows"></div></main>
+<script>
+// ?k=long: a list of 60 on one page, ?k=lazy: more arrive on scrolling, ?k=tab: the details open in a new tab, ?k=book: those details.
+const q = new URLSearchParams(location.search), k = q.get("k"), rows = document.querySelector("#rows"), h = document.querySelector("h1");
+const add = (a, b) => {
+  for (let i = a; i <= b; i++) {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.innerHTML = `Volume ${i}: The tale of the ${["red", "blue", "old", "small"][i % 4]} mill <button aria-label="Put volume ${i} on my list">Add</button>`;
+    d.querySelector("button").onclick = e => { record("listed", {volume: i}); e.target.textContent = "Added"; e.target.setAttribute("aria-label", `Volume ${i} is on my list`); };
+    rows.append(d);
+  }
+};
+if (k === "book") {
+  h.textContent = "The tale of the old mill";
+  rows.innerHTML = `<p>240 pages, on the second floor.</p><button>Put on my list</button>`;
+  rows.querySelector("button").onclick = e => { record("listed", {book: "mill"}); e.target.textContent = "On your list"; };
+} else if (k === "tab") {
+  h.textContent = "Book of the month";
+  rows.innerHTML = `<p>A story from the north.</p><a target="_blank" href="lists.html?k=book">The tale of the old mill</a>`;
+} else {
+  h.textContent = "All volumes";
+  add(1, k === "lazy" ? 18 : 60);
+  if (k === "lazy") {
+    let n = 18, busy = false;
+    addEventListener("scroll", () => {
+      if (busy || n >= 46 || innerHeight + scrollY < document.body.scrollHeight - 80) return;
+      busy = true;
+      setTimeout(() => { add(n + 1, n + 14); n += 14; busy = false; }, 400);
+    });
+  }
+}
+</script></body></html>

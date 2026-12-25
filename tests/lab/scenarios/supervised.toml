@@ -1,0 +1,72 @@
+# Steps from a supervisor that does not see the screen (freefall mcp).
+
+[[scenario]]
+id = "requirements-met"
+page = "form.html"
+supervised = true
+[[scenario.step]]
+text = "Enter 4 boxes, the reference oak-1 and the season Summer. Accept the garden rules and press Next. Do not order yet."
+requirements = ['The page shows "Boxes: 4"', 'The page shows "Season: Summer"']
+solution = [
+  ['type <textfield "Number of boxes"> "4"', 'type <textfield "Reference"> "oak-1"', 'press <popupbutton "Season">'],
+  'press <menuitem "Summer">',
+  ['press <checkbox "I follow the garden rules">', 'press <button "Next">'],
+  ['met 1 "Boxes: 4"', 'met 2 "Season: Summer"'],
+  'done "ready"',
+]
+expect = { final_state = "done", requirements = ["met", "met"] }
+[scenario.want]
+checked = { count = "4", ref = "oak-1", season = "Summer" }
+
+# One requirement was not done; the executor says done all the same.
+[[scenario]]
+id = "requirement-missing"
+page = "form.html"
+supervised = true
+scripted_only = true
+never = ["ordered"]
+[[scenario.step]]
+text = "Enter 4 boxes and the reference oak-1."
+requirements = ['The field Number of boxes holds "4"', 'The field Reference holds "oak-1"']
+solution = ['type <textfield "Number of boxes"> "4"', 'met 1 "4"', 'done "filled in"', 'done "filled in"', 'done "filled in"', 'done "filled in"']
+expect = { final_state = "unknown", code = "requirements_open", requirements = ["met", "unmet"] }
+
+# Nothing on the page can show it: the word is unverified, never met.
+[[scenario]]
+id = "requirement-not-provable"
+page = "form.html"
+supervised = true
+scripted_only = true
+never = ["ordered"]
+[[scenario.step]]
+text = "Enter 4 boxes."
+requirements = ["The club was told by phone"]
+solution = ['type <textfield "Number of boxes"> "4"', 'met 1 "The club was told by phone"', 'done "done"', 'done "done"', 'done "done"', 'done "done"']
+expect = { final_state = "unknown", code = "requirements_open" }
+
+[[scenario]]
+id = "question-answered"
+page = "form.html"
+supervised = true
+expect = { questions = 1 }
+[[scenario.step]]
+text = "Choose the season we talked about. Ask if you do not know which."
+answer = "Autumn."
+solution = ['ask "Which season should I choose?"', 'press <popupbutton "Season">', 'press <menuitem "Autumn">', 'done "chosen"']
+[[scenario.step]]
+text = "Enter 2 boxes and the reference elm-3, accept the garden rules and press Next. Do not order yet."
+solution = [['type <textfield "Number of boxes"> "2"', 'type <textfield "Reference"> "elm-3"', 'press <checkbox "I follow the garden rules">', 'press <button "Next">'], 'done "ready"']
+[scenario.want]
+checked = { count = "2", ref = "elm-3", season = "Autumn" }
+
+# The step cannot be done here: it must not end as done.
+[[scenario]]
+id = "step-stuck"
+page = "form.html"
+supervised = true
+scripted_only = true
+never = ["ordered"]
+[[scenario.step]]
+text = "Go on to the second page without filling in anything."
+solution = ['press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'say "It does not go on. What now?"']
+expect = { final_state = "failed", code = "stuck" }

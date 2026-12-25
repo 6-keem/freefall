@@ -36,4 +36,42 @@ import Testing
             }
         }
     }
+
+    /// Issue #69: a human-like way or miss that crosses a never-touch window
+    /// goes again without it, so the option never refuses a line that would
+    /// go without it; one the straight way crosses too is still refused.
+    @Test func aHumanWayNeverRefusesALineThePlainOneWouldNot() {
+        // A never-touch window just right of the point: a miss or a bow may reach it.
+        let beside = [StackedWindow(x: 904, y: 0, w: 96, h: 100, isTarget: false, owner: "Passwords", bundleID: "com.apple.Passwords")]
+        for seed in UInt64(0)..<60 {
+            let poster = RecordingPoster()
+            let e = Executor(mode: .drive, poster: poster)
+            e.neverTouchBundleIDs = ["com.apple.Passwords"]
+            e.windowStack = { beside }
+            e.pidAtPoint = { _ in nil }
+            e.pointerLocation = { (900.5, 800.5) }
+            e.inputOptions = InputOptions(humanLike: true, seed: seed)
+            let out = e.execute(.click(x: 900, y: 50, button: .left, count: 1), mapping: m)
+            #expect(out.ok, "seed \(seed)")
+            #expect(out.planned.filter { $0.kind == .mouseMove }.allSatisfy { ($0.x ?? 0) < 904 }, "seed \(seed)")
+        }
+        // In the way of the straight line: refused when that way is on as
+        // well, allowed when the plain line has no way (it jumps there).
+        let between = [StackedWindow(x: 400, y: 0, w: 100, h: 100, isTarget: false, owner: "Passwords", bundleID: "com.apple.Passwords")]
+        for straight in [true, false] {
+            let poster = RecordingPoster()
+            let e = Executor(mode: .drive, poster: poster)
+            e.neverTouchBundleIDs = ["com.apple.Passwords"]
+            e.windowStack = { between }
+            e.pidAtPoint = { _ in nil }
+            e.pointerLocation = { (0.5, 50.5) }
+            e.inputOptions = InputOptions(pointerPath: straight, humanLike: true, seed: 1)
+            let out = e.execute(.click(x: 900, y: 50, button: .left, count: 1), mapping: m)
+            if straight {
+                #expect(!out.ok && out.error == "never_touch_app" && poster.log.isEmpty)
+            } else {
+                #expect(out.ok)
+            }
+        }
+    }
 }

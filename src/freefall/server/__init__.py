@@ -25,6 +25,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 
 from ..config import ConfigError
 from ..redact import redact
+from ..screen_redact import luhn
 from . import session as session_mod
 from .session import Session
 
@@ -88,6 +89,13 @@ def _task_id_start() -> int:
     return _PROCESS_TASK_BASE + next(_HUB_TASK_BLOCKS) * _TASK_ID_BLOCK + 1
 
 
+def _task_ids():
+    """Task ids from a new block, without those that pass the Luhn check:
+    masking reads such a number as a card, and the planner could no longer
+    name the task (issue #76). About one in ten is left out."""
+    return functools.partial(next, (n for n in itertools.count(_task_id_start()) if not luhn(str(n))))
+
+
 class Hub:
     def __init__(self, cfg, owner_token=None):
         self.cfg = cfg
@@ -103,7 +111,7 @@ class Hub:
         # before it gets "unknown task", not a newer task (public #1039). The
         # starting block is per process, so a task id from before a brain
         # restart cannot name a task of the new process either (public #1159).
-        self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
+        self.task_ids = _task_ids()
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
 

@@ -726,6 +726,8 @@ class SessionBrain(Brain):
             self._done_summary = None
             self.killswitch.trigger("command failed or denied")
             return
+        if timing.extra.get("human_check"):
+            return  # a check for a person: the planner is told, and it tells the person (human_check.py)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
             # and it was never sent: the stop or interrupt already in force
