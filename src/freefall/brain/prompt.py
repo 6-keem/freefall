@@ -246,6 +246,15 @@ ask "short question"      (ask it how to go on, and stop there; its advice comes
 """
 
 
+CHECK_PROMPT = """
+Field check (available in this session):
+check fields              (write it alone, on the last line, once the form is filled: this computer compares the personal fields on screen with the user's own values)
+- You get one word per kind of field next turn: match, mismatch, empty, or unverified (it could not tell). Never the value.
+- Values of personal fields are hidden from you, so do not guess, read or type them. For a mismatch, fill that field again the way the task says, or tell the user.
+- A match is not the user's permission to send, submit or pay.
+"""
+
+
 def _language_hint(language: str) -> str:
     if not language:
         return ""
@@ -273,6 +282,7 @@ def system_prompt(
     draw: bool = True,
     draw_visible: bool = False,
     ask: bool = False,
+    check: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -292,6 +302,7 @@ def system_prompt(
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
     ask: supervised mode: add the `ask "..."` line.
+    check: the client can compare personal fields: add `check fields`.
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
@@ -310,9 +321,8 @@ def system_prompt(
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
         return prompt + el + seen + _language_hint(language)
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
-    return (
-        prompt + el + (POINT_PROMPT if pointer else "") + (ASK_PROMPT if ask else "") + seen + _language_hint(language)
-    )
+    more = (POINT_PROMPT if pointer else "") + (ASK_PROMPT if ask else "") + (CHECK_PROMPT if check else "")
+    return prompt + el + more + seen + _language_hint(language)
 
 
 # Not strftime's %A: that follows the computer's language.

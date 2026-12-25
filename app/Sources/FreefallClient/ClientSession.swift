@@ -246,6 +246,7 @@ public final class ClientSession {
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         executor.neverTouchBundleIDs = config.neverTouchBundleIDs
+        executor.notesTyping = FieldAnswers.load() != nil
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         simulation.neverTouchBundleIDs = config.neverTouchBundleIDs
         connection = BrainConnection(url: config.brainURL)
@@ -340,6 +341,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if executor.notesTyping { c.append("ax.fields") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -883,7 +885,29 @@ public final class ClientSession {
         voice.flush()
     }
 
+    /// One for the whole app: it knows the wrong values already counted.
+    static let fieldChecker = FieldChecker()
+
+    /// `check fields` (issue #35): the front window of the app AX may read,
+    /// compared here. Only kinds and results are sent, and nothing is logged.
+    func answerFields(_ q: AXQuery) {
+        let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+        let hidden = stopped || (config.isPrivate && capturer?.bound == nil)
+            || NeverTouchApps.blocksApp(bundleID: app?.bundleIdentifier, ids: config.neverTouchBundleIDs)
+            || PasswordManagers.matches(bundleID: app?.bundleIdentifier, appName: app?.localizedName, title: nil)
+        axWork.async { [weak self] in
+            guard let self else { return }
+            var found: [FieldKind: FieldResult] = [:]
+            if self.executor.notesTyping, !hidden, let app {
+                let read = FieldReader.boxes(of: app)
+                found = Self.fieldChecker.check(read.boxes, complete: read.complete)
+            }
+            DispatchQueue.main.async { self.send(EventType.axResult, AXResult(queryID: q.query_id, fields: found)) }
+        }
+    }
+
     func answerAX(_ q: AXQuery) {
+        if q.fields == true { return answerFields(q) }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.

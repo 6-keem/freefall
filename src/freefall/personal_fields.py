@@ -34,6 +34,9 @@ PERSONAL_WORDS = (
 PERSONAL_TERMS = ("dob", "sex", "city", "state", "cell", "ssn", "acct", "성", "名", "セイ", "メイ")  # fmt: skip
 _TERMS = re.compile("|".join(rf"(?<![^\W\d_]){re.escape(t)}(?![^\W\d_])" for t in PERSONAL_TERMS))
 PERSONAL_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "Edit", "Document", "ComboBox", "text", "entry"})
+# `check fields` (issue #35): what a client may answer, per kind of field.
+FIELD_KINDS = ("name", "kana", "phone", "email", "postal", "address", "birth")
+FIELD_RESULTS = ("match", "mismatch", "empty", "unverified")
 NAME_KEYS = ("title", "label", "placeholder", "id", "help")
 
 

@@ -39,6 +39,11 @@ text. `code` when refused: `caller_not_local`, `local_read_needs_read_only`,
 `read_only_needs_local_read`, `client_cannot_read` (macOS app only, this
 version or later), `no_target_app`, `app_excluded`, `read_failed`.
 
+`fields` appears after a step that said to check the fields of a form, when the
+user registered their own values: `match`, `mismatch`, `empty` or `unverified`
+per kind. It does not allow sending. Never have the executor try values to see
+which one matches.
+
 At most 2 retries per step, then tell the user. Never repeat a step that may
 have sent, paid, ordered or deleted something.
 

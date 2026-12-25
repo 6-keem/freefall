@@ -78,6 +78,7 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | issue #32 | Throwing work away asks; a search does not | Asks now, with any checker: emptying the trash (휴지통 비우기, ゴミ箱を空にする, Empty Recycle Bin), dropping unsaved work (저장 안 함, 保存しない, 変更を破棄, Don't Save, No under "save changes?", OK under "discard changes?"), OK in a dialog that says it cannot be undone, and typing into Korean and Japanese code fields (인증번호, 認証コード, 보안코드; also with confirmations off). With the offline checker, words of the request ("find the payment email") no longer make these ask: `press #N` on a row, link or tab whose name says what it opens, Search, Back and Home buttons, typing into a search field, Return in a real search field. Any other name, a dialog, a click by position, recognized text, a held key and supervised mode ask as before. Words in `decide/controls.py` | ideas from upstream PR 2821 and 2805 (open), written anew | upstream merges those and covers Korean and Japanese |
 | issue #41 | Local read | Supervised mode: `freefall_run_task` with `read_only` and `local_read` (stdio only) runs no model and sends no input; the macOS app reads the target window's text in full (`ax.read` / `ax.text`, not the table's 150 elements of 120 characters), or `region` [x, y, w, h] of it. The supervisor gets the number of chunks; a process on this computer fetches them with `local_read` on the control socket. In memory only (the last 5 reads), never in an MCP reply, run log or receipt. Password managers, never-touch apps and password fields are not read; personal field values are left out as in the table. Windows and Linux clients refuse (`client_cannot_read`) | this fork | upstream adds such a channel |
 | issue #50 | "Find the payment email" runs without questions | Offline checker only: `open` with an app's name (not a link, path, terminal, script tool or password manager), typing and Return in a browser's own address bar (patch 27's limits), and `press #N` on a list row or cell whose payment word is only the topic of a notice (결제 완료 안내, お支払いのお知らせ, Payment receipt). 결제하기, 今すぐ支払う, "Payment reminder: pay now" and a bare 결제 or Payment ask as rows too. Clicks by position, dialogs, held keys and supervised mode are unchanged | this fork | upstream does the same |
+| issue #35 | Filled personal fields are compared on this Mac | `Freefall answers` registers the user's own values as slow salted hashes. The model may write `check fields`; the app compares the form in front and answers one word per kind (name, kana, phone, email, postal, address, birth): match, mismatch, empty or unverified. Masking, the gate and the confirmations do not change. See "check fields" below | this fork | upstream has a check that keeps the values on the Mac |
 
 ## Settings this branch adds
 
@@ -173,6 +174,45 @@ is an ASCII letter or digit must not continue into another (Ann is not in
 Annual). Matches are labelled `[KNOWN_n]` and never typed back. Keep the
 values and the salt in the caller (an OS keychain, say): the entry is all
 freefall sees, keeps in config or logs.
+
+## check fields: whether a filled form holds the user's own values
+
+Register the answers in a terminal, once. Each value is asked for without
+showing it, never taken as an argument or from a pipe:
+
+```sh
+/Applications/Freefall.app/Contents/MacOS/Freefall answers   # --clear removes them
+```
+
+- The app keeps `~/.config/freefall/field-answers.json` (0600; a file others
+  can read is not used): per kind a random salt, a PBKDF2 hash (200 000
+  rounds) and a count of wrong values. A phone number, a postal code or a
+  date can still be found from its hash by someone who has the file and tries
+  them all; the slow hash only makes that costly.
+- Who sees what. The app: the field's value, the hash and the comparison, in
+  its own process. The brain, any model, the run log: kind and result. The
+  supervisor: the same fixed words, as `fields` in `freefall_task_status`.
+  Values, hashes and field names go to none of them. No MCP argument, config
+  key or message to the app can set or change an answer.
+- Not a way to guess. A field Freefall typed or pasted into with keys is
+  `unverified`. A kind takes 5 different wrong values in all, counted in the
+  file before the result is told; after that it is `unverified`, for the right
+  value too, until the user registers it again. A field in several boxes gives
+  one result, never one per box.
+- The same value: full and half width, composed forms, case, spaces, hyphens
+  (kept between the numbers of an address), hiragana and katakana, +81 and
+  +82, 1丁目2番3号, and dates with a four-digit year.
+- `unverified` whenever it is not certain: part of a number, 03/04/1990, a
+  field that could not be read, a heading such as 緊急連絡先, two fields of a
+  kind that differ, a window not read in full, no answer registered.
+
+It differs from `known_values`: those come from a caller, go to the brain and
+only hide text; these come from the user, stay in the app and only compare.
+
+Limits: fields are told by their labels in Japanese, Korean and English; radio
+buttons, era years and addresses worded differently (St., Street) are not
+matched. A wrong value put in by the mouse (a menu's Paste, a pop-up), or into
+a field its page built again, counts toward the 5. The macOS app only.
 
 ## Limits
 

@@ -34,6 +34,10 @@ it is kept, in memory only, for a process on this computer to fetch in chunks
 with `local_read` on the brain's control socket. No MCP tool returns it: the
 supervisor gets the number of chunks. It is not logged and has no receipt.
 
+`check fields` (issue #35): `fields` in a status is the last one, a word from
+FIELD_RESULTS per kind in FIELD_KINDS. The answers it compares with are
+registered on this computer only; no operation here takes them.
+
 Limits: not recognized are a value the executor words differently (translated,
 transliterated, a nickname, digits as words) or gives in pieces of one to three
 letters, and text the client's table leaves out: in a picture, in a control
@@ -56,6 +60,7 @@ from ..commands import ELEMENT_VERBS, VERBS, is_ocr
 from ..elements import TEXT_KEYS, ElementTable
 from ..evidence import CODES, STATES
 from ..known_values import MAX_LEN, MIN_LEN, KnownValues, _fold, _Group, digest, normalize
+from ..personal_fields import FIELD_KINDS, FIELD_RESULTS
 from ..redact import MARK, redact
 from ..safety import egress
 from ..screen_redact import LABEL, ScreenRedactor
@@ -162,6 +167,7 @@ class Supervision:
         self.question: tuple[str, str] | None = None  # (id, the private text) while one is open
         self.answer: asyncio.Future | None = None
         self.unanswered = False
+        self.fields: dict = {}  # the last `check fields` (issue #35)
         self._known = (
             frozenset(normalize(w) for w in _flat(unicodedata.normalize("NFKC", instruction)).split()) | _COMMON
         )
@@ -318,7 +324,10 @@ class Supervision:
                     check=check if check in CHECKS else "other",
                 )
             )
-        return dict(steps=len(out), last_steps=out[-STEPS_SHOWN:])
+        told = dict(steps=len(out), last_steps=out[-STEPS_SHOWN:])
+        if fields := {k: self.fields[k] for k in FIELD_KINDS if self.fields.get(k) in FIELD_RESULTS}:
+            told["fields"] = fields
+        return told
 
     def status(self) -> dict:
         if self.final is None and self.job.done():

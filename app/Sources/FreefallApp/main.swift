@@ -14,6 +14,8 @@ import SwiftUI
 //                                     (no brain connection, no microphone, no prompts)
 //   Freefall --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
+//   Freefall answers [--clear]        register the user's own values, as hashes, for the
+//                                     check of personal fields (FieldCheck.swift)
 //   FreefallApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
@@ -535,6 +537,7 @@ final class Hotkey {
 // MARK: - Entry
 
 let argv = CommandLine.arguments
+if argv.dropFirst().first == "answers" { exit(AnswersCommand.run(Array(argv.dropFirst(2)))) }
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
