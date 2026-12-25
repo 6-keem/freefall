@@ -33,6 +33,12 @@ shows you the screen.
    `failed`, or `unknown` (it may have happened: check before repeating it).
    `code` says why.
 
+`code` `human_check` (`needs_human`): the page asks whether a person is there
+("I am not a robot", pictures to pick, a code sent to a phone, "too many
+requests"). Nothing was pressed or typed into it. Tell the user what is needed
+and wait for them; do not retry or reword the step, and never try to solve or
+get around the check. When they say it is done, run the same step again.
+
 `open_actions` in a finished status lists the kinds of actions (`send`,
 `submit`, `return`, `open`) that went out in a step with no known result, in
 this step or an earlier one. `code` is then often `not_acknowledged` or

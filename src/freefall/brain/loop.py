@@ -88,7 +88,7 @@ from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
 from ..platforms import resolve_platform
-from . import ui_rules
+from . import human_check, ui_rules
 from .click_verdicts import ClickVerdicts, click_point
 from .prompt import build_context, system_prompt
 from .send_guard import BLOCKED, SendGuard
@@ -944,6 +944,8 @@ class Brain:
         self.user_idle = user_idle
         self.confirmed: list[str] = []
         self._ui_kinds: tuple[str, ...] = ()  # the kinds of UI on this turn's screen (ui_rules.py)
+        self._human_check: str | None = None  # a check for a person on this turn's screen (human_check.py)
+        self._human_refused = False  # a line was refused for one
         self._shown = None  # the element table as this turn's planner read it (_for_models)
         # The planner's copy of an element line in `confirmed`, by index, with
         # the element it acted on (`_note_element`), and whether the router
@@ -1400,6 +1402,8 @@ class Brain:
         )
         if (out.state == "failed" or out.code == "requirements_open") and self.send_guard.may_have_sent():
             out = evidence.Outcome("unknown", BLOCKED, "may_have_sent")
+        if out.code == "question_for_person" and (self._human_refused or self._human_check not in (None, "browser")):
+            out.code = "human_check"  # the person was told of a check that is theirs to do
         out.reason = private(out.reason)
         self.outcome = out
         self._log("outcome", state=out.state, reason=out.reason, status=result.status)
@@ -2452,6 +2456,20 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()
             return
+        if why := self._human_refusal(cmd):
+            # Not counted as this turn's action: a say after it asks the person.
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", human_check.REASON))  # nobody is asked to allow it
+            timing.dispatched_t = self.clock.now()
+            timing.extra.update(verdict="deny", human_check=True, refusal=human_check.REASON)
+            self.confirmed.append(f"{cmd.as_written} (refused: {human_check.REASON})")
+            self.feedback.append(why)
+            self.print(f"  REFUSED {cmd.as_written}: {human_check.REASON}")
+            self._log("human_check_refused", verb=cmd.verb, turn=self._turn_no)
+            self._finish_timing(timing)
+            return
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             first_refusal = not self._refused_turn and not self.cfg.guide
@@ -2882,6 +2900,26 @@ class Brain:
         may have run, so it counts too. Otherwise a refused line posted nothing."""
         return error == NO_ACKNOWLEDGEMENT
 
+    def _human_refusal(self, cmd: Command) -> str:
+        """Why `cmd` must not run, while the newest screen has a check for a
+        person on it (human_check.py); "" otherwise."""
+        newest = getattr(self.elements, "latest", None) if self.elements else None
+        kind = human_check.find(newest if newest is not None else self.table)
+        why = human_check.refusal(cmd, kind)
+        self._human_refused = self._human_refused or bool(why and kind != "browser")
+        return why
+
+    def _ask_for_human_check(self, result: RunResult) -> None:
+        """A line was refused for a check for a person that is still on the
+        newest screen, and the run ended without the planner telling the
+        person (no say, no done): the run asks the person itself."""
+        if not self._human_refused or result.status in ("done", "asked", "stopped", "error"):
+            return
+        newest = getattr(self.elements, "latest", None) if self.elements else None
+        if human_check.find(newest if newest is not None else self.table) in (None, "browser"):
+            return
+        result.status, result.summary, result.error = "asked", human_check.ASK, None
+
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
         # A release counts too: a declined `release mouse` lets go where the
         # button went down, not where the plan dropped it.
@@ -3165,6 +3203,7 @@ class Brain:
         if self._reqs is not None:
             self._reqs.see(frame, shown, self.page(), len(self.confirmed), self.cfg.draw_visible)
         self._ui_kinds = ui_rules.kinds_on(table)
+        self._human_check = human_check.find(table)
         local_hint, seen = self._local_keys_view()
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -4699,6 +4738,7 @@ class Brain:
                 if under_lock is not None:
                     under_lock()
                 result = await self._run(task)
+                self._ask_for_human_check(result)
                 await self.send_guard.finish(result)
                 self._receipt(task, result)
                 return result
