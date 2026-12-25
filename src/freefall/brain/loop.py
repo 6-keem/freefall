@@ -1384,7 +1384,8 @@ class Brain:
             if self.cfg.receipts_dir and not self.cfg.dry_run:
                 step.click = self._click_verdicts.of(t)
             if step.verify == "unchecked" and step.ack == "acked" and step.verb not in ("type", "el_type"):
-                step.verify = "changed" if t.app_response_t is not None else "no_change"
+                gone = "pressed" in t.extra and self._element_gone(*t.extra["pressed"])
+                step.verify = "changed" if t.app_response_t is not None or gone else "no_change"
             steps.append(step)
         self._take_after()
         # Commands, refusals and errors can quote the screen.
@@ -2835,6 +2836,8 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._held_at_mutation = frozenset(self.gate.held_keys())
                 self._seq_at_mutation = seq0
+                if cmd.verb == "el_press":
+                    timing.extra["pressed"] = cmd, seq0  # issue #90
                 self._last_posted_client_t = res.posted_client_t
         if res.error in (None, NO_ACKNOWLEDGEMENT):  # one that may have run counts as run
             if cmd.verb in MUTATING:
@@ -4263,6 +4266,23 @@ class Brain:
             "earlier action may have worked after all. Look at the new screenshot first."
         )
 
+    def _element_gone(self, cmd: Command, after_seq: int | None) -> bool:
+        """`press #N` changed the element table, not the picture (issue #90):
+        a box that came up between a frame and the table read for it is only
+        in the table, and so is its closing. True when a whole table read for
+        a later frame no longer has the element. A screen that did not change
+        keeps its table (`unchanged`) and the element in it."""
+        el, t = cmd.args.get("element"), self.elements.latest if self.elements else None
+        if cmd.verb != "el_press" or not isinstance(el, dict) or after_seq is None or t is None:
+            return False
+        if t.table == cmd.args.get("table") or t.read_seq <= after_seq or t.truncated:
+            return False
+
+        def key(e: dict) -> tuple:
+            return element_role(e), element_name(e), e.get("x"), e.get("y"), e.get("w"), e.get("h")
+
+        return all(key(e) != key(el) for e in t.elements.values())
+
     def _changed_since_press(self) -> bool:
         """Any changed frame since just before the last line that ran."""
         return getattr(self.ring, "changes", None) != self._changes_at_mutation
@@ -4480,7 +4500,12 @@ class Brain:
             self._note_wait("settle", step)
             changed = step.changed
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is None and not moved and self._last_mutating_cmd is not None:
+            if (
+                changed is None
+                and not moved
+                and self._last_mutating_cmd is not None
+                and not self._element_gone(self._last_mutating_cmd, self._seq_at_mutation)
+            ):
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True
