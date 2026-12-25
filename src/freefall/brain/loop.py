@@ -1145,7 +1145,11 @@ class Brain:
     async def _check_fields(self) -> None:
         """`check fields`: the client's fixed words, as feedback for the next
         turn. Nothing else reads them: no gate, no confirmation, no receipt."""
-        got = await self.cfg.field_check()
+        if (why := self._host_refusal(Command("check_fields", {}, "check fields", 0))) is not None:
+            got = None  # a page this task may not act on is not read either
+            self.feedback.append(f"check fields refused: {why}.")
+        else:
+            got = await self.cfg.field_check()
         if self.cfg.supervision is not None:
             self.cfg.supervision.fields = got or {}
         said = ", ".join(f"{kind} {result}" for kind, result in (got or {}).items())
@@ -1158,6 +1162,8 @@ class Brain:
         """One step record (evidence.py) for a line that ran or was sent."""
         from .. import evidence
 
+        if self.cfg.supervision is not None and cmd.verb in MUTATING:
+            self.cfg.supervision.fields = {}  # an earlier check no longer speaks for the form
         if self.cfg.dry_run:
             ack = "simulated"
         elif res.error is None:

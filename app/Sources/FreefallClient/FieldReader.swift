@@ -51,41 +51,82 @@ enum FieldReader {
         AXUIElementSetMessagingTimeout(root.element, 0.5)
         guard let window = root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute) else { return ([], false) }
         let reads = AXNode.Reads()
-        return AXNode.$reads.withValue(reads) {
-            var out: [FieldBox] = []
-            var before = ""
-            var walk = BoundedWalk([(node: window, groups: [String]())], maxNodes: maxNodes)
-            while let (n, groups) = walk.next() {
-                let role = n.role, subrole = n.subrole
-                if role == "AXStaticText" {
-                    before = String((before + " " + (n.value ?? n.title)).suffix(300))
-                    continue
-                }
-                if AXSearch.isSecure(role: role, subrole: subrole) || subrole == "AXSearchField" || FilledLoginFields.contains(n) {
-                    before = ""
-                    continue
-                }
-                if roles.contains(role) {
-                    let title = n.title, label = n.label
-                    let names = [title, label, n.string("AXPlaceholderValue") ?? "", n.identifier, n.string(kAXHelpAttribute) ?? ""]
-                    // No value at all is an empty field only when the app says so.
-                    let value = n.value ?? (n.isTextEmpty ? "" : nil)
-                    out.append(FieldBox(names: names.filter { !$0.isEmpty }, labelled: !(title.isEmpty && label.isEmpty),
-                                        popup: role == "AXPopUpButton", before: before.trimmingCharacters(in: .whitespaces),
-                                        groups: groups, frame: n.frame ?? .zero, value: value, typed: TypedFields.contains(n)))
-                    before = ""
-                    continue
-                }
-                let own = role == "AXGroup" ? [n.title, n.label].first { !$0.isEmpty } : nil
-                let inside = own.map { groups + [String($0.prefix(80))] } ?? groups
-                walk.stack.append(contentsOf: n.children.reversed().map { ($0, inside) })
-            }
-            return (out, !walk.unfinished && !reads.incomplete)
+        let read = AXNode.$reads.withValue(reads) {
+            boxes(in: window, maxNodes: maxNodes, saved: FilledLoginFields.contains, typed: TypedFields.contains)
         }
+        return (read.boxes, read.complete && !reads.incomplete)
+    }
+
+    static func boxes<N: FieldNode>(in window: N, maxNodes: Int = 6000, saved: (N) -> Bool, typed: (N) -> Bool) -> (boxes: [FieldBox], complete: Bool) {
+        var out: [FieldBox] = []
+        var texts: [FieldBox.Text] = []
+        var lost = false
+        let area = window.frame
+        var walk = BoundedWalk([(node: window, groups: [String]())], maxNodes: maxNodes)
+        while let (n, groups) = walk.next() {
+            let role = n.role, subrole = n.subrole
+            if role.isEmpty { lost = true }  // the page took it away while it was read
+            if role == "AXStaticText" {
+                texts.append(.init(n.value ?? n.title))
+                continue
+            }
+            if role == "AXHeading", let text = heading(n) {
+                texts.append(.init(text, level: n.value.flatMap { Int($0) } ?? 9))
+                continue
+            }
+            if AXSearch.isSecure(role: role, subrole: subrole) || subrole == "AXSearchField" || saved(n) {
+                // Not read. It still parts what is before it from what is after.
+                out.append(FieldBox(names: [], texts: texts, value: nil))
+                texts = []
+                continue
+            }
+            if roles.contains(role) {
+                let title = n.title, label = n.label
+                let names = [title, label, n.placeholder, n.identifier, n.help]
+                // No value at all is an empty field only when the app says so.
+                let value = n.value ?? (n.isTextEmpty ? "" : nil)
+                let frame = n.frame
+                let visible = frame.map { f in
+                    f.width > 2 && f.height > 2 && area.map { f.maxX > $0.minX && f.minX < $0.maxX } ?? false
+                } ?? false
+                out.append(FieldBox(names: names.filter { !$0.isEmpty }, labelled: !(title.isEmpty && label.isEmpty),
+                                    popup: role == "AXPopUpButton", texts: texts,
+                                    groups: groups, frame: frame ?? .zero, value: value, typed: typed(n), visible: visible))
+                texts = []
+                continue
+            }
+            let own = role == "AXGroup" ? [n.title, n.label].first { !$0.isEmpty } : nil
+            let inside = own.map { groups + [String($0.prefix(80))] } ?? groups
+            walk.stack.append(contentsOf: n.children.reversed().map { ($0, inside) })
+        }
+        return (out, !walk.unfinished && !lost)
+    }
+
+    /// The text of a heading; nil when it holds a field, or too much, and is walked.
+    private static func heading<N: FieldNode>(_ n: N) -> String? {
+        var texts: [String] = []
+        var walk = BoundedWalk(n.children.reversed(), maxNodes: 50)
+        while let c = walk.next() {
+            if roles.contains(c.role) { return nil }
+            if c.role == "AXStaticText" { texts.append(c.value ?? c.title) }
+            walk.stack.append(contentsOf: c.children.reversed())
+        }
+        if walk.unfinished { return nil }
+        return texts.isEmpty ? [n.title, n.label].first { !$0.isEmpty } ?? "" : texts.joined(separator: " ")
     }
 }
 
-extension AXNode {
+/// What `FieldReader` reads of an element. Tests give it a page of their own.
+protocol FieldNode: ContextNode {
+    var frame: CGRect? { get }
+    var placeholder: String { get }
+    var help: String { get }
+    var isTextEmpty: Bool { get }
+}
+
+extension AXNode: FieldNode {
+    var placeholder: String { string("AXPlaceholderValue") ?? "" }
+    var help: String { string(kAXHelpAttribute) ?? "" }
     /// The field reports zero characters.
     var isTextEmpty: Bool { (attr(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue == 0 }
 }
@@ -98,6 +139,10 @@ public enum AnswersCommand {
         let url = FieldAnswers.url
         if args == ["--clear"] {
             try? FileManager.default.removeItem(at: url)
+            guard (try? FileManager.default.attributesOfItem(atPath: url.path)) == nil else {
+                print("Could not remove \(url.path).")
+                return 1
+            }
             print("Removed the registered answers.")
             return 0
         }
@@ -115,6 +160,7 @@ public enum AnswersCommand {
         Press Return alone to leave one as it is.
         Registered: \(have.isEmpty ? "nothing" : have.joined(separator: ", "))
         """)
+        var changed: [FieldKind] = []
         for kind in FieldKind.allCases {
             let two = kind == .name || kind == .kana
             guard let value = ask(two ? "\(label(kind)), family name" : label(kind)) else {
@@ -124,10 +170,11 @@ public enum AnswersCommand {
             if value.isEmpty { continue }
             guard let given = two ? ask("\(label(kind)), given name") : "" else { return 1 }
             let ok = answers.set(kind, value, given: given)
-            print(ok ? "  registered (\((value + given).count) characters)" : "  not registered: this does not read as a whole \(kind.rawValue)")
+            if ok { changed.append(kind) }
+            print(ok ? "  read" : "  not registered: this does not read as a whole \(kind.rawValue)")
         }
-        guard !answers.kinds.isEmpty else { return 0 }
-        do { try answers.save(url) } catch {
+        guard !changed.isEmpty else { return 0 }
+        guard answers.save(only: changed, url) else {
             print("Could not write \(url.path).")
             return 1
         }

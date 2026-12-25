@@ -30,22 +30,29 @@ public enum FieldValue {
     /// a whole value of that kind for certain (part of a phone number, a date
     /// that could be read two ways): then nothing is compared.
     public static func normalize(_ kind: FieldKind, _ value: String) -> String? {
+        // An invisible character is part of what the form would send.
+        guard !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .format }) else { return nil }
         let s = fold(value)
         switch kind {
         case .name, .kana:
             let t = s.filter { !$0.isWhitespace && !"-・·".contains($0) }
             return t.count >= 2 ? t : nil
         case .email:
-            let t = s.filter { !$0.isWhitespace }
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
             let at = t.split(separator: "@", omittingEmptySubsequences: false)
-            return at.count == 2 && !at[0].isEmpty && at[1].contains(".") && at[1].last != "." ? t : nil
+            return !t.contains(where: \.isWhitespace) && at.count == 2 && !at[0].isEmpty && at[1].contains(".") && at[1].last != "." ? t : nil
         case .phone:
             guard s.allSatisfy({ digits.contains($0) || $0.isWhitespace || "+-().".contains($0) }) else { return nil }
             let d = s.filter(digits.contains)
             guard (9...15).contains(d.count) else { return nil }
             guard s.contains("+") else { return d }
-            if d.hasPrefix("81") || d.hasPrefix("82") { return "0" + d.dropFirst(2).drop { $0 == "0" } }
-            return d.hasPrefix("1") ? String(d.dropFirst()) : "+" + d
+            // A national number does not say its country, so only one that
+            // exists in that country alone is taken for the one with +81 or +82.
+            let national = "0" + d.dropFirst(2).drop { $0 == "0" }
+            if d.hasPrefix("81") { return matches(national, "0[5789]0[0-9]{8}") ? national : nil }
+            if d.hasPrefix("82") { return matches(national, "01[016-9][0-9]{7,8}") ? national : nil }
+            if d.hasPrefix("1") { return d.count == 11 ? String(d.dropFirst()) : nil }
+            return "+" + d
         case .postal:
             let t = s.filter { !$0.isWhitespace && !"-〒".contains($0) }
             return (5...10).contains(t.count) && t.contains(where: digits.contains)
@@ -61,6 +68,17 @@ public enum FieldValue {
         case .birth:
             return date(s)
         }
+    }
+
+    /// A name in two boxes, with the place it is divided at; nil when one is empty.
+    static func parts(_ kind: FieldKind, _ family: String, _ given: String) -> String? {
+        guard normalize(kind, family + given) != nil else { return nil }
+        let both = [family, given].map { fold($0).filter { !$0.isWhitespace && !"-・·".contains($0) } }
+        return both.contains("") ? nil : both.joined(separator: "/")
+    }
+
+    static func matches(_ s: String, _ pattern: String) -> Bool {
+        s.range(of: "^(?:\(pattern))$", options: .regularExpression) != nil
     }
 
     /// Full width, half width, composed and decomposed forms, case, hiragana
@@ -126,6 +144,8 @@ public struct FieldAnswers: Codable, Equatable, Sendable {
         var hash: Data
         /// A name in Latin letters, given name first, for a single box only.
         var givenFirst: Data?
+        /// The name as family and given name, for two boxes.
+        var parts: Data?
         var misses = 0
     }
 
@@ -151,6 +171,7 @@ public struct FieldAnswers: Codable, Equatable, Sendable {
         if kind == .name, !given.isEmpty, whole.allSatisfy(\.isASCII), let turned = FieldValue.normalize(kind, given + value) {
             a.givenFirst = hash(kind, turned, salt)
         }
+        if kind == .name || kind == .kana { a.parts = FieldValue.parts(kind, value, given).map { hash(kind, $0, salt) } }
         answers[kind.rawValue] = a
         return true
     }
@@ -182,6 +203,38 @@ public struct FieldAnswers: Codable, Equatable, Sendable {
         return a
     }
 
+    /// Changes the file as it is now, one process at a time: the app counts
+    /// wrong values while the user registers in a terminal. `change` says
+    /// whether to save; false also when the file could not be written.
+    static func update(_ url: URL, _ change: (inout FieldAnswers) -> Bool) -> Bool {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = open(dir.appendingPathComponent(".field-answers.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { return false }
+        var a = load(url) ?? FieldAnswers()
+        return change(&a) && (try? a.save(url)) != nil
+    }
+
+    /// Writes these kinds only; the others keep what the file has now.
+    public func save(only kinds: [FieldKind], _ url: URL = url) -> Bool {
+        Self.update(url) { file in
+            file.rounds = rounds
+            for k in kinds { file.answers[k.rawValue] = answers[k.rawValue] }
+            return true
+        }
+    }
+
+    /// Counts one wrong value against the answer with this salt.
+    static func miss(_ kind: FieldKind, salt: Data, _ url: URL) -> Bool {
+        update(url) { file in
+            guard let a = file.answers[kind.rawValue], a.salt == salt, a.misses < maxMisses else { return false }
+            file.answers[kind.rawValue]?.misses += 1
+            return true
+        }
+    }
+
     public func save(_ url: URL = url) throws {
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -203,24 +256,72 @@ public struct FieldBox {
     /// It has a title or description, so the text before it does not name it.
     public var labelled: Bool
     public var popup: Bool
-    /// The text on the page between the box before it and this one.
-    public var before: String
+    /// The texts on the page between the box before it and this one, in order.
+    public var texts: [Text]
     /// The names of the groups it sits in.
     public var groups: [String]
     public var frame: CGRect
     /// nil when it could not be read.
     public var value: String?
     public var typed: Bool
+    /// It has a size and is not beside the window.
+    public var visible: Bool
 
-    public init(names: [String], labelled: Bool = true, popup: Bool = false, before: String = "", groups: [String] = [], frame: CGRect = .zero, value: String?, typed: Bool = false) {
+    public struct Text {
+        public var text: String
+        /// The level of a heading; nil for any other text.
+        public var level: Int?
+        public init(_ text: String, level: Int? = nil) { (self.text, self.level) = (text, level) }
+    }
+
+    public init(names: [String], labelled: Bool = true, popup: Bool = false, before: String = "", texts: [Text]? = nil, groups: [String] = [], frame: CGRect = .zero, value: String?, typed: Bool = false,
+                visible: Bool = true) {
         self.names = names
         self.labelled = labelled
         self.popup = popup
-        self.before = before
+        self.texts = texts ?? [Text(before)]
         self.groups = groups
         self.frame = frame
         self.value = value
         self.typed = typed
+        self.visible = visible
+    }
+
+    var before: String { String(texts.map(\.text).joined(separator: " ").suffix(300)) }
+
+    /// The box to type the same value into again.
+    var again: Bool {
+        names.contains { FieldValue.fold($0).range(of: "確認|再入力|확인|재입력|confirm|again|repeat|verify|re-?enter|re-?type", options: .regularExpression) != nil }
+    }
+
+    /// The country code it holds (+81, Japan (+81)), as a box of a phone number.
+    var countryCode: FieldBox? {
+        let named = names.contains { FieldValue.fold($0).range(of: "国番号|국가 ?번호|country ?code|dial", options: .regularExpression) != nil }
+        guard let r = FieldValue.fold(text).range(of: named ? "[0-9]{1,4}" : #"\+ ?[0-9]{1,4}"#, options: .regularExpression) else { return nil }
+        var box = self
+        box.value = "+" + FieldValue.fold(text)[r].filter(FieldValue.digits.contains)
+        return box
+    }
+
+    /// `texts` without the box's own label.
+    var around: [Text] {
+        var rest = texts, name = ""
+        if labelled {
+            while let last = rest.last {
+                let t = FieldValue.fold(last.text)
+                if name.isEmpty { name = names.map(FieldValue.fold).filter { $0.contains(t) }.max { $0.count < $1.count } ?? "" }
+                if let r = name.range(of: t) {
+                    name.replaceSubrange(r, with: " ")
+                } else if !t.isEmpty, !["必須", "任意", "*", "필수", "선택", "required", "optional"].contains(t) {
+                    break
+                }
+                rest.removeLast()
+            }
+        } else if let i = rest.lastIndex(where: { $0.level == nil && FieldForm.speaksOfOthers($0) }),
+                  FieldValue.replace(#"[\s*＊:：]|必須|任意|필수"#, in: FieldValue.fold(rest[i].text), "").range(of: "(名|명|name)$", options: .regularExpression) != nil {
+            rest.remove(at: i)  // 会社名 names a field, 勤務先 a section
+        }
+        return rest
     }
 
     var text: String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -228,7 +329,7 @@ public struct FieldBox {
     /// Nothing filled in yet: no text, its own placeholder, or a pop-up's "Select...".
     var blank: Bool {
         guard value != nil else { return false }
-        if text.isEmpty || names.contains(text) { return true }
+        if text.isEmpty || names.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text }) { return true }
         let t = text.lowercased()
         return popup && (t.allSatisfy { "-–—ー ".contains($0) } || ["選択", "선택", "select", "choose"].contains(where: t.contains)
             || ["年", "月", "日", "년", "월", "일", "year", "month", "day", "yyyy", "mm", "dd"].contains(t))
@@ -242,15 +343,26 @@ public enum FieldForm {
         case other  // someone else's, or not one of the kinds after all
     }
 
+    /// Words for someone else, or for the user's other places: such a field is
+    /// not compared, nor what follows such a heading.
+    static let otherPeople = [
+        "緊急", "保護者", "帰省", "実家", "保証人", "配偶者", "家族", "紹介者", "名義", "受取", "送付先", "届け", "送り先", "配送", "請求先", "依頼主", "友",
+        "代理", "代表者", "担当", "同行", "同伴", "相続", "後見", "世帯主", "本籍", "父親", "母親", "両親", "父氏名", "母氏名", "お子", "子供", "児童",
+        "비상", "긴급", "보호자", "배우자", "가족", "추천인", "예금주", "받는", "받으", "수령", "수신", "친구",
+        "배송", "대리인", "대표자", "담당자", "동반", "동행", "부모", "아버지", "어머니", "자녀", "세대주", "상속", "후견",
+        "emergency", "guardian", "parent", "mother", "father", "child", "next of kin", "relative", "spouse", "partner", "refer", "billing", "shipping",
+        "delivery", "recipient", "receiver", "friend", "companion", "passenger", "traveler", "traveller", "guest", "beneficiary", "witness",
+        "representative", "landlord", "alternat", "secondary",
+    ].map(FieldValue.fold)
+    static let otherPlaces = [
+        "勤務", "会社", "企業", "法人", "職場", "学校", "大学", "高校", "회사", "직장", "학교", "대학", "고등", "기업", "법인", "업체", "기관", "단체",
+        "company", "employer", "work", "office", "business", "school", "university", "college",
+    ].map(FieldValue.fold)
     /// Words that make a field another value than the user's own main one.
-    static let otherWords = [
-        "緊急", "保護者", "帰省", "実家", "勤務先", "会社", "企業", "学校", "大学", "高校", "保証人", "配偶者", "家族", "紹介者", "名義", "受取", "送付先",
-        "届け", "友", "ローマ字", "英", "旧姓", "前住所", "ファイル", "商品", "サイト", "認証",
-        "비상", "긴급", "보호자", "회사", "직장", "학교", "대학", "고등", "기업", "배우자", "가족", "추천인", "예금주", "받는", "받으", "수령", "수신", "친구",
-        "로마자", "영문", "영어", "한자", "파일", "상품", "제품", "업체", "기관", "단체", "계정", "아이디", "닉네임", "홈페이지", "사이트", "인증",
-        "emergency", "guardian", "parent", "company", "employer", "work", "business", "school", "university", "college", "spouse", "partner",
-        "refer", "billing", "shipping", "recipient", "friend", "english", "roman", "maiden", "former", "previous", "website", "web address",
-        "ip address", "mac address", "verification",
+    static let otherWords = otherPeople + otherPlaces + [
+        "ローマ字", "英", "旧姓", "前住所", "ファイル", "商品", "サイト", "認証",
+        "로마자", "영문", "영어", "한자", "파일", "상품", "제품", "계정", "아이디", "닉네임", "홈페이지", "사이트", "인증",
+        "english", "roman", "maiden", "former", "previous", "website", "web address", "ip address", "mac address", "verification",
     ].map(FieldValue.fold)
     static let otherPhones = ["自宅", "固定", "ファックス", "内線", "자택", "집전화", "팩스", "내선", "home", "fax", "extension"].map(FieldValue.fold)
     static let kinds: [(FieldKind, [String])] = kindWords.map { ($0.0, $0.1.map(FieldValue.fold)) }
@@ -259,12 +371,13 @@ public enum FieldForm {
         (.postal, ["郵便番号", "우편번호", "〒", "zip", "postal", "postcode", "post code"]),
         (.phone, ["電話", "携帯", "전화", "휴대폰", "핸드폰", "연락처", "phone", "mobile"]),
         (.birth, ["生年月日", "誕生日", "생년월일", "생일", "date of birth", "birth date", "birthdate", "birthday"]),
-        (.kana, ["フリガナ", "カナ", "furigana"]),
-        (.address, ["住所", "都道府県", "市区町村", "番地", "建物名", "マンション名", "주소", "시 도", "시도", "시 군 구", "시군구", "address", "street", "prefecture"]),
+        (.kana, ["フリガナ", "カナ", "ヨミ", "読ミ", "仮名", "furigana", "katakana"]),
+        (.address, ["住所", "都道府県", "市区町村", "番地", "建物名", "マンション名", "部屋番号", "호수", "주소", "시 도", "시도", "시 군 구", "시군구", "address", "street", "prefecture"]),
         (.name, ["氏名", "名前", "성명", "성함", "이름"]),
     ]
     static let latinNames: [String: Part] = [
         "name": .whole, "your name": .whole, "full name": .whole, "first name": .given, "given name": .given,
+        "middle name": .whole, "middle initial": .whole,  // not registered apart, so never a match
         "last name": .family, "family name": .family, "surname": .family,
     ]
 
@@ -285,7 +398,8 @@ public enum FieldForm {
         if term("セイ|メイ") { return .kind(.kana, part) }
         if term("tel") { return otherPhones.contains(where: t.contains) ? .other : .kind(.phone, .whole) }
         if term("dob") { return .kind(.birth, .whole) }
-        if term("city|state") { return .kind(.address, .whole) }
+        if term("kana") { return .kind(.kana, part) }
+        if term("city|state|apt|apartment|suite") { return .kind(.address, .whole) }
         if term("姓|성|苗字|名") { return .kind(.name, part) }
         let plain = FieldValue.replace(#"\s*(?:\d+|\((?:required|optional)\)|required)$"#, in: t, "").trimmingCharacters(in: .whitespaces)
         return latinNames[plain].map { .kind(.name, $0) }
@@ -300,6 +414,31 @@ public enum FieldForm {
         return found.count > 1 ? nil : meaning(text)
     }
 
+    /// A heading, or a text short enough to be one, about someone else. A
+    /// company or school in a page's title is not: it is whose page it is.
+    static func speaksOfOthers(_ t: FieldBox.Text) -> Bool {
+        guard t.text.count <= 60 else { return false }
+        let s = FieldValue.replace("株式会社|有限会社|合同会社|주식회사", in: FieldValue.fold(t.text), " ")
+        return otherPeople.contains(where: s.contains) || t.level != 1 && otherPlaces.contains(where: s.contains)
+    }
+
+    /// Follows the headings from box to box.
+    struct Section {
+        private var level: Int?  // of the last heading
+        private var ends: Int?  // someone else's section goes on until a heading of this level
+
+        /// Whether what comes after `texts` may be someone else's.
+        mutating func reads(_ texts: [FieldBox.Text]) -> Bool {
+            for t in texts {
+                // A heading such as "Phone" is the question itself, not a new section.
+                if let l = t.level, let e = ends, l <= e, l == 1 || FieldForm.meaning(t.text) == nil || FieldForm.speaksOfOthers(t) { ends = nil }
+                if ends == nil, FieldForm.speaksOfOthers(t) { ends = t.level ?? level.map { $0 + 1 } ?? .max }
+                if let l = t.level { level = l }
+            }
+            return ends != nil
+        }
+    }
+
     struct Group {
         var kind: FieldKind
         var boxes: [(box: FieldBox, part: Part)]
@@ -309,8 +448,31 @@ public enum FieldForm {
         /// The value of all boxes together, nil when a box is blank or could
         /// not be read, or only half a name is there.
         var value: String? {
-            guard boxes.allSatisfy({ !$0.box.blank && $0.box.value != nil }) else { return kind == .address ? join() : nil }
+            guard dividedRight, boxes.allSatisfy({ !$0.box.blank && $0.box.value != nil }) else { return kind == .address ? join() : nil }
             return join()
+        }
+
+        /// False when the boxes hold the parts otherwise than a form asks for
+        /// them: 1000-001, 0901-1112-222, or year, day, month.
+        private var dividedRight: Bool {
+            let n = boxes.map { FieldValue.fold($0.box.text).filter(FieldValue.digits.contains).count }
+            switch kind {
+            case .postal: return n.count != 2 || n.reduce(0, +) != 7 || n == [3, 4]
+            case .phone: return n.count != 3 || n.reduce(0, +) != 11 || n == [3, 4, 4]
+            case .birth:
+                func says(_ i: Int, _ words: String) -> Bool {
+                    boxes[i].box.names.contains { $0.range(of: "(?:^|[\\s_.-]|(?<=[a-z])(?=[A-Z]))(?:\(words))$", options: [.regularExpression, .caseInsensitive]) != nil }
+                }
+                return n.count != 3 || n[0] != 4 || !says(1, "day|dd|日|일") && !says(2, "month|mm|月|월")
+            default: return true
+            }
+        }
+
+        /// Family and given name, when they are in a box each.
+        var parts: String? {
+            guard boxes.count == 2, value != nil, let f = boxes.first(where: { $0.part == .family }), let g = boxes.first(where: { $0.part == .given })
+            else { return nil }
+            return FieldValue.parts(kind, f.box.text, g.box.text)
         }
 
         var split: Bool { boxes.contains { $0.part != .whole } }
@@ -341,7 +503,7 @@ public enum FieldForm {
         func takes(_ next: FieldBox, _ meaning: (FieldKind, Part)?) -> Bool {
             guard let last = boxes.last?.box else { return false }
             if let (k, part) = meaning {
-                guard k == kind else { return false }
+                guard k == kind, next.again == last.again else { return false }
                 switch kind {
                 case .name, .kana: return boxes.count == 1 && boxes[0].part != .whole && part != .whole && part != boxes[0].part
                 case .address: return true
@@ -349,8 +511,10 @@ public enum FieldForm {
                 }
             }
             // No name of its own: only right beside it, with no more than a
-            // hyphen, an @ or 年 between them.
-            return !next.labelled && [.phone, .postal, .birth, .email].contains(kind) && !whole
+            // hyphen, an @ or 年 between them. Also when the field is whole
+            // already: what stands there is sent too.
+            if kind == .email, whole, !next.text.contains(".") || next.text == last.text { return false }
+            return !next.labelled && kind != .address
                 && next.before.trimmingCharacters(in: .whitespacesAndNewlines).count <= 2
                 && next.frame.minY < last.frame.maxY && last.frame.minY < next.frame.maxY
         }
@@ -359,9 +523,14 @@ public enum FieldForm {
     static func groups(_ boxes: [FieldBox]) -> [Group] {
         var out: [Group] = []
         var open = false  // the last group may still go on
+        var section = Section()
+        var code: FieldBox?  // of the box just before, which nothing named
         for box in boxes {
+            let before = code
+            code = nil
             var own = box.names.compactMap(meaning)
             if own.isEmpty, !box.labelled, let near = nearest(box.before) { own = [near] }
+            let elsewhere = section.reads(box.around)
             if own.contains(.other) {
                 open = false
                 continue
@@ -377,15 +546,17 @@ public enum FieldForm {
                 named = (k, part)
             }
             // Its names do not agree, or a heading says whose it is.
-            let unsure = says.contains { $0.0 != says[0].0 } || (box.groups + [box.before]).contains { meaning($0) == .other }
+            let unsure = elsewhere || !box.visible || says.contains { $0.0 != says[0].0 } || (box.groups + [box.before]).contains { meaning($0) == .other }
             if open, let last = out.last, last.takes(box, named) {
                 out[out.count - 1].boxes.append((box, named?.1 ?? .whole))
                 if unsure { out[out.count - 1].unsure = true }
             } else if let (kind, part) = named {
                 out.append(Group(kind: kind, boxes: [(box, part)], unsure: unsure))
+                if kind == .phone, let before { out[out.count - 1].boxes.insert((before, .whole), at: 0) }
                 open = true
             } else {
                 open = false
+                code = box.countryCode
             }
         }
         return out
@@ -420,14 +591,15 @@ public final class FieldChecker: @unchecked Sendable {
     private func result(_ g: FieldForm.Group, _ answers: inout FieldAnswers?) -> FieldResult {
         guard !g.unsure, g.boxes.allSatisfy({ !$0.box.typed && $0.box.value != nil }) else { return .unverified }
         if g.boxes.allSatisfy(\.box.blank) { return .empty }
-        guard let a = answers?.answers[g.kind.rawValue], a.misses < FieldAnswers.maxMisses,
-              let value = g.value, let normalized = FieldValue.normalize(g.kind, value), let hash = answers?.hash(g.kind, normalized, a.salt)
+        guard let a = answers?.answers[g.kind.rawValue], a.misses < FieldAnswers.maxMisses, let own = g.split ? a.parts : a.hash,
+              let normalized = g.split ? g.parts : g.value.flatMap({ FieldValue.normalize(g.kind, $0) }),
+              let hash = answers?.hash(g.kind, normalized, a.salt)
         else { return .unverified }
-        if hash == a.hash || (!g.split && hash == a.givenFirst) { return .match }
+        if hash == own || (!g.split && hash == a.givenFirst) { return .match }
         if !counted.contains(hash) {
             // Counted before it is told, and not told when it cannot be.
+            guard FieldAnswers.miss(g.kind, salt: a.salt, url) else { return .unverified }
             answers?.answers[g.kind.rawValue]?.misses += 1
-            guard (try? answers?.save(url)) != nil else { return .unverified }
             counted.insert(hash)
         }
         return .mismatch

@@ -188,10 +188,13 @@ showing it, never taken as an argument or from a pipe:
   can read is not used): per kind a random salt, a PBKDF2 hash (200 000
   rounds) and a count of wrong values. A phone number, a postal code or a
   date can still be found from its hash by someone who has the file and tries
-  them all; the slow hash only makes that costly.
+  them all; the slow hash only makes that costly. The same goes for a backup
+  of the file, and putting an old copy back also restores its count.
 - Who sees what. The app: the field's value, the hash and the comparison, in
   its own process. The brain, any model, the run log: kind and result. The
-  supervisor: the same fixed words, as `fields` in `freefall_task_status`.
+  supervisor: the same fixed words, as `fields` in `freefall_task_status`,
+  gone once the executor acts again. A page outside `allowed_hosts` and a
+  never-touch app are not read.
   Values, hashes and field names go to none of them. No MCP argument, config
   key or message to the app can set or change an answer.
 - Not a way to guess. A field Freefall typed or pasted into with keys is
@@ -201,18 +204,36 @@ showing it, never taken as an argument or from a pipe:
   one result, never one per box.
 - The same value: full and half width, composed forms, case, spaces, hyphens
   (kept between the numbers of an address), hiragana and katakana, +81 and
-  +82, 1丁目2番3号, and dates with a four-digit year.
-- `unverified` whenever it is not certain: part of a number, 03/04/1990, a
-  field that could not be read, a heading such as 緊急連絡先, two fields of a
-  kind that differ, a window not read in full, no answer registered.
+  +82 before a mobile number, 1丁目2番3号, and dates with a four-digit year.
+  A name in two boxes must be divided as it was registered.
+- `unverified` whenever it is not certain: part of a number, 03/04/1990, an
+  invisible character, boxes divided or ordered unusually, a middle name, a
+  field that could not be read or that nobody sees (no size, beside the
+  window), all fields after a text such as 緊急連絡先 or 勤務先 until the next
+  heading, two fields of a kind that differ, a window not read in full, no
+  answer registered.
 
 It differs from `known_values`: those come from a caller, go to the brain and
 only hide text; these come from the user, stay in the app and only compare.
 
-Limits: fields are told by their labels in Japanese, Korean and English; radio
-buttons, era years and addresses worded differently (St., Street) are not
-matched. A wrong value put in by the mouse (a menu's Paste, a pop-up), or into
-a field its page built again, counts toward the 5. The macOS app only.
+Limits:
+
+- `match` says that a field labelled so holds the user's value when it was
+  read, not that this value belongs there. Labels and headings come from the
+  page and are matched with word lists in Japanese, Korean and English: under
+  a heading the lists do not know (someone else's part of the form), the
+  user's own value still reads `match`. So does a phone number beside a
+  country chosen by name without its code.
+- A page can still hide a field in a way the check cannot see (transparent,
+  covered, scrolled far away).
+- Radio buttons, era years and landlines with +81 or +82 are not compared;
+  an address worded differently (St., Street) is a `mismatch`.
+- A wrong value put in by the mouse (a menu's Paste, a pop-up), by a link, or
+  into a field its page built again counts toward the 5. Five tries are few for
+  a phone number, but enough to find a birth day whose year and month are
+  known about one time in six.
+- The reader is tested with made-up pages, not yet with a form in a real
+  browser. The macOS app only.
 
 ## Limits
 
