@@ -15,7 +15,7 @@ from e2e.record import join, parse
 
 from .brain import Brain, Settings
 from .client import Client, Tabs
-from .judge import judge
+from .judge import judge, measures
 from .server import LabServer
 from .suite import Scenario, Suite
 
@@ -101,6 +101,10 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
                 for step in s.steps:
                     if step.person is not None:
                         client.person = _person(step.person)
+                    if step.hands:
+                        async with client.lock:
+                            await tabs.front.js(f"person[{json.dumps(step.hands)}]()")
+                        await asyncio.sleep(0.6)  # the app's next picture has it
                     server.replies = [r if isinstance(r, str) else "\n".join(r) for r in step.solution]
                     server.last = ""
                     limit = float(settings.seconds or settings.kept.get("max_seconds") or 120) + SLACK_S
@@ -122,7 +126,7 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
             rec.errors += client.failed
         rec.files = brain.files()
         verdict = judge(rec)
-        times = timings(rec, brain.runs(), client)
+        times, more = timings(rec, brain.runs(), client), measures(rec, verdict)
         log = brain.log.read_text(errors="replace")[-2000:] if rec.errors else ""
     finally:
         server.close()
@@ -133,7 +137,7 @@ async def run_scenario(browser: Browser, suite: Suite, s: Scenario, settings: Se
         picture = out.getvalue()
     return dict(
         id=s.id, group=s.group, component=s.component, variant=s.variant, known_issue=s.known_issue,
-        known_kind=s.known_kind, **verdict, seconds=round(time.monotonic() - started, 2), times=times,
+        known_kind=s.known_kind, **verdict, **more, seconds=round(time.monotonic() - started, 2), times=times,
         questions=len(rec.asked), supervisor_questions=rec.questions,
         ended=[dict(state=e.state, code=e.code, text=e.text[:300]) for e in rec.ended],
         events=[dict(name=e["name"], data=e["data"], at=round(e["t"] - started, 2)) for e in rec.events],

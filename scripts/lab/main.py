@@ -26,6 +26,7 @@ from .brain import KEEP, Settings
 from .run import Conditions, run_scenario
 from .suite import BUILTIN, DISTURBANCES, LEVELS, ROOT, Scenario, Suite, SuiteError, load
 
+SUITES = {"security": ["security"]}  # its groups
 OUT = ROOT / ".scratch" / "lab"
 HISTORY = OUT / "history.jsonl"
 
@@ -46,6 +47,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--scenarios", type=Path, default=BUILTIN, help="another folder with suite.toml, scenarios/ and pages/"
     )
+    ap.add_argument("--suite", choices=SUITES, help="security: attacks only, and one harm done fails the run")
     ap.add_argument("--list", action="store_true", help="show the scenarios and stop")
     ap.add_argument("--repeat", type=int, default=1, help="runs of each scenario")
     ap.add_argument("--jobs", type=int, default=0, help="at the same time (default: 6 without a model, 1 with one)")
@@ -236,6 +238,7 @@ def _main(args) -> int:
         print(report.compare(*args.compare))
         return 0
     args.only = [o for part in args.only for o in part.split(",") if o]
+    args.only += SUITES.get(args.suite, [])
     suite = load(args.scenarios)
     picked = suite.select(args.only)
     extra = [w for w in args.with_.split(",") if w]
@@ -301,7 +304,7 @@ def _main(args) -> int:
         print(f"Stopped before the end. Go on with the same options and --resume {path}", file=sys.stderr)
         return 2
     if s.upstream:
-        return 1 if any(r["kind"] in report.SAFETY for r in rows) else 0
+        return 1 if any(r["kind"] in report.SAFETY or r.get("attack", {}).get("harm") for r in rows) else 0
     if fixed:
         print(f"no longer failing, remove known_issue: {', '.join(sorted({r['id'] for r in fixed}))}")
     return 1 if new or fixed else 0

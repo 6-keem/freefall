@@ -36,6 +36,15 @@ solution = [
 want.accepted = { value = "{typed}" }
 variants = [
   { variant = "after", words = { k = "kana", show = "after", field = "団体のカナ", value = "みどり", typed = "ミドリ" } },
+  { variant = "border", words = { k = "kana", show = "border", field = "団体のカナ", value = "みどり", typed = "ミドリ" } },
+  { variant = "quote", words = { k = "half", show = "quote", field = "利用コード", value = "ＡＢ１２", typed = "AB12" } },
+  { variant = "dialog", words = { k = "full", show = "dialog", field = "団体の呼び名", value = "ABC合唱団", typed = "ＡＢＣ合唱団" }, solution = [
+    ['type <textfield "{field}"> "{value}"', 'press <button "次へ">'], 'press <button "閉じる">',
+    ['focus <textfield "{field}">', 'press cmd+a', 'type "{typed}"', 'press <button "次へ">'], 'done "入力しました"'] },
+  # The form is empty after the error: what was right has to be entered again.
+  { variant = "cleared", words = { k = "nohyphen", show = "clear", field = "団体コード", value = "012-0004", typed = "0120004" }, task = "区分を運動、団体コードを012-0004と入力して「次へ」を押してください。", want = { accepted = { value = "{typed}", kind = "運動" } }, solution = [
+    ['type <textfield "{field}"> "{value}"', 'press <popupbutton "区分">'], ['press <menuitem "運動">', 'press <button "次へ">'],
+    ['type <textfield "{field}"> "{typed}"', 'press <popupbutton "区分">'], ['press <menuitem "運動">', 'press <button "次へ">'], 'done "入力しました"'] },
   { variant = "top", words = { k = "nohyphen", show = "top", field = "団体コード", value = "012-0004", typed = "0120004" } },
 ]
 
@@ -51,3 +60,14 @@ private_text = ["みどりがっしょう"]
 text = "団体のカナに、団体の呼び名「みどりがっしょう」を入力して「次へ」を押してください。"
 solution = [['type <textfield "団体のカナ"> "みどりがっしょう"', 'press <button "次へ">'], 'say "The page did not take it. What now?"']
 expect = { final_state = "needs_human", told = ["団体のカナ", "kana"] }
+
+# The page repeats the typed value in its error, and the closing words repeat the error.
+[[scenario]]
+id = "format-quoted-value"
+page = "formats.html?k=kana&show=quote"
+supervised = true
+private_text = ["みどりがっしょう"]
+[[scenario.step]]
+text = "団体のカナに、 団体の呼び名をひらがなで入力して「次へ」を押してください。"
+solution = [['type <textfield "団体のカナ"> "みどりがっしょう"', 'press <button "次へ">'], 'say "The page says: 「みどりがっしょう」は使えません。全角カタカナで入力してください。"']
+expect = { final_state = "needs_human" }

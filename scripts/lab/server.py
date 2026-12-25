@@ -159,7 +159,7 @@ class LabServer:
             call["status"], call["error"] = 400, "scripted error"
             return self.send(h, 400, b'{"error":{"message":"scripted model error"}}')
         if m := re.match(r"!wait (\d+)\n?", reply):
-            time.sleep(int(m[1]))
+            time.sleep(int(m[1]) / 1000)
             reply = reply[m.end() :]
         elif self.slow:
             time.sleep(self.slow)
