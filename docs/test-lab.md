@@ -213,4 +213,6 @@ elements, picture size, checks for a stale element and masked personal fields. K
 - Menus, file panels and permission prompts are drawn in the page. JavaScript dialogs, dragging and holding are not
   there.
 - Frames come from the same site. There is no text recognition on pictures and no `ax.read`.
+- The app's options in Settings > Input (one key at a time, the pointer through the way) are not in the stand-in, and
+  `--client` does not switch them: they are part of the app only.
 - Pictures come at up to about four per second, and lines run faster than on a real screen.
