@@ -16,6 +16,7 @@ No TCP, model or OS input: the session's command requests are stubbed.
 import asyncio
 
 from freefall.brain.loop import Brain
+from freefall.clock import SessionClock
 from freefall.commands import Command
 from freefall.server.dispatch import MAX_RECOVERIES, NO_ACKNOWLEDGEMENT, SessionBrain
 from brain_host import as_brain_host
@@ -84,7 +85,22 @@ def test_the_same_batch_again_still_ends_as_stuck_with_the_repeat_reason(monkeyp
     assert result.status == "stuck" and "skipped a third attempt at the same actions" in result.error
 
 
+def stepping_clock(monkeypatch):
+    """Every SessionClock.now() is later than the one before it. The real
+    clock can return the same value twice inside one tick (about 15.6 ms on
+    Windows), so two lines sent back to back could tie."""
+    real = SessionClock.now
+    last = [float("-inf")]
+
+    def now(self):
+        last[0] = max(real(self), last[0] + 1e-6)
+        return last[0]
+
+    monkeypatch.setattr(SessionClock, "now", now)
+
+
 def test_the_settle_wait_after_a_refused_last_line_is_for_the_line_before_it(monkeypatch):
+    stepping_clock(monkeypatch)
     waits = []
     turns = [["click 10 10", 'open "Missing"'], ['done "searched"']]
     result, lines, _ = run_turns(monkeypatch, turns, on_settle=lambda b: waits.append(b._last_dispatch_t))

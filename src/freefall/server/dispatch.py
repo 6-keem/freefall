@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
@@ -290,6 +291,29 @@ class WireSink(Executor):
         self.releasing = lambda: False
         # Called right before a line goes out (SendGuard.before_send): an error means it must not.
         self.before_send = lambda cmd: None
+        # Words of a streaming say line are on the client's card, and its
+        # complete `say` has not been sent yet (SayStream).
+        self.say_open = False
+        self._sending: set[asyncio.Task] = set()
+
+    async def partial(self, text: str) -> None:
+        """SayStream: the words of a say line the model is still writing."""
+        self.say_open = True
+        with suppress(Exception):  # never fails the turn: the line still comes whole
+            await self.s.emit("say.partial", text=text)
+
+    def withdraw(self) -> None:
+        """SayStream: the streamed words' line will not run; the client takes them back.
+        Sync, so a stopped or cancelled turn can call it on its way out."""
+        if self.say_open:
+            self.say_open = False
+            task = asyncio.ensure_future(self._withdrawn())
+            self._sending.add(task)
+            task.add_done_callback(self._sending.discard)
+
+    async def _withdrawn(self) -> None:
+        with suppress(Exception):  # a closed connection has no card left to clear
+            await self.s.emit("say.partial", text="", withdrawn=True)
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -299,6 +323,7 @@ class WireSink(Executor):
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
         if cmd.verb == "say":
+            self.say_open = False  # the complete line replaces the streamed words
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
             await s.publish_tasks()
@@ -848,8 +873,8 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def run(self, task):
-        result = await super().run(task)
+    async def run(self, task, **kw):
+        result = await super().run(task, **kw)
         await self.report_updates()
         return result
 

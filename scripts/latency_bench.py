@@ -235,9 +235,10 @@ PARTS = {
         keys=["first_action_ms"],
     ),
     "answer-card": dict(
-        metric="end of the request to the written answer",
+        metric="end of the request to the written answer: its first words on the card (answer_ms), the whole "
+        "answer (answer_full_ms)",
         bench=["--scenario", "answer", "--stt-ms", "0", "--jitter", "0", "--endpoint", "release:0"],
-        keys=["answer_ms"],
+        keys=["answer_ms", "answer_full_ms"],
     ),
 }
 
@@ -250,7 +251,7 @@ def part_numbers(name: str, result: dict) -> dict:
     if "--launch" in spec["bench"]:
         return {"launch_ready_ms": stat([r.get("ready_ms") for r in runs]), "accuracy": f"{len(runs)}/{len(runs)}"}
     if "answer_ms" in spec["keys"]:
-        return {"answer_ms": stat([r.get("answer_ms") for r in runs]), "accuracy": ok}
+        return {**{k: stat([r.get(k) for r in runs]) for k in spec["keys"]}, "accuracy": ok}
     s = summarize(result, {"results": {"launch": []}})
     return {**{k: s["parts"].get(k) or s.get(k) for k in spec["keys"]}, "accuracy": s["success"]}
 
@@ -385,6 +386,10 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="exit 1 when the check fails, without measuring a baseline")
     ap.add_argument("--runs", type=int, default=RUNS_PER_TASK)
     ap.add_argument("--port", type=int, default=8795)
+    ap.add_argument(
+        "--scenario",
+        help="with --part answer-card: another bench_speed.py scenario (answer-long: a real-length answer)",
+    )
     args = ap.parse_args()
 
     if args.part:
@@ -394,6 +399,11 @@ def main() -> int:
             print(f"no host harness: runs in {spec['where']}")
             return 2
         extra = spec["bench"] if "--launch" in spec["bench"] else [*spec["bench"], *TIMING]
+        if args.scenario:
+            if "--scenario" not in extra:
+                ap.error(f"part {args.part} runs no single scenario")
+            extra = list(extra)
+            extra[extra.index("--scenario") + 1] = args.scenario
         result = bench(ROOT / "src", extra, f"part-{args.part}", args.runs, args.port)
         nums = part_numbers(args.part, result)
         print("Simulator run, stub model and decider at fixed waits: Freefall's own time, not model speed.")

@@ -65,25 +65,53 @@
        "n": 20
       }
      },
-     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part launch-ready)"
+     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part launch-ready)",
+     "same_machine_runs": [
+      {
+       "what": "main f324ae69 (today's code), brain from a detached worktree, this harness, same session as the rows below",
+       "commit": "f324ae69e04c7f8ec1b5baa28733e115a9d4713c",
+       "launch_ready_ms": [{"p50": 156.0, "p95": 190.0, "n": 20}, {"p50": 163.1, "p95": 195.8, "n": 20}, {"p50": 163.1, "p95": 169.7, "n": 20}],
+       "session_created_to_first_answer": "a request sent the instant session.created arrives: first answer 166.5 / 195.8 ms after process start (20 runs; second round 220 / 326 under load)"
+      }
+     ]
     },
     {
      "name": "lazy imports: heavy modules load on first use, not at start",
      "source": "ours",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null
+     "commit": "ff7a3b4f0bd937bbf230e91140db5c1270684b60",
+     "p50_ms": 102.0,
+     "p95_ms": 104.0,
+     "accuracy": "20/20 launches; 60/60 fixed tasks (--compare v0.3.1)",
+     "numbers": {
+      "launch_ready_ms": {"p50": 102.0, "p95": 104.0, "n": 20},
+      "same_session_vs_main": [{"p50": 124.2, "p95": 169.4}, {"p50": 114.1, "p95": 156.0}, {"p50": 100.9, "p95": 102.4}],
+      "listening_ms_p50": 86,
+      "session_created_ms_p50": 100,
+      "first_answer_ms": "166 / 195 (same as main: the task path loads after session.created, before the request is read)",
+      "compare_v0.3.1": "per step 1041 / 1066 vs main 1042 / 1067 back to back; first action 531 / 710 both; task 2005 / 2039 vs 2005 / 2037; 60/60 both"
+     },
+     "command": "python3 scripts/latency_bench.py --part launch-ready",
+     "built": "package inits (safety, brain, audio, capture) load submodules on first use; the serve start path reads the speech language and local-voice helpers from light modules (no HTTP client); a WebSocket session answers session.created, then loads the gate's rules, the planner loop, the speech and model HTTP clients and image decoding before it reads its next message. Imports before listening: 126 to 62 ms.",
+     "result": "winner. Process start to first frame sent 156 / 190 to 102 / 104 ms. The work is moved, not removed: a request sent the moment session.created arrives gets its first answer at the same time as before. It pays because the app starts screen capture only on session.created, so the brain's remaining load overlaps capture start-up (the app's own start is measured only in the suite VM)."
     },
     {
      "name": "event-driven app launch wait: end on the target app's first window",
      "source": "OSS L30",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null
+     "commit": "3f1957377fd2c02855a5d589b5141be909d51fad",
+     "p50_ms": 156.4,
+     "p95_ms": 172.2,
+     "accuracy": "20/20 launches",
+     "numbers": {
+      "launch_ready_ms": {"p50": 156.4, "p95": 172.2, "n": 20},
+      "stub_launch_wait_after_app_appears_ms": {"50 ms check only (today)": {"p50": 34.3, "p95": 52.6}, "launch notice + 50 ms check": {"p50": 5.6, "p95": 9.3}, "n": 40}
+     },
+     "command": "python3 scripts/latency_bench.py --part launch-ready; app/scripts/test.sh --filter InstantClientTests (launchWaitDelayMeasurement, stub clock)",
+     "built": "Swift client: after a Background open of an app that was not running, the key line's wait for it (Executor.waitRunning) ends on NSWorkspace's launch notice for that app, with the 50 ms running-list check kept as the fallback and today's 2 s cap. Our wait already ends on the process, not on a window type, so the window part of the idea does not apply.",
+     "result": "not the winner of this part: its code is Swift only, so the brain launch the part command times is today's (ties by construction). On a stub clock it ends the wait about 29 ms sooner at p50; whether macOS posts the launch notice before the running list catches up is unmeasured and needs real app launches in the suite VM. Kept as a measured row, no PR."
     }
    ],
-   "winner": null,
-   "pr": null,
+   "winner": "lazy imports: heavy modules load on first use, not at start",
+   "pr": "#646",
    "spec": "part-launch-ready.md"
   },
   {
@@ -1633,30 +1661,112 @@
   },
   {
    "part": "answer-card",
-   "metric": "end of the request to the written answer",
+   "metric": "end of the request to the written answer: its first words on the card (answer_ms), the whole answer (answer_full_ms)",
    "command": "python3 scripts/latency_bench.py --part answer-card",
-   "baseline": {},
+   "baseline": {
+    "answer_ms": {
+     "p50": 506.0,
+     "p95": 520.4,
+     "n": 20
+    },
+    "answer_full_ms": {
+     "p50": 506.0,
+     "p95": 520.4,
+     "n": 20
+    }
+   },
    "approaches": [
     {
      "name": "current: the card shows a say line once it is complete",
      "source": "ours",
      "commit": "c1aa77411d52274ff4480726682ba4e5be69cb35",
      "ref": "v0.3.1",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null,
-     "numbers": {},
-     "command": "python3 scripts/latency_bench.py --baseline v0.3.1 (part answer-card)"
+     "p50_ms": 506.0,
+     "p95_ms": 520.4,
+     "accuracy": "20/20",
+     "numbers": {
+      "answer_ms": {
+       "p50": 506.0,
+       "p95": 520.4,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 506.0,
+       "p95": 520.4,
+       "n": 20
+      }
+     },
+     "command": "python3 scripts/latency_bench.py --part answer-card (harness at the approach 2 commit, brain at v0.3.1)",
+     "long_answer": {
+      "command": "python3 scripts/latency_bench.py --part answer-card --scenario answer-long",
+      "answer_ms": {
+       "p50": 892.0,
+       "p95": 921.4,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 892.0,
+       "p95": 921.4,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "main": {
+      "commit": "f324ae69e04c7f8ec1b5baa28733e115a9d4713c",
+      "answer_ms": {
+       "p50": 506.0,
+       "p95": 517.3,
+       "n": 20
+      },
+      "long_answer_ms": {
+       "p50": 872.5,
+       "p95": 875.0,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "label": "simulator run, stub model 480 ms to first token, 7-character chunks 10 ms apart, stub decider 177 ms; Apple M1 Pro, Darwin 25.6.0, Python 3.11.11, 2026-12-25; v0.3.1, main and this approach measured back to back with the same harness"
     },
     {
      "name": "the card fills in as the say line streams (same card, earlier words)",
      "source": "ours",
-     "p50_ms": null,
-     "p95_ms": null,
-     "accuracy": null
+     "p50_ms": 458.0,
+     "p95_ms": 459.1,
+     "accuracy": "20/20",
+     "built": "while a say line streams, the brain sends its words so far (say.partial) to clients with the say.stream capability, read by the same parser as the complete line, only when every line before it in the reply has run, at most one update per 30 ms; the complete say still comes as before and replaces them; words of a line that never runs are withdrawn. The Mac bubble types on from where it is.",
+     "commit": "a479835e9a2ab83263c9ab7829d5b692ddc8959e",
+     "numbers": {
+      "answer_ms": {
+       "p50": 458.0,
+       "p95": 459.1,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 505.0,
+       "p95": 507.1,
+       "n": 20
+      }
+     },
+     "long_answer": {
+      "command": "python3 scripts/latency_bench.py --part answer-card --scenario answer-long",
+      "answer_ms": {
+       "p50": 458.0,
+       "p95": 459.5,
+       "n": 20
+      },
+      "answer_full_ms": {
+       "p50": 875.5,
+       "p95": 891.1,
+       "n": 20
+      },
+      "accuracy": "20/20"
+     },
+     "accuracy_check": "every run: the answer reached the card whole, and every streamed text was the start of it",
+     "label": "simulator run, stub model 480 ms to first token, 7-character chunks 10 ms apart, stub decider 177 ms; Apple M1 Pro, Darwin 25.6.0, Python 3.11.11, 2026-12-25; v0.3.1, main and this approach measured back to back with the same harness",
+     "command": "python3 scripts/latency_bench.py --part answer-card"
     }
    ],
-   "winner": null,
+   "winner": "2. the card fills in as the say line streams: first words 506/520 to 458/459 ms (long answer 892/921 to 458/460), whole answer ties (505/507), 20/20",
    "pr": null,
    "spec": "part-answer-card.md"
   },

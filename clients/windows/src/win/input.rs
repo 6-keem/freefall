@@ -7,7 +7,7 @@
 //! and released (`keys::drive`, `Input::release_all`).
 
 use std::mem::ManuallyDrop;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::Input;
 use freefall_client_core::plan::{Held, PlannedEvent};
@@ -42,6 +42,10 @@ use crate::winlist;
 const MAX_ANCESTOR_DEPTH: usize = 40;
 /// UIA connection and transaction timeout for this client's own calls.
 const UIA_TIMEOUT_MS: u32 = 2_000;
+/// How long after a Start-key line the next typing may still see Start come
+/// forward (`TypingWatch::after_start_key`). The brain holds the next key
+/// line at most 1.5 s, and a planner may wait a little longer.
+const START_KEY_FRESH: Duration = Duration::from_secs(5);
 
 /// Holds what the agent holds down in drive mode (so the modifier guard skips
 /// it and `release_all` lets go), plus lazy UIA and last-clicked state for
@@ -53,6 +57,9 @@ pub struct WinInput {
     held_layout: keys::HeldLayout<HKL>,
     uia: Option<IUIAutomation>,
     last_clicked: Option<(TargetBinding, isize)>,
+    /// When the last drive batch was a Start-key line (`keys::is_start_key`);
+    /// any later batch that is not only pauses clears it.
+    start_key_at: Option<Instant>,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -679,6 +686,12 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
 
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
+        // Only the batch right after a Start-key line (a `wait` between them
+        // aside) may see Start come forward while it types (public #3045).
+        let after_start = self.start_key_at.is_some_and(|t| t.elapsed() <= START_KEY_FRESH);
+        if !keys::only_pauses(events) {
+            self.start_key_at = None;
+        }
         // SAFETY: GetAsyncKeyState only reads key state.
         keys::modifier_guard(
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
@@ -724,7 +737,12 @@ impl WinInput {
         // SAFETY: a plain read.
         let front = || unsafe { GetForegroundWindow() }.0 as isize;
         let on_target = |w: isize| target.is_none_or(|t| owned_by(HWND(w as *mut _), t));
+        let is_start =
+            |w: isize| probe::image_path(probe::pid_of(probe::hwnd(w))).is_some_and(|p| keys::is_start_image(&p));
         let mut watch = keys::TypingWatch::new(&user_input, &modifiers, &front, &on_target);
+        if after_start {
+            watch = watch.after_start_key(&is_start);
+        }
         let driven = keys::drive(
             events,
             screen,
@@ -739,6 +757,9 @@ impl WinInput {
         );
         self.held_layout.after_batch(&self.held, layout);
         driven?;
+        if keys::is_start_key(events) {
+            self.start_key_at = Some(Instant::now());
+        }
         Ok("hid-events")
     }
 }
@@ -755,7 +776,10 @@ impl Input for WinInput {
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
         match mode {
-            Mode::Background => self.background(events, target.ok_or("no_target_app")?),
+            Mode::Background => {
+                self.start_key_at = None;
+                self.background(events, target.ok_or("no_target_app")?)
+            }
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
