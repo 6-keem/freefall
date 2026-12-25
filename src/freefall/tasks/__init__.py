@@ -58,6 +58,9 @@ class TaskStore:
         self.db.executescript(SCHEMA)
         self.session = session
         self.next_id = next_id
+        # Notes and titles written by a planner that privacy_route kept on
+        # this computer: a hosted planner does not get them (Brain).
+        self.from_local: set[str] = set()
         self.on_disk = not in_memory
         self._raw_notes: dict[int, str] = {}  # note id -> the note as written (on disk: stored scrubbed)
         if in_memory:

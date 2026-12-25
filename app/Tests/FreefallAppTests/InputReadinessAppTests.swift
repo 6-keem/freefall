@@ -24,6 +24,7 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)
+    s.brainSettings = { ([:], nil) }  // never the real config file or environment
     s.keyIsSaved = { _ in false }
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"

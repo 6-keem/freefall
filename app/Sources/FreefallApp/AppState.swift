@@ -649,19 +649,22 @@ final class AppState: ObservableObject {
     /// brain the app starts will read (environment, then its config file).
     var deciderSpec: String? {
         if let reported = brainReportsDecider { return reported }
-        return Disclosure.deciderSpec(env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        let settings = brainSettings()
+        return Disclosure.deciderSpec(env: settings.env, configText: settings.configText)
     }
 
-    var brainConfigText: String? {
+    /// The environment and config file the brain reads; replaced in tests.
+    var brainSettings: () -> (env: [String: String], configText: String?) = {
         let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
-        return try? String(contentsOf: config, encoding: .utf8)
+        return (ProcessInfo.processInfo.environment, try? String(contentsOf: config, encoding: .utf8))
     }
 
     /// A vendor's custom base URL as the brain will read it (environment, then
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        let settings = brainSettings()
+        return Disclosure.baseURL(vendor: vendor, env: settings.env, configText: settings.configText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
