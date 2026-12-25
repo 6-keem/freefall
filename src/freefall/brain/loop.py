@@ -2670,8 +2670,7 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
-            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            verdict = await self._finalize(cmd, self._guarded(cmd, await assessment, sends, search))
             self.send_guard.answered(verdict)
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
@@ -2756,8 +2755,7 @@ class Brain:
             await self._start_retry(cmd, frame)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, task=self.task, **(plan or {}))
-            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends)
-            verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
+            verdict = await self._finalize(cmd, self._guarded(cmd, again, sends, search))
             self.send_guard.answered(verdict)
             if cmd.verb in ("type", "el_type"):
                 remember_typed(cmd.args.get("text"), typed_kind(verdict.reason))
@@ -4138,6 +4136,19 @@ class Brain:
         sends the routine ran count as sent in an earlier turn."""
         self._sent = [(0, key) for _, key in earlier._sent] + self._sent
         self.send_guard.shown += earlier.send_guard.shown  # sent by a run before it, as the screen showed
+
+    def _guarded(self, cmd: Command, assessed: Verdict, sends: tuple[str, str, str] | None, search: bool) -> Verdict:
+        """The gate's verdict after the checks of the brain: a secure field,
+        a second send, an open record. A line the supervisor may classify
+        (issue #70) stays one only when none of them asked, and the line
+        sends, submits, returns or opens nothing the send guard knows of."""
+        asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, assessed), sends)
+        v = self.send_guard.verdict(cmd, asked)
+        if v.classify and (
+            v is not assessed or sends is not None or self.send_guard.kind(cmd, False, self._target_name(cmd), search)
+        ):
+            v = replace(v, classify="")
+        return v
 
     def _resend_verdict(self, cmd: Command, v: Verdict, sends: tuple[str, str, str] | None) -> Verdict:
         """A send asks the user first, even with confirmations off, when an
