@@ -1604,11 +1604,7 @@ class Session:
         if routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
-            )
+            intent = self.instant_intent(text)
             if intent is not None:
                 if intent.kind == "type":
                     # "type hunter2": the task title holds the value; it is stored as its length.
@@ -1693,10 +1689,25 @@ class Session:
             return False
         if provider is not None:
             return True
+        return self.instant_intent(text) is None
+
+    def instant_intent(self, text):
+        """The instant command `text` asks for here, or None (the model plans it).
+        With a target app only that app opens, so `open` with another name is
+        planned: "Open the tab Courses." names something in it (issue #72)."""
         front = self.state.get("frontmost_app")
         app = self.target_app or (front if isinstance(front, str) else None)
-        now = self.clock.now()
-        return instant.match(text, last_scroll=self.last_scroll, now=now, platform=self.platform, app=app) is None
+        intent = instant.match(
+            text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+        )
+        if intent is not None and intent.kind == "open" and self.target_app and not self._opens_here(intent.text):
+            return None
+        return intent
+
+    def _opens_here(self, name):
+        """A link, or the target app's own name ("Chrome" for Google Chrome)."""
+        name, target = name.strip().casefold(), self.target_app.strip().casefold()
+        return "://" in name or name.startswith("mailto:") or bool(name) and (name in target or target in name)
 
     async def queue_next(self, text, mode=None, provider=None, decider=None, user=False):
         """A request that arrives while a task or a task list runs: the next
