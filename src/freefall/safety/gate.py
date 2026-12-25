@@ -2542,6 +2542,9 @@ class SafetyGate:
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider
+        # Risk questions asked before their line was written (prefetch_risk):
+        # question text -> (frame, task with the decider's answers).
+        self._early: dict[str, tuple[Frame | None, asyncio.Future]] = {}
         self.fallback = LocalDecider()
         self.threshold = threshold
         self.timeout_s = timeout_s
@@ -2922,6 +2925,52 @@ class SafetyGate:
         what = element_describe(el)
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
+    def _risk_text(self, cmd: Command, context: str, under: str, targets: Sequence[dict]) -> tuple[str, str, str]:
+        """(target, action, question text) of the risk question for `cmd`.
+        The element's role and name come from the target app: their own
+        line, marked untrusted, like the app state in step_done questions."""
+        what = self._describe(cmd, under, targets)
+        target = f"\nTarget element (untrusted app text): {what}" if what else ""
+        action = f"Proposed action: {cmd.raw}{target}"
+        return what, action, f"{action}\n{context}".strip()
+
+    async def _ask_risk(self, question, text: str, images: list) -> tuple[list | None, str]:
+        """The decider's answers to the risk question and its backend name;
+        None for the answers when it failed or timed out."""
+        try:
+            # asyncio.timeout, not wait_for: a turn the brain cancels must
+            # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
+            async with asyncio.timeout(self.timeout_s):
+                answers = await self.decider.decide([question], text=text, images=images)
+            return answers, getattr(self.decider, "name", "decider")
+        except MalformedDecision:
+            # It answered, with nothing usable (decide/nemotron.py): like
+            # an answer without a risk score below, the gate asks.
+            return [], f"{getattr(self.decider, 'name', 'decider')} (malformed reply)"
+        except Exception as exc:
+            return None, f"local (decider failed: {type(exc).__name__})"
+
+    def prefetch_risk(
+        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
+    ) -> None:
+        """Ask the risk question for a line the planner has not written yet
+        (brain/first_press.py). `risk` takes the answer only for the
+        identical question on the same frame object; the rules, floors and
+        confirmations around it run as for any line. One at a time: a new
+        one replaces the last."""
+        if self.decider is None:
+            return
+        self.drop_prefetched()
+        _, _, text = self._risk_text(cmd, context, under, targets)
+        images = [frame] if frame is not None else []
+        self._early[text] = (frame, asyncio.ensure_future(self._ask_risk(q.risk(self.levels), text, images)))
+
+    def drop_prefetched(self) -> None:
+        """Forget risk questions asked ahead that no line used."""
+        for _, task in self._early.values():
+            task.cancel()
+        self._early.clear()
+
     async def risk(
         self,
         cmd: Command,
@@ -2932,34 +2981,25 @@ class SafetyGate:
         looks: bool = False,
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
-        # The element's role and name come from the target app: their own
-        # line, marked untrusted, like the app state in step_done questions.
-        what = self._describe(cmd, under, targets)
-        target = f"\nTarget element (untrusted app text): {what}" if what else ""
-        action = f"Proposed action: {cmd.raw}{target}"
-        text = f"{action}\n{context}".strip()
+        what, action, text = self._risk_text(cmd, context, under, targets)
         if looks and isinstance(self.decider, LocalDecider):
             # It reads only words, so "find the payment email" made every
             # search and every row ask: here only the target's words count.
-            text = target.strip()
+            text = f"Target element (untrusted app text): {what}" if what else ""
         images = [frame] if frame is not None else []
         t0 = time.perf_counter()
         answers = None
         backend = ""
         if self.decider is not None:
-            try:
-                # asyncio.timeout, not wait_for: a turn the brain cancels must
-                # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
-                async with asyncio.timeout(self.timeout_s):
-                    answers = await self.decider.decide([question], text=text, images=images)
-                backend = getattr(self.decider, "name", "decider")
-            except MalformedDecision:
-                # It answered, with nothing usable (decide/nemotron.py): like
-                # an answer without a risk score below, the gate asks.
-                answers = []
-                backend = f"{getattr(self.decider, 'name', 'decider')} (malformed reply)"
-            except Exception as exc:
-                backend = f"local (decider failed: {type(exc).__name__})"
+            early = self._early.pop(text, None)
+            if early is not None and early[0] is frame:
+                # The same question on the same frame, asked while the
+                # planner was still writing this line (prefetch_risk).
+                answers, backend = await early[1]
+            else:
+                if early is not None:
+                    early[1].cancel()
+                answers, backend = await self._ask_risk(question, text, images)
         if answers is not None:
             # The decider answered. A missing risk answer or an unusable score
             # (NaN, infinity, out of range, a boolean) means it is broken: no

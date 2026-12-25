@@ -56,6 +56,7 @@ import platform
 import random
 import shutil
 import struct
+import tempfile
 import subprocess
 import sys
 import time
@@ -81,9 +82,12 @@ BANNER = (0, H - 96, W, H)  # --busy-screen: an animated banner, not in the acce
 # sent. Counted where the fake model, the fake decider and Codex take their
 # images (count_model_frames), so the brain itself is unchanged.
 MODEL_FRAMES = {"planner": 0, "decider": 0}
-# --loop: the stand-in decider answers step_done from the simulated app's real
+# --loop: the stand-in decider answers step_done from the simulated app's
 # state (the goal reached or not) instead of a fixed probability, so a task of
-# several steps runs its steps. None outside --loop.
+# several steps runs its steps. It judges what the frame it is given shows, as
+# a real decider would: the app's state when that frame was drawn, never a
+# change the brain has not seen yet. Called with the image seqs; None outside
+# --loop.
 JUDGE: dict = {"goal": None}
 # Every model call of the current run, as a provider would receive it: who
 # (planner or decider), the request text, and a short hash and the frame seq
@@ -128,7 +132,7 @@ def count_model_frames():
         if goal is not None:
             for a in answers:
                 if a.name == "step_done":
-                    a.probability = 0.95 if goal() else 0.05
+                    a.probability = 0.95 if goal(seqs) else 0.05
         return answers
 
     FakeDecider.decide = decide
@@ -258,7 +262,11 @@ LOOP_SCENARIOS = {
 # --loop --scenario loop-fail: a batch whose last action fails (the simulated
 # Mac has no "Reports" to open), every turn, with a goal that is never reached.
 # It counts how many failing batches the loop runs before it stops on its own.
-# Not one of the three fixed tasks, so --loop alone leaves it out.
+# --loop --scenario loop-split: the search task with the typing and the press
+# in two turns, so a check after the first turn sees the query typed but not
+# searched; a verifier that calls that done fails it.
+# None of these (nor loop-vary below) is one of the three fixed tasks, so
+# --loop alone leaves them out.
 LOOP_EXTRA = {
     "loop-fail": Scenario(
         "loop-fail",
@@ -266,7 +274,35 @@ LOOP_EXTRA = {
         'type #1 "Jev"\nopen "Reports"\n',
         "never",
         audio="search",
-    )
+    ),
+    "loop-split": Scenario(
+        "loop-split",
+        "Type Jev into the search field, then press the Search button.",
+        'type #1 "Jev"\n---\npress #2\n---\ndone "searched for Jev"\n',
+        "search",
+        audio="search",
+    ),
+    # --loop --scenario loop-vary: loop-fail with other words typed each turn,
+    # so no two batches in a row are the same: it counts the failing batches
+    # that run when the same-batch check cannot catch them.
+    "loop-vary": Scenario(
+        "loop-vary",
+        "Open the Reports folder, then search for Jev in it.",
+        'type #1 "Jev"\nopen "Reports"\n---\ntype #1 " Reports"\nopen "Reports folder"\n---\n'
+        'type #1 " in Reports"\nopen "Documents"\n',
+        "never",
+        audio="search",
+    ),
+    # --loop --scenario loop-cycle: two presses on labels that do nothing,
+    # one per turn, in turn: no batch is the one before it and nothing fails,
+    # so it counts the turns that run with no change on screen.
+    "loop-cycle": Scenario(
+        "loop-cycle",
+        "Open the Reports folder, then search for Jev in it.",
+        "\n---\n".join(["press #3", "press #7"] * 4) + "\n",
+        "never",
+        audio="search",
+    ),
 }
 LOOPISH = {**LOOP_SCENARIOS, **LOOP_EXTRA}
 ALL_SCENARIOS = {**SCENARIOS, **LOOPISH}
@@ -431,6 +467,15 @@ class BenchFixture:
         return (self.query, self.result, self.focused, self.opened, self.menu_open) != before
 
 
+def shown_goal(shown: dict[int, bool], seqs: list[int]) -> bool:
+    """The goal as the newest of `seqs` showed it when it was drawn; a
+    question without a known frame is judged on the newest frame sent."""
+    known = [s for s in seqs if s in shown]
+    if known:
+        return shown[max(known)]
+    return shown[max(shown)] if shown else False
+
+
 class BenchSTT:
     """Stand-in speech-to-text: the scenario's transcript after a fixed delay."""
 
@@ -589,8 +634,9 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
 
     fx = BenchFixture(full=sc.name in LOOPISH)
     fx.busy = args.busy_screen
+    shown: dict[int, bool] = {}  # frame seq -> the goal as that frame shows it
     if fx.full:
-        JUDGE["goal"] = lambda: fx.goal(sc.expect)
+        JUDGE["goal"] = lambda seqs: shown_goal(shown, seqs)
     t0 = time.monotonic()
     seq = 0
     marks: dict[str, float] = {}
@@ -623,7 +669,10 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
         async def frame(changed):
             nonlocal seq
             seq += 1
-            await ws.send(HEADER.pack(1, time.monotonic() - t0, seq) + fx.render())
+            jpeg = fx.render()
+            if fx.full:
+                shown[seq] = fx.goal(sc.expect)
+            await ws.send(HEADER.pack(1, time.monotonic() - t0, seq) + jpeg)
             await event("media.frame.meta", seq=seq, width=W, height=H, display=1, scale=2.0, changed_rect=changed)
             spawn(send_table(seq))
 
@@ -1019,6 +1068,12 @@ COLUMNS = (
 )
 
 
+def mean_frames(runs: list[dict]) -> str:
+    """Older runs have no frame measurements. Keep measured zeros in the mean."""
+    counted = [r["model_frames"] for r in runs if r.get("model_frames") is not None]
+    return "-" if not counted else f"{sum(counted) / len(counted):.1f}"
+
+
 def table(results: dict) -> str:
     """p50 / p95 in ms from the end of speech; '-' where the scenario has no such event."""
     head = (
@@ -1034,9 +1089,7 @@ def table(results: dict) -> str:
             m, p = pct(xs, 0.5), pct(xs, 0.95)
             cells.append("-" if m is None else f"{m:.0f} / {p:.0f}")
         turns = sum(r["planner_turns"] for r in runs) / max(1, len(runs))
-        # Runs recorded before frames were counted show "-", not 0.
-        counted = [r["model_frames"] for r in runs if "model_frames" in r]
-        frames = "-" if not counted else f"{sum(counted) / len(counted):.1f}"
+        frames = mean_frames(runs)
         ok = sum(1 for r in runs if r["ok"])
         rows.append(f"| {name} | " + " | ".join(cells) + f" | {turns:.1f} | {frames} | {ok}/{len(runs)} |")
     return "\n".join(rows)
@@ -1128,20 +1181,64 @@ def launch_table(results: dict) -> str:
 def launch_runs(args) -> dict:
     """--launch: launch to ready, `args.runs` times. Each run starts a fresh
     brain process (`python -m freefall serve`, fake planner and decider,
-    nothing hosted) with HOME inside the scratch folder, so it reads no user
-    config and writes nothing to the real ~/.freefall or the app's brain.json.
-    A simulated client connects as soon as the port answers, opens a session
-    and sends its first frame. Clocks are ms from just before the process
-    was started."""
+    nothing hosted) with HOME inside the scratch folder (or, when that path is
+    too long for its control socket, a short temporary one: launch_home), so
+    it reads no user config and writes nothing to the real ~/.freefall or the
+    app's brain.json. A simulated client connects as soon as the port
+    answers, opens a session and sends its first frame. Clocks are ms from
+    just before the process was started."""
+    scratch = Path(args.scratch).resolve()
+    scratch.mkdir(parents=True, exist_ok=True)  # the brains' working folder
+    home, made = launch_home(scratch, args.port)
+    try:
+        return _launch_runs(args, scratch, home)
+    finally:
+        if made:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+SOCKET_PATH_MAX = 103  # sun_path holds 104 bytes on macOS, the trailing NUL included
+
+
+def socket_fits(home: Path, port: int) -> bool:
+    return len(str(home / ".freefall" / f"control-{port}.sock").encode()) <= SOCKET_PATH_MAX
+
+
+def launch_home(scratch: Path, port: int) -> tuple[Path, bool]:
+    """HOME for the launched brains, and whether it was made for this run.
+    scratch/h when the brain's control socket path under it fits; from a
+    longer checkout path, a fresh private folder under the system temp
+    directory (or /tmp when that one is long too), removed after the runs."""
+    home = scratch / "h"
+    if socket_fits(home, port):
+        home.mkdir(parents=True, exist_ok=True)
+        return home, False
+    for base in (tempfile.gettempdir(), "/tmp"):
+        # mkdtemp adds 8 characters to the prefix.
+        if os.path.isdir(base) and socket_fits(Path(base) / "ffb-xxxxxxxx", port):
+            return Path(tempfile.mkdtemp(prefix="ffb-", dir=base)), True  # 0700, empty
+    raise SystemExit(f"no folder short enough for the brain's control socket (--scratch {scratch}); pass a shorter one")
+
+
+def port_in_use(port: int) -> bool:
+    """Something already answers on this loopback port (another bench run, a
+    brain): a launched brain could not bind it, and the client would time
+    that other server instead."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _launch_runs(args, scratch: Path, home: Path) -> dict:
     import freefall
     from websockets.asyncio.client import connect
     from websockets.exceptions import InvalidHandshake
 
-    scratch = Path(args.scratch).resolve()
-    home = scratch / "h"  # short: the brain's control socket path must fit in 104 bytes
-    if len(str(home / ".freefall" / f"control-{args.port}.sock").encode()) > 103:
-        raise SystemExit(f"--scratch {scratch} is too long for the brain's control socket; pass a shorter one")
-    home.mkdir(parents=True, exist_ok=True)
+    if port_in_use(args.port):
+        raise SystemExit(f"port {args.port} is already in use (another bench run?); pass --port with a free one")
+
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and not k.startswith(ISOLATED_PREFIXES)}
     # Path.home() reads HOME on POSIX and USERPROFILE on Windows.
     env.update(HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(Path(freefall.__file__).resolve().parents[1]))
