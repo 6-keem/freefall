@@ -10,6 +10,7 @@ import pytest
 from freefall import evidence
 from freefall.act.executor import ExecResult
 from freefall.brain.click_verdicts import FALLBACKS, KEYS, ROLES
+from freefall.brain.ui_rules import KINDS
 from freefall.commands import MUTATING
 from freefall.elements import ElementStore
 from freefall.types import Frame
@@ -62,7 +63,7 @@ def allowed(click):
     for key in ("repeat", "same_screen", "same_screen_still", "moving_cells"):
         assert click[key] is None or type(click[key]) is int
     assert click["near_moving"] in (None, True, False)
-    assert click["role"] in ROLES | {"other", "none"}
+    assert click["role"] in ROLES | {"other", "none"} and click["ui"] in {*KINDS, "none"}
     assert click["outcome"] in ("sent", "warned", "stopped") and click["fallback"] in FALLBACKS
 
 
