@@ -216,6 +216,9 @@ class Client:
         )
         size = [img.width, img.height]
         if self.last_table == (rows, cut):
+            # The same table, maybe of new elements: the old id takes the nodes just read, as the macOS client does (#75).
+            async with self.lock:  # one DevTools call at a time
+                await tab.js(f"void (__nodes[{json.dumps(self.table_id)}] = __nodes[{json.dumps(table_id)}])")
             return await self.send("ax.elements", table=self.table_id, frame_seq=self.seq, frame=size, unchanged=True)
         self.last_table, self.table_id = (rows, cut), table_id
         self.table_n += 1
