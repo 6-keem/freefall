@@ -642,7 +642,9 @@ def _history():
 
     from freefall.brain.loop import Brain
 
-    return Brain, SimpleNamespace(confirmed=[], _confirmed_named={})
+    b = SimpleNamespace(confirmed=[], _confirmed_named={}, router=None, _labelled=str)
+    b._planner_name = lambda cmd: Brain._planner_name(b, cmd)
+    return Brain, b
 
 
 def test_history_quotes_an_element_name_as_untrusted_text():
