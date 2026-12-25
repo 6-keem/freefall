@@ -11,6 +11,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
+    s.brainSettings = { ([:], nil) }  // never the real config file or environment
     s.keyIsSaved = { _ in false }
     s.checkCodexSignIn = { done in done() }  // no `codex` process in tests
     s.listOllamaModels = { done in done([]) }  // no network in tests

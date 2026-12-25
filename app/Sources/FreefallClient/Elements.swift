@@ -80,9 +80,19 @@ public enum ElementReader {
         var (entries, wasCut): ([ElementEntry<ElementTarget>], Bool) = AXNode.$reads.withValue(reads) {
             let (_, found, cut) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000,
                                                    neverTouchBundleIDs: neverTouchBundleIDs)
-            return (found.compactMap { node, info in
+            var lastRow: (node: AXNode, text: String)?  // a row's controls are listed one after another
+            return (found.compactMap { node, info, dialog, row in
                 guard let snap = snapshot(node) else { return nil }
-                return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: .ax(node))
+                var entry = ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: ElementTarget.ax(node))
+                guard entry.actionable, dialog != nil || row != nil else { return entry }
+                if let row, lastRow.map({ CFEqual($0.node.element, row.element) }) != true {
+                    lastRow = (row, ElementContext.rowText(of: row))
+                }
+                let around = ElementSurroundings(dialog: dialog.map { ($0, info.dialog ?? "") }, row: row == nil ? nil : lastRow,
+                                                 readAt: ProcessInfo.processInfo.systemUptime)
+                entry.row = around.row?.text
+                entry.recheck = { around.changed(answers: $0, now: ProcessInfo.processInfo.systemUptime) }
+                return entry
             }, cut)
         }
         wasCut = wasCut || reads.incomplete

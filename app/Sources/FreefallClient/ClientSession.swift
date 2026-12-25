@@ -199,6 +199,7 @@ public final class ClientSession {
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
     var readingFocus = false
+    var settledFocus = SettledFocus()
     var stateTimer: Timer?
     /// The brain answered session.created and, for the brain the app
     /// started, proved it holds the owner token. Until then nothing leaves
@@ -991,7 +992,9 @@ public final class ClientSession {
 
     // MARK: element tables (ax.elements)
 
-    var tables = ElementTableStore<ElementTarget>()
+    /// A dialog that counts down sends a new table each second: enough of them
+    /// that one a slow model answers is still here.
+    var tables = ElementTableStore<ElementTarget>(capacity: 64)
     var latestJPEG: Data?  // the frame `latest` maps, for text recognition on `ax.read`
     var lastTable: (id: String, entries: [ElementEntry<ElementTarget>], size: [Int], truncated: Bool)?
     var readingElements = false
@@ -1142,9 +1145,11 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
+        let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
         if AXPermission.trusted, !readingFocus {
             readingFocus = true
-            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+            let began = clock.now()
+            let identity = settledFocus.due(at: began) ? app.flatMap { ProcessIdentity.of($0.processIdentifier) } : nil
             let blocked = NeverTouchApps.blocksApp(bundleID: app?.bundleIdentifier, ids: config.neverTouchBundleIDs)
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1154,6 +1159,7 @@ public final class ClientSession {
                     self?.lastPageHost = host
                     self?.lastFocus = f
                     self?.lastFocusAfter = after
+                    self?.settledFocus.read(began: began, app: f == nil ? nil : identity)
                     self?.readingFocus = false
                 }
             }
@@ -1175,7 +1181,8 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        let settled = settledFocus.take(app: app.flatMap { ProcessIdentity.of($0.processIdentifier) })
+        guard settled || coarse != lastState else { return }
         lastState = coarse
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
@@ -1615,7 +1622,11 @@ public final class ClientSession {
             switch entry.ref {
             case .ax(let node):
                 out = backend.executeElement(command, node: node, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true, recheck: { answers in
+                    let why = entry.recheck?(answers)
+                    // Reading them takes time: a Stop meanwhile counts.
+                    return self.generation == ticket ? why : "stopped"
+                })
             case .text(let target):
                 out = backend.executeTextElement(command, target: target, expected: entry.snapshot, mapping: mapping)
             }
@@ -1647,6 +1658,7 @@ public final class ClientSession {
         inFlight = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
+        settledFocus.ran(at: clock.now())
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Freefall the pill can land in a frame, so
@@ -1729,4 +1741,38 @@ public final class ClientSession {
     }
 
     nonisolated(unsafe) static weak var current: ClientSession?
+}
+
+/// One more focus report after each command, even when nothing changed. The
+/// brain ignores a report that arrives within FOCUS_REPORT_LAG_S of a line
+/// that moved focus (server/dispatch.py), and an unchanged state was never
+/// sent again: with the focus in place, every Return then asked "the focused
+/// element is unknown". Only a read that began after that time counts, and
+/// only while its app is still the one read.
+struct SettledFocus {
+    static let lag = 1.2  // FOCUS_REPORT_LAG_S in server/dispatch.py
+    private var from: Double?
+    private var app: ProcessIdentity?
+
+    /// A command finished: reads that began before now, or soon after, do not count.
+    mutating func ran(at now: Double) {
+        from = now + Self.lag
+        app = nil
+    }
+
+    func due(at now: Double) -> Bool { from.map { now >= $0 } ?? false }
+
+    /// A focus read ended. `app`: whose focus it is, nil when it found none.
+    mutating func read(began: Double, app: ProcessIdentity?) {
+        self.app = due(at: began) ? app : nil
+    }
+
+    /// Whether to send the state now even if it did not change; once per command.
+    mutating func take(app current: @autoclosure () -> ProcessIdentity?) -> Bool {
+        guard let app else { return false }
+        self.app = nil
+        guard app == current() else { return false }
+        from = nil
+        return true
+    }
 }

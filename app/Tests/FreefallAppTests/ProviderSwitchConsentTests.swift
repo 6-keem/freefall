@@ -126,7 +126,7 @@ struct ProviderSwitchConsentTests {
     /// switch (the Local brain) answers after the user picked Anthropic. That
     /// late answer must open no session, the Anthropic brain must not start
     /// before the answer, and a request typed meanwhile waits for it.
-    @Test func aLateAnswerFromTheOldStartOpensNothingBeforeTheConsent() {
+    @Test func aLateAnswerFromTheOldStartOpensNothingBeforeTheConsent() throws {
         let (s, calls) = localUser()
         calls.running = false
         s.ensureBrain = { [unowned s] _, done in calls.specs.append(s.brainProviderSpec); calls.pending.append((s.brainProviderSpec, done)) }
@@ -136,11 +136,28 @@ struct ProviderSwitchConsentTests {
         pick("Anthropic", s)
         #expect(calls.disclosures == 1)
         s.pendingText.append(.init(text: "open the downloads folder", replay: false))
-        calls.pending[0].done(.started)  // the old start answers late
+        try #require(calls.pending.first).done(.started)  // the old start answers late
         #expect(s.session == nil && s.status == .off, "no session from the stale start")
         #expect(s.needsDisclosure)
         #expect(calls.specs.count == 1, "no brain for Anthropic before the user accepts it")
         #expect(s.pendingText.count == 1, "the request waits for the answer")
+    }
+
+    /// The Local model on another computer, set in the brain's config file or
+    /// environment, is a company the user has not accepted: the app names the
+    /// server and starts nothing before the answer.
+    @Test func anOllamaServerOnAnotherComputerIsAskedForFirst() {
+        for settings in [([:], "base_urls.ollama = \"http://192.0.2.10:11434/v1\""),
+                         (["FREEFALL_OLLAMA_BASE_URL": "http://192.0.2.10:11434/v1"], nil)] as [([String: String], String?)] {
+            let (s, calls) = localUser()
+            calls.running = false
+            s.brainSettings = { settings }
+            #expect(!s.disclosureAccepted)
+            s.connect()
+            #expect(calls.disclosures == 1 && s.needsDisclosure)
+            #expect(s.disclosureText.contains("192.0.2.10"))
+            #expect(calls.specs.isEmpty && s.session == nil)
+        }
     }
 
     /// Not accepting and going back to the old model starts it again, without

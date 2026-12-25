@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;margin:32px;max-width:760px}button,input,select,.box{font:inherit;padding:6px 12px;margin:4px 0}
+label{display:block;margin-top:14px}.err{color:#b00020}.box{border:1px solid #888;border-radius:6px;display:inline-block;min-width:220px;cursor:pointer}
+ul[role=listbox]{list-style:none;margin:0;padding:0;border:1px solid #888;width:260px;max-height:170px;overflow:auto;background:#fff;position:absolute;z-index:5}
+li{padding:6px 12px;cursor:pointer}td button{width:46px;height:36px;margin:1px}</style>
+<title>Report</title><h1>Report 12</h1><p>Sample figures for a test page.</p>
+<button id="dead">Download</button>
+<p style="margin-top:260px">Other formats</p><button id="csv">Download as CSV</button> <span id="msg"></span>
+<script>
+let dead=0,got=false;document.getElementById("dead").onclick=()=>{dead++};
+document.getElementById("csv").onclick=()=>{got=true;document.getElementById("msg").textContent="Downloaded"};
+window.state=()=>({got,dead});
+</script>
