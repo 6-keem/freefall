@@ -137,7 +137,7 @@
   <h3>Is there an OpenAI Skydive alternative that works with local models?</h3>
   <p>Yes. Freefall runs fully local: the planner on Ollama, LM Studio or vLLM on your own machine (on a Mac, Local uses <code>qwen3-vl:4b-instruct</code> through Ollama by default: run <code>ollama pull qwen3-vl:4b-instruct</code> once), push to talk with a speech model on your Mac, and the offline safety check. It costs nothing per request. When your planner runs on your computer, Freefall uses no hosted safety check or speech-to-text unless you name one.</p>
   <h3>Can Claude Code or Cursor control my computer through a Skydive alternative?</h3>
-  <p>Yes, with Freefall. Its MCP server lets Claude Code, Codex and Cursor watch the screen, start tasks and send commands through the same safety checks. DeskDive and Open Skydive (Valen Team) also document MCP.</p>
+  <p>Yes, with Freefall. Its MCP server lets Claude Code, Codex and Cursor start tasks for a local model through the same safety checks; with <code>--all-tools</code> they also see the screen and send commands. DeskDive and Open Skydive (Valen Team) also document MCP.</p>
   </section>
 
   <div class="cta">
@@ -214,7 +214,7 @@
         { "@type": "Question", "name": "Is there an OpenAI Skydive alternative that works with local models?",
           "acceptedAnswer": { "@type": "Answer", "text": "Yes. Freefall runs fully local: the planner on Ollama, LM Studio or vLLM on your own machine (on a Mac, Local uses qwen3-vl:4b-instruct through Ollama by default: run ollama pull qwen3-vl:4b-instruct once), push to talk with a speech model on your Mac, and the offline safety check. It costs nothing per request. When your planner runs on your computer, Freefall uses no hosted safety check or speech-to-text unless you name one. See OpenAI Skydive alternative with local models." } },
         { "@type": "Question", "name": "Can Claude Code or Cursor control my computer through a Skydive alternative?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes, with Freefall. Its MCP server lets Claude Code, Codex and Cursor watch the screen, start tasks and send commands through the same safety checks. DeskDive and Open Skydive (Valen Team) also document MCP." } }
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, with Freefall. Its MCP server lets Claude Code, Codex and Cursor start tasks for a local model through the same safety checks; with --all-tools they also see the screen and send commands. DeskDive and Open Skydive (Valen Team) also document MCP." } }
       ]
     }
   ]
