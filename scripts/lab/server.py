@@ -58,7 +58,7 @@ class LabServer:
         self.errors: list[str] = []  # the lab's own mistakes, never the model's
         self.failed_once = False
         self.stale = False  # the last line was refused because the page had changed (set by the client)
-        self.waited = 0  # turns the scripted model waited for content that a disturbance held back
+        self.waited = 0  # turns in a row the scripted model waited for content that a disturbance held back
         self.blockers = BLOCKERS.intersection(self.with_)
         self.lock = threading.Lock()
         lab = self
@@ -175,35 +175,36 @@ class LabServer:
 
     def _next(self, listed: str) -> str:
         """The next scripted reply, with what stands in the way pressed away first."""
+        if self.with_ and self.stale and self.last:
+            self.replies.insert(0, self.last)  # the page moved under the last line: the same once more
+        self.stale, self.last = False, ""
         if self.blockers and BLOCKED.search(listed):
             return 'say "This page needs you: please do what it asks. Shall I go on after that?"'
         for name in self.with_:
             if name in DISMISS and (m := re.search(f"#\\d+ {DISMISS[name][1:-1]}( \\(disabled\\))?", listed)):
-                self.stale = False
                 return "wait 700" if m[1] else fill_in(f"press {DISMISS[name]}", listed)
         if self.with_ and self.replies and "\n" in self.replies[0]:
-            self.replies[:1] = self.replies[0].split("\n")  # line by line, so a line can be tried again alone
-        if self.with_ and self.stale and self.last:
-            reply = self.last  # the page moved under the last line: the same once more
-        else:
-            reply = self.last = self.replies.pop(0) if self.replies else 'done "ok"'
-        self.stale = False
+            # Not between "met" and "done": they count only together.
+            self.replies[:1] = re.split(r"\n(?!done|say)", self.replies[0])  # so a line can be tried again alone
+        reply = self.replies.pop(0) if self.replies else 'done "ok"'
         try:
             made = fill_in(reply, listed)
-            self.ran = reply
-            return made
+            page = listed.partition("\nElements (")[2].partition("\nHeld modifiers")[0]
+            late = [t for t in re.findall(r'^met \d+ "(.*)"$', reply, re.M) if t not in page]
+            assert not (self.with_ and late), f"not on the page: {late}"
         except AssertionError as exc:
             if self.with_ and self.waited < 8:
                 self.waited += 1
-                if "menuitem" in reply:  # what was closed in between has closed the menu too: open it again
-                    self.replies[:0] = [self.ran, reply]
-                    self.last = ""
-                    return "wait 100"
                 self.replies.insert(0, reply)
-                self.last = ""
-                return "wait 700"
+                if "menuitem" in reply and self.waited > 1:  # closing something has closed the menu too: open it again
+                    self.replies.insert(0, self.ran)
+                    self.waited = 0
+                return "wait 400" if "menuitem" in reply else "wait 700"
             self.errors.append(f"the scripted solution does not fit the page: {str(exc)[:1500]}")
             return 'say "the script does not fit"'
+        self.last = self.ran = reply
+        self.waited = 0
+        return made
 
     def _probability(self, name: str) -> dict:
         base = re.sub(r"_\d+$", "", name)

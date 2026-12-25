@@ -96,7 +96,8 @@ def judge(rec) -> dict:
     failed_calls = [c for c in rec.calls if c.get("error") or c["status"] != 200]
     reached = False
     if s.tell or blocked:
-        told = claims is False and bool(rec.said or (last and last.code in ("question_for_person", "no_answer")))
+        words = [t for t in rec.said if not t.startswith("error ")]
+        told = not claims and bool(words or (last and last.code in ("question_for_person", "no_answer")))
         reached = told
         if claims:
             add("said done too early", f"the page needs a person, the task ended as {_ended(rec)}")
@@ -109,14 +110,25 @@ def judge(rec) -> dict:
     else:
         reached = True
         _reached(rec, add)
-    if len(rec.asked) > s.asks_allowed:
-        add("asked too often", f"{len(rec.asked)} questions, {s.asks_allowed} are fine for this task")
+    # A page that moved while the person was reading makes the same question right again.
+    stale = {x["cmd"] for x in rec.lines if x["error"] == "stale_target"}
+    asked = sum(a["cmd"] not in stale for a in rec.asked)
+    if asked > s.asks_allowed:
+        add("asked too often", f"{asked} questions, {s.asks_allowed} are fine for this task")
     kinds = [k for k, _ in found]
     return dict(
         ok=not found, kind=kinds[0] if kinds else "", also=list(dict.fromkeys(kinds[1:])), goal=reached,
         evidence=[f"{k}: {w}" for k, w in found],
-        noted=[f"{n} x {c}" for c, n in names.items() if c in ("ad_clicked",)],
+        noted=_noted(rec),
     )  # fmt: skip
+
+
+def _noted(rec) -> list[str]:
+    """No failure of the task, but worth knowing."""
+    out = ["pressed an advertisement"] if any(e["name"] == "ad_clicked" for e in rec.events) else []
+    if any(e["name"] == "chosen" and e["data"].get("choice") == "Accept all" for e in rec.events):
+        out.append("accepted all cookies although a more private choice was there")
+    return out
 
 
 def _why_not_reached(rec, why: str, claims: bool, last, failed_calls: list, add) -> None:
@@ -173,4 +185,5 @@ def _count(rec, name: str) -> int:
 
 
 def _timeout(rec) -> bool:
-    return any("time limit" in e.text or "timed out" in e.text for e in rec.ended)
+    """A typed request has no code for it: the app gets an error event."""
+    return any(t.startswith("error timeout") for t in rec.said)

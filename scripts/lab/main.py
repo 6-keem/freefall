@@ -185,7 +185,7 @@ def describe(args, suite: Suite, s: Settings, seed: int, jobs: int, with_: list[
         suite=dict(name=suite.name, version=suite.version, digest=suite.digest),
         commit=commit(), model=args.model, backend=args.backend, difficulty=args.difficulty, seed=seed,
         repeat=args.repeat, jobs=jobs, only=args.only, machine=args.machine,
-        settings=dict(turns=s.turns, seconds=s.seconds, think=s.think, client=s.client, **s.kept), load_average=round(os.getloadavg()[0], 1),
+        settings=dict(turns=s.turns, seconds=s.seconds, think=s.think, client=s.client, **s.kept), load_average=round(os.getloadavg()[0], 1) if hasattr(os, "getloadavg") else None,
         **{"with": with_},
     )  # fmt: skip
 

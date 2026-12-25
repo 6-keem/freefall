@@ -161,7 +161,7 @@ PAGE_JS = r"""
     if (menu) return close();
     const r = s.getBoundingClientRect();
     menu = document.createElement("div");
-    menu.style = `position:absolute;left:${r.left + scrollX}px;top:${r.bottom + scrollY}px;background:#fff;border:1px solid #666;z-index:99`;
+    menu.style = `position:absolute;left:${r.left + scrollX}px;top:${r.bottom + scrollY}px;background:#fff;border:1px solid #666;z-index:99;max-height:100vh;overflow:auto`;
     for (const o of s.options) {
       const d = document.createElement("div");
       d.dataset.menuitem = "1"; d.textContent = o.text; d.style = "padding:5px 24px;cursor:pointer";
@@ -169,6 +169,9 @@ PAGE_JS = r"""
       menu.append(d);
     }
     document.body.append(menu);
+    // macOS moves a menu up until it fits on the screen.
+    const over = menu.getBoundingClientRect().bottom - innerHeight;
+    if (over > 0) menu.style.top = Math.max(scrollY, r.bottom + scrollY - over) + "px";
   }, true);
   // A file field opens a panel of the system, which no headless browser draws: a list of made-up files instead.
   document.addEventListener("click", e => {

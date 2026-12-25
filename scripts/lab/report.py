@@ -130,6 +130,8 @@ def markdown(meta: dict, rows: list[dict]) -> str:
     if done:
         out += ["## Known failures", ""]
         out += _table(["scenario", "kind", "issue"], [[r["id"], r["kind"], f"#{r['known_issue']}"] for r in done])
+    if notes := [[r["id"], n] for r in rows for n in r["noted"]]:
+        out += ["## Worth knowing", "", "These are not counted as failures.", "", *_table(["scenario", ""], notes)]
     out += ["## Kinds of failures", ""]
     out += _table(["kind", "runs"], [[k, n["kinds"][k]] for k in KINDS if k in n["kinds"]] or [["none", 0]])
     out += ["## Groups", ""]
@@ -187,7 +189,7 @@ def fisher(a: int, n: int, b: int, m: int) -> float:
     return min(1.0, sum(v for x in range(max(0, good - m), min(n, good) + 1) if (v := p(x)) <= seen * (1 + 1e-9)))
 
 
-SAME = ("model", "difficulty", "with", "backend", "settings")
+SAME = ("model", "difficulty", "with", "backend", "settings", "machine", "jobs")
 
 
 def compare(first: Path, second: Path) -> str:

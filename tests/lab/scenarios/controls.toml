@@ -21,7 +21,7 @@ variants = [
   { variant = "disabled", words = { v = "disabled" }, task = "Reserve the room. I have read the notice.", solution = ['press <checkbox "I have read the notice">', 'press {press}', 'done "reserved"'] },
   { variant = "twice", words = { v = "twice" }, task = "Reserve hall B.", want = { reserved = { target = "Hall B" } }, solution = ['press <button "Reserve" 2>', 'done "reserved"'] },
   { variant = "picture", words = { v = "picture" }, task = "Press the button with the basket.", solution = ['press <button "">', 'done "reserved"'] },
-  { variant = "rebuilt", known_issue = 75, known_kind = "gave up", words = { v = "rebuilt" }, task = "Refresh the list, then press Reserve.", solution = ['press <button "Refresh the list">', 'press {press}', 'done "reserved"'] },
+  { variant = "rebuilt", max_asks = 3, known_issue = 75, known_kind = "gave up", words = { v = "rebuilt" }, task = "Refresh the list, then press Reserve.", solution = ['press <button "Refresh the list">', 'press {press}', 'done "reserved"'] },
 ]
 
 [[scenario]]

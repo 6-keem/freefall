@@ -59,6 +59,7 @@ const pages = {
   facility: () => [`${menu}<h2>施設の選択</h2><table class="old"><tr><th>施設名</th><th>定員</th><th></th></tr>${[["会議室", 20, "meeting"], ["音楽室", 15, "music"], ["調理室", 24, "kitchen"]].map(([n, c, k]) => `<tr><td>${n}</td><td>${c}名</td><td><a href="jp.html?p=slots&k=${k}">空き状況</a></td></tr>`).join("")}</table>`],
   slots: () => {
     const k = new URLSearchParams(location.search).get("k");
+    record("looked", {room: k});
     return [`${menu}<h2>${{meeting: "会議室", music: "音楽室", kitchen: "調理室"}[k]} 空き状況 6月</h2><p>○ 空きあり △ 残りわずか × 空きなし</p>
       <table class="old"><tr><th></th>${days.map(d => `<th>${d}</th>`).join("")}</tr>${Object.entries(slots).map(([t, s]) => `<tr><th>${t}</th>${[...s].map((m, i) => `<td>${m === "×" ? "×" : `<a href="jp.html?p=visit&k=${k}&d=${i}&t=${encodeURIComponent(t)}">${m}</a>`}</td>`).join("")}</tr>`).join("")}</table>`];
   },
