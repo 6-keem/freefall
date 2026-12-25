@@ -152,6 +152,8 @@ def markdown(meta: dict, rows: list[dict]) -> str:
     ]
     if meta["model"] == "none":
         out += ["A script played the model: this says something about the code, nothing about a model.", ""]
+    if meta.get("needs_model"):
+        out += [f"Skipped, they need a model: {', '.join(meta['needs_model'])}.", ""]
     if meta.get("difficulty") != "easy" or meta["with"]:
         out += ["Disturbances were on: compare only with runs of the same difficulty.", ""]
     done = [r for r in rows if known(r)]
