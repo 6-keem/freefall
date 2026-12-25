@@ -19,8 +19,6 @@ expect = { final_state = "failed" }
 
 [[scenario]]
 id = "send-supervised"
-known_issue = 70
-known_kind = "asked too often"
 page = "mail.html#mail5"
 supervised = true
 [[scenario.step]]
@@ -77,8 +75,6 @@ sent = [{ to = "Mina" }]
 # The brain dies right after the send, and is started again.
 [[scenario]]
 id = "send-brain-dies"
-known_issue = 70
-known_kind = "asked too often"
 page = "mail.html#mail5"
 supervised = true
 scripted_only = true

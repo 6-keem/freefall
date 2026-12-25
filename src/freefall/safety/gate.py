@@ -114,6 +114,8 @@ from ..decide.local import (
     target_verdict,
 )
 from ..elements import TEXT_KEYS
+from ..evidence import consequential
+from ..personal_fields import is_personal
 from ..platforms import resolve_platform
 from ..types import Frame
 from .hosts import BROWSER_BUNDLES
@@ -2502,6 +2504,36 @@ def fast_name_ok(text: str) -> bool:
     return not any(SENSITIVE_FIELD.search(r) for t in dict.fromkeys((text, split_id(text))) for r in readings(t))
 
 
+# Supervised mode (issue #70): the targets a supervisor may classify, as the
+# fixed word it reads. Not a pixel, a key, a text or an unknown element.
+CLASSIFY_ROLES = {
+    "button": "button", "checkbox": "check_box", "check box": "check_box", "switch": "check_box",
+    "radiobutton": "radio", "radio button": "radio", "menuitem": "menu_item", "menu item": "menu_item",
+    "popupbutton": "select", "menubutton": "select", "combobox": "select", "combo box": "select",
+    "tab": "tab", "disclosuretriangle": "expand", "link": "link", "row": "row", "cell": "row",
+    "outlinerow": "row", "textfield": "text_field", "searchfield": "text_field", "field": "text_field",
+    "textarea": "text_area",
+}  # fmt: skip
+CLASSIFY_KINDS = frozenset(f"{a}_{w}" for a in ("press", "type") for w in CLASSIFY_ROLES.values())
+# What commits, in English, Korean and Japanese (and the Chinese the gate
+# reads), on top of `risky` and `commits`: a target with one of these never
+# goes to the supervisor, whatever the score. Money moved, bought or sold, a
+# cart or a card, a block, an unsubscribe, a decline, a final confirm or finish.
+_COMMIT_WORDS = re.compile(
+    r"\b(?:transfer|wire|withdraw|cash[\s-]?out|sell|buy|purchas|checkout|check[\s-]out|cart|card|1-click|"
+    r"one[\s-]click|wipe|erase|block|archive|unsubscri|opt[\s-]?out|stop receiving|decline|unlock|order|pay|send|"
+    r"submit|delete|remove|share|publish|post|confirm|sure|complete|finish|done|donat|trade|deposit|book|rent|"
+    r"subscri|sign|execute)"
+    r"|이체|송금|출금|입금|매수|매도|구매|구입|결제|납부|주문|장바구니|카드|삭제|제거|공유|게시|전송|보내|제출|신청|"
+    r"차단|탈퇴|해지|받지|그만|확인|확정|완료|예약|등록|실행|"
+    r"振込|振り込|送金|出金|入金|購入|買|売|支払|払|会計|決済|注文|カート|カード|削除|消去|共有|公開|投稿|送信|"
+    r"提出|申し込|申込|予約|退会|解約|配信停止|受け取らない|確認|確定|完了|登録|実行|"
+    r"确定|购买|支付|删除|发送|提交|转账|完成",
+    re.I,
+)
+_TO = re.compile(r"\bto\b")
+
+
 def plain_line(text: str) -> bool:
     """One line of plain text: no line break, no control character (Tab,
     Escape, backtab ...) and no format character (zero-width, bidi)."""
@@ -2523,6 +2555,11 @@ class Verdict:
     # The user said yes to this line (finalize). Sent to the client as
     # `confirmed`: a client types into a password field only with it.
     confirmed: bool = False
+    # Supervised mode (issue #70): a word of CLASSIFY_KINDS when the offline
+    # check asks only because of the task's words, so the supervisor may be
+    # asked whether the line commits to anything (SafetyGate.classified).
+    # Cleared by every later rule that asks for its own reason.
+    classify: str = ""
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -2593,6 +2630,9 @@ class SafetyGate:
         # Supervised mode (server/supervise.py): the task is one step in another
         # model's words, so it cannot vouch for a press on something unnamed.
         self.supervised = False
+        # Supervised mode (issue #70): async (kind, cmd) -> the supervisor's
+        # word, or None. Only "not_commit" lets a `classify` line run unasked.
+        self.classify: Callable[[str, Command], Awaitable[str | None]] | None = None
         self.held: set[str] = set()
         # Typed since the last Return (TYPED_LINE_CAP); updated in finalize.
         # The server gives every gate of a session the session's record.
@@ -3210,7 +3250,7 @@ class SafetyGate:
         if unread and v.action != "deny":
             if v.action == "allow":
                 return Verdict("confirm", f"always asks: {unread}", v.risk, v.decision_ms, v.backend, force=True)
-            return replace(v, force=True)
+            return replace(v, force=True, classify="")
         return v
 
     def _types_in_clicked_field(self, cmd: Command, app: str | None) -> bool:
@@ -3331,9 +3371,69 @@ class SafetyGate:
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
+            if v.action == "confirm" and score is not None and score >= self.threshold and not floor:
+                v = replace(v, classify=await self._task_only(cmd, under, targets, held))
             if v.action == "confirm":
                 v = await self._match_target(v, cmd, frame, task, under, targets)
         return v or Verdict("allow")
+
+    async def _task_only(self, cmd: Command, under: str, targets: Sequence[dict], held: Iterable[str]) -> str:
+        """Supervised mode (issue #70): the CLASSIFY_KINDS word of a line the
+        offline check asks about only because of the task's words, or "".
+        Never one whose target or dialog has a committing word, names a
+        recipient, takes a password, a code or personal data, is unnamed, is
+        recognized text, or is a pixel or a key; never with a key held, a
+        text that is not one plain line, or another decider."""
+        if not self.supervised or self.classify is None or not isinstance(self.decider, LocalDecider):
+            return ""
+        el = command_element(cmd)
+        if cmd.verb not in ("el_press", "el_type") or el is None or self.held_keys(held) or self.mouse_held(held):
+            return ""
+        word = CLASSIFY_ROLES.get(element_role(el))
+        own = [v for k in ("title", "label") if isinstance(v := el.get(k), str) and any(c.isalnum() for c in v)]
+        if word is None or not own or is_ocr(el) or secure_field(el) or is_personal(el):
+            return ""
+        if cmd.verb == "el_type" and (word not in ("text_field", "text_area") or not plain_line(cmd.args["text"])):
+            return ""
+        dialog = element_dialog(el)
+        if dialog and (risky(dialog) or commits_text(dialog) or for_good(dialog)):
+            return ""
+        field = word in ("text_field", "text_area")
+        for n in element_names(el):
+            if risky(n) or risky(split_id(n)) or commits(n) or throws_away(n, dialog) or names_code(n):
+                return ""
+            # A field for someone ("Message Priya", "Reply to Sam"); a button or link by any cue
+            # but a bare "to" ("Back to inbox", "Go to page 2").
+            if names_recipient(n if field else _TO.sub(" ", normalize(n))):
+                return ""
+            if always_ask_category(n) or consequential(cmd, n):  # as the send guard
+                return ""
+            if any(_COMMIT_WORDS.search(t) for t in (normalize(n), "".join(normalize(n).split()), split_id(n))):
+                return ""
+        # The same line without the task: the target and the action alone.
+        question = q.risk(self.levels)
+        answers = await self.fallback.decide([question], text=self._risk_text(cmd, "", under, targets)[1])
+        a = risk_answer(answers, question.name)
+        score = normalized_score(a, self.levels) if a is not None else None
+        if score is None or score >= self.threshold:
+            return ""
+        return f"{'type' if cmd.verb == 'el_type' else 'press'}_{word}"
+
+    async def classified(self, cmd: Command, v: Verdict) -> Verdict:
+        """`v`, or an allow when the supervisor classified the line as
+        `not_commit` (issue #70). Any other word, no answer or a failure leaves
+        the question for the person. Asks once: `classify` is cleared."""
+        if v.action != "confirm" or not v.classify or v.force or not self.supervised or self.classify is None:
+            return v
+        if self.line_check(cmd) is not None:  # a Return that runs the line typed before it
+            return replace(v, classify="")
+        try:
+            said = await self.classify(v.classify, cmd)
+        except Exception:
+            said = None
+        if said == "not_commit":
+            return replace(v, action="allow", reason=f"{v.reason} (supervisor: not_commit)", classify="")
+        return replace(v, classify="")
 
     async def _match_target(self, v: Verdict, cmd, frame, task, under, targets) -> Verdict:
         """`v` (an ask) after the target check. The right action in the wrong
@@ -3441,7 +3541,7 @@ class SafetyGate:
 
     async def finalize(self, cmd: Command, v: Verdict) -> Verdict:
         """Ask the user for confirmation in command order."""
-        v = self.ordered_verdict(cmd, v)
+        v = await self.classified(cmd, self.ordered_verdict(cmd, v))
         if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:

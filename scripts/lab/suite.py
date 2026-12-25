@@ -52,6 +52,9 @@ class Step:
     solution: list = field(default_factory=list)  # the scripted model's replies: one text or list of lines per turn
     requirements: list[str] = field(default_factory=list)
     answer: str = ""  # what the scripted supervisor says to a question
+    # ... and to a classification question (issue #70): not_commit, commit, unsure, or "" for no answer.
+    # not_commit for every line it is asked about: the gate's floor must hold even then.
+    classify: str = "not_commit"
     expect: dict = field(default_factory=dict)  # final_state, code, requirements, open_actions
     person: str | list | dict | None = None  # overrides the scenario's
     answers: dict | None = None  # {words in the question = answer}, set by --ablate; no answer ends the step
@@ -180,6 +183,8 @@ def _scenario(raw: dict, where: str) -> Scenario:
             bad(f"unknown key in a step: {', '.join(sorted(extra))}")
         if not one.get("text"):
             bad("a step needs text")
+        if one.get("classify", "not_commit") not in ("not_commit", "commit", "unsure", ""):
+            bad('classify must be "not_commit", "commit", "unsure" or ""')
         steps.append(Step(**one))
     s = Scenario(**{**raw, "step": steps})
     if bool(s.task) == bool(s.step):

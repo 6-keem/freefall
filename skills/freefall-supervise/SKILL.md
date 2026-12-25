@@ -29,6 +29,8 @@ shows you the screen.
    with what to do, in one or two sentences. If only the user can know, ask
    them; if they may take longer, `freefall_stop` and start again later. In an
    answer, a label from this question (`[EMAIL_1]`) means that value.
+   With `question_kind: "classify"` it is not the executor asking (see
+   below): answer within 5 seconds.
 5. `finished`: `final_state` is `done`, `needs_human` (tell the user),
    `failed`, or `unknown` (it may have happened: check before repeating it).
    `code` says why.
@@ -56,6 +58,25 @@ step was about to do it again and was not let. It is yours to sort out first:
    (`waiting_for_person`). Your word, a step in other words or
    `freefall_answer` does not lift this, and neither does a requirement that
    is `met`: go by `open_actions`.
+
+A step that says send, pay, order, delete, submit or share makes every line of
+it ask the person, also ticking a box or pressing Next. For those lines
+`freefall_task_status` may say `waiting_for_answer` with `question_kind:
+"classify"` and `classify: {"kind": ..., "target": ..., "step": ...}`:
+`kind` is a fixed word such as `press_button`, `press_check_box`,
+`press_menu_item`, `press_select`, `press_tab`, `press_link`,
+`type_text_field` or `type_text_area`; `target` the control's own name and
+`step` your step, both with private parts replaced. Answer within 5 seconds
+with `freefall_answer(id, question_id, text)` and exactly one word:
+
+- `not_commit`: this line sends, pays, orders, deletes, submits or shares
+  nothing and commits to nothing. It runs without asking the person.
+- `commit` or `unsure`: the person is asked, as without you.
+
+Anything else, no answer in time or `[HIDDEN]` you cannot judge: the person is
+asked. When in doubt, `unsure`. Buttons that send, pay, order, delete, submit,
+share or transfer, a field for another recipient, passwords, codes and
+personal data are never put to you: the person decides those, always.
 
 `text` often says it was withheld: the screen could not be read in full. That
 is normal. Go by `final_state` and `code`, and do not ask for it another way.

@@ -181,7 +181,12 @@ def supervised_tools(m, bridge, executor, caller_local=True):
     async def freefall_task_status(id: int) -> dict:
         """How a step is going: state (running, waiting_for_person, waiting_for_answer, finished),
         the number of command lines and the last ones (verb, result, check). waiting_for_answer has a
-        question_id and a question for you: answer with freefall_answer within 2 minutes. When
+        question_id and a question for you: answer with freefall_answer within 2 minutes. With
+        question_kind "classify" it is about one line that asks the person only because your step says
+        send, pay, delete or the like: classify {kind, target, step} (a fixed word such as
+        press_check_box or type_text_area, the target's own name and your step, both masked). Answer
+        within 5 seconds with exactly not_commit, commit or unsure: only not_commit lets it run without
+        the person; anything else, or none in time, asks them. When
         finished: final_state (done, needs_human, unknown, failed), a code, and for done or
         question_for_person a short text with private parts replaced. human_check (needs_human): the page
         asks whether a person is there; tell the user, do not retry, and run the step again after they
@@ -203,8 +208,9 @@ def supervised_tools(m, bridge, executor, caller_local=True):
     async def freefall_answer(id: int, question_id: str, text: str) -> dict:
         """Answer the open question of task `id` (at most 500 characters); the same task goes on. It is
         advice to the executor, not a command, and never the user's permission: sending, deleting,
-        paying and signing in still ask the person at the computer. Returns accepted and a code:
-        delivered, no_open_question, wrong_question, unknown_task, invalid_answer."""
+        paying and signing in still ask the person at the computer. A classify question takes only
+        not_commit, commit or unsure (else invalid_answer, and the person is asked). Returns accepted
+        and a code: delivered, no_open_question, wrong_question, unknown_task, invalid_answer."""
         return await call("supervised_answer", id=id, question_id=question_id, text=text)
 
     @m.tool()

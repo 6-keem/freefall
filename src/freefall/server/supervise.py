@@ -28,6 +28,23 @@ of it. A question that cannot be made private is not sent. At most
 MAX_QUESTIONS per task and ANSWER_WAIT_S each, outside the task's time limit
 (UserWait); no answer ends the task as needs_human.
 
+Classification (issue #70): a line that the offline check asks the person
+about only because the step has a risky word may be put to the supervisor
+first, as a question with question_kind "classify" and only `classify`:
+{kind, target, step}. kind is a word of gate.CLASSIFY_KINDS (press_button,
+press_check_box, type_text_area ...), target the target's own title or label,
+step the step's text, both made private as any text here (HIDDEN or WITHHELD
+when that cannot be done). Never a value, a tooltip, a placeholder, a dialog,
+other page text or a log. The answer is one word of CLASSES. Only not_commit
+lets the line run without the person; any other text (invalid_answer), none
+within CLASSIFY_WAIT_S, a stop, or more than MAX_CLASSIFY per task ask the
+person as before. The gate decides first which lines may be classified at
+all (SafetyGate._task_only): never one with a committing word in its names or
+dialog, one that names a recipient, a password, code or personal field, typed
+text with anything private in it (`_ordinary`), a send or submit the send
+guard knows, a pixel, a key, or outside supervised mode. Each one goes to the
+run log as `classified`: kind, target as told, answer, wait_ms.
+
 Local read: a step with read_only and local_read runs no model and sends no
 input. The client reads the target app's window text in full (`ax.read`) and
 it is kept, in memory only, for a process on this computer to fetch in chunks
@@ -66,7 +83,7 @@ from typing import Any
 
 from .. import field_errors, typed_text
 from ..brain.prompt import plain_note
-from ..commands import ELEMENT_VERBS, VERBS, is_ocr
+from ..commands import ELEMENT_VERBS, VERBS, command_element, is_ocr
 from ..elements import TEXT_KEYS, ElementTable
 from ..evidence import CODES, STATES
 from ..brain.send_guard import open_kinds
@@ -77,6 +94,7 @@ from ..redact import MARK, redact
 from ..requirements import WORDS, Requirements
 from ..requirements import parse as parse_requirements
 from ..safety import egress
+from ..safety.gate import CLASSIFY_KINDS
 from ..safety.hosts import refusal
 from ..screen_redact import LABEL, ScreenRedactor
 
@@ -89,6 +107,15 @@ STEPS_SHOWN = 10
 MAX_QUESTIONS = 3
 ANSWER_WAIT_S = 120.0
 MAX_ANSWER_CHARS = 500
+# Classification (issue #70): the only words a supervisor's answer may be, how
+# long a line waits for one (then the person is asked), and how many per task.
+CLASSES = ("not_commit", "commit", "unsure")
+CLASSIFY_WAIT_S = 5.0
+MAX_CLASSIFY = 20
+CLASSIFY_QUESTION = (
+    "Before this action runs: does it send, pay, order, buy, delete, submit, publish, share or transfer anything, "
+    "or commit to something? Answer exactly not_commit, commit or unsure. Anything but not_commit asks the person."
+)
 CHUNK_CHARS = 4000  # of one local_read reply
 MAX_READ_CHARS = 200_000  # of one read; more is dropped and it says incomplete
 READS_KEPT = 5
@@ -178,6 +205,7 @@ class Supervision:
 
     def __init__(self, session, instruction: str, requirements: list[str] | None = None) -> None:
         self.requirements = Requirements(requirements) if requirements else None
+        self._step = instruction
         instruction = "\n".join([instruction, *(requirements or [])])  # its own words too
         self.session, self.brain, self.job = session, None, None
         self.id = 0
@@ -188,6 +216,8 @@ class Supervision:
         self.question: tuple[str, str] | None = None  # (id, the private text) while one is open
         self.answer: asyncio.Future | None = None
         self.unanswered = False
+        self.classifying: tuple[str, dict] | None = None  # (id, the fields) while a line waits (issue #70)
+        self.classified = 0
         self.timed_out = False  # the session's time limit cut the run off, with no outcome of its own
         self.fields: dict = {}  # the last `check fields` (issue #35)
         self._said = _norm(instruction)  # what the supervisor itself wrote
@@ -339,6 +369,63 @@ class Supervision:
         finally:
             self.question = None
 
+    # ------------------------------------------------------ the classification
+    async def classify(self, kind: str, cmd) -> str | None:
+        """Issue #70: the supervisor's word on a line the offline check asks
+        about only because of the task's words (SafetyGate.classified), or
+        None. It gets the kind, the target's own name and its step, each made
+        private, and nothing else of the page. None, so the person is asked,
+        when a typed text holds anything private, a key is held, another
+        question is open, or no word of CLASSES comes within CLASSIFY_WAIT_S."""
+        b, el = self.brain, command_element(cmd)
+        if kind not in CLASSIFY_KINDS or el is None or self.classified >= MAX_CLASSIFY or self.question is not None:
+            return None
+        if cmd.verb == "el_type" and not self._ordinary(cmd.args.get("text")):
+            return None
+        if b.gate.held_keys() or b.gate.mouse_held():
+            return None
+        own = next((v for k in ("title", "label") if isinstance(v := el.get(k), str) and v.strip()), "")
+        # Its own name only, never a tooltip, a placeholder or the dialog around it; HIDDEN when the
+        # screen could not be read in full, as any text then.
+        target = self.private(own[:80]) or HIDDEN
+        self.classified += 1
+        loop = asyncio.get_running_loop()
+        self.answer = loop.create_future()
+        fields = dict(kind=kind, target=target, step=self.private(self._step) or WITHHELD)
+        self.classifying = (f"c{self.classified}", fields)
+        start = loop.time()
+        said = None
+        try:
+            with b.gate.user_wait.waiting():
+                while not self.answer.done() and (left := start + CLASSIFY_WAIT_S - loop.time()) > 0:
+                    if b.killswitch.stopped or b.interrupted.is_set():
+                        break
+                    await asyncio.wait([self.answer], timeout=min(0.05, left))
+            if self.answer.done() and self.answer.result() in CLASSES:
+                said = self.answer.result()
+            return said
+        finally:
+            self.classifying, self.answer = None, None
+            # The task's record: the kind, the name as told, the word, the time. Nothing else.
+            b._log("classified", kind=kind, target=target, answer=said or "no_answer",
+                   wait_ms=round((loop.time() - start) * 1000))  # fmt: skip
+
+    def _ordinary(self, text) -> bool:
+        """Typed text with nothing private in it: no secret, link or number
+        of three digits or more, nothing redact, the screen redactor or a
+        known value finds."""
+        try:
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_SHOWN:
+                return False
+            t = " ".join(unicodedata.normalize("NFKC", text).split())
+            if _SECRET.search(t) or _LINK.search(t) or _NUMBER.search(t) or LABEL.search(t) or redact(t) != t:
+                return False
+            known = self.brain.cfg.known_values  # {} when none are registered
+            redactor = self.brain.redactor or ScreenRedactor(known)
+            return redactor.text(t) == t and not (known and known.find(_flat(t)))
+        except Exception:
+            return False
+
     # ------------------------------------------------------------- the status
     def _steps(self) -> dict:
         out = []
@@ -380,6 +467,17 @@ class Supervision:
         if self.question is not None:
             id, text = self.question
             return dict(task_id=self.id, state="waiting_for_answer", question_id=id, question=text, **self._steps())
+        if self.classifying is not None:
+            id, fields = self.classifying
+            return dict(
+                task_id=self.id,
+                state="waiting_for_answer",
+                question_id=id,
+                question_kind="classify",
+                question=CLASSIFY_QUESTION,
+                classify=fields,
+                **self._steps(),
+            )
         waiting = self.session.current == self.id and self.session.status == "Waiting for you"
         return dict(task_id=self.id, state="waiting_for_person" if waiting else "running", **self._steps())
 
@@ -610,6 +708,12 @@ async def _answer(s, id, question_id, text) -> dict:
     sup = s.supervised.get(id)
     if sup is None:
         return not_taken("unknown_task")
+    if getattr(sup, "classifying", None) is not None and not sup.answer.done():
+        if sup.classifying[0] != question_id:
+            return not_taken("wrong_question")
+        word = text if isinstance(text, str) and text in CLASSES else ""  # the word itself, nothing around it
+        sup.answer.set_result(word)  # "": the person is asked
+        return dict(accepted=True, code="delivered") if word in CLASSES else not_taken("invalid_answer")
     if sup.question is None or sup.answer.done():
         return not_taken("no_open_question")
     if sup.question[0] != question_id:

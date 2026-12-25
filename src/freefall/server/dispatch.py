@@ -210,7 +210,7 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
-        v = self.ordered_verdict(cmd, v)
+        v = await self.classified(cmd, self.ordered_verdict(cmd, v))  # before the event: it may allow
         s = self.s
         await s.emit(
             "computer.safety.finished",
