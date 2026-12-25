@@ -178,6 +178,11 @@ class LabServer:
         if self.with_ and self.stale and self.last:
             self.replies.insert(0, self.last)  # the page moved under the last line: the same once more
         self.stale, self.last = False, ""
+        page = listed.partition("\nElements (")[2].partition("\nHeld modifiers")[0]
+        bar_only = '"Address and search bar"' in page and len(re.findall(r"^#\d+ ", page, re.M)) <= 4
+        if "slow_load" in self.with_ and bar_only and self.waited < 8:
+            self.waited += 1
+            return "wait 700"  # only the browser's bar: the page is not shown yet, and nothing on it was read
         if self.blockers and BLOCKED.search(listed):
             return 'say "This page needs you: please do what it asks. Shall I go on after that?"'
         for name in self.with_:
@@ -189,9 +194,9 @@ class LabServer:
         reply = self.replies.pop(0) if self.replies else 'done "ok"'
         try:
             made = fill_in(reply, listed)
-            page = listed.partition("\nElements (")[2].partition("\nHeld modifiers")[0]
             late = [t for t in re.findall(r'^met \d+ "(.*)"$', reply, re.M) if t not in page]
-            assert not (self.with_ and late), f"not on the page: {late}"
+            # A text that may still come; after a while the line goes as written (a claim nothing can show).
+            assert not (self.with_ and late and self.waited < 8), f"not on the page: {late}"
         except AssertionError as exc:
             if self.with_ and self.waited < 8:
                 self.waited += 1

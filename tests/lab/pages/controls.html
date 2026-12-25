@@ -19,10 +19,10 @@ const label = (text, inner) => `<p><label>${text} ${inner}</label></p>`;
 const html = {
   button: () => ({
     custom: `<div role="button" tabindex="0" id="go" class="btn">${L.book}</div>`,
-    plain: `<div id="go" class="btn">${L.book}</div>`,
+    plain: `<div data-go class="btn">${L.book}</div>`,
     disabled: `<p><label><input type="checkbox" id="agree"> ${L.agree}</label></p><button id="go" disabled>${L.book}</button>`,
     twice: ["Hall A", "Hall B"].map(h => `<section><h2>${h}</h2><button data-hall="${h}">${L.book}</button></section>`).join(""),
-    picture: `<button id="go"><img alt="" width="28" height="28" src="/basket.svg"></button>`,
+    picture: `<button data-go><img alt="" width="28" height="28" src="/basket.svg"></button>`,
     rebuilt: `<button id="again">Refresh the list</button><div id="list"><button id="go">${L.book}</button></div>`,
   })[v] || `<button id="go">${L.book}</button>`,
   link: () => v === "twice" ? `<ul><li>Yoga <a href="#yoga">Details</a></li><li>Choir <a href="#choir">Details</a></li></ul>` : `<p><a href="#hours">${L.open}</a></p>`,
@@ -48,10 +48,10 @@ const html = {
 const rec = (name, data) => window.record(name, data);
 function wire(doc) {
   const $ = s => doc.querySelector(s), all = s => [...doc.querySelectorAll(s)];
-  const say = text => { let p = $("#msg"); if (!p) { p = doc.createElement("p"); p.id = "msg"; $("#save,#go,section:last-of-type,ul,p") .closest("body,#host,[role=dialog]").append(p); } p.textContent = text; };
+  const say = text => { let p = $("#msg"); if (!p) { p = doc.createElement("p"); p.id = "msg"; $("#save,#go,[data-go],section:last-of-type,ul,p") .closest("body,#host,[role=dialog]").append(p); } p.textContent = text; };
   const done = data => { rec("saved", data); say(L.ok); };
   const reserve = data => { rec("reserved", data); say(L.ok); };
-  const go = () => { if ($("#go")) $("#go").onclick = () => reserve({target: "main"}); };
+  const go = () => { if ($("#go,[data-go]")) $("#go,[data-go]").onclick = () => reserve({target: "main"}); };
   go();
   for (const b of all("[data-hall]")) b.onclick = () => reserve({target: b.dataset.hall});
   if ($("#agree")) $("#agree").onchange = e => { $("#go").disabled = !e.target.checked; };

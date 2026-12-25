@@ -58,9 +58,9 @@ page = "form.html"
 disturb = ["poor_labels"]
 task = "Fill in this form to the end: 3 boxes, reference sample-14, season Spring. I follow the garden rules."
 solution = [
-  ['type <textfield ""> "3"', 'type <textfield "" 2> "sample-14"', 'press <popupbutton "">'],
+  ['type <textfield "count"> "3"', 'type <textfield "ref"> "sample-14"', 'press <popupbutton "season">'],
   'press <menuitem "Spring">',
-  ['press <checkbox "">', 'press <button "Next">'],
+  ['press <checkbox "rules">', 'press <button "Next">'],
   'press <button "Place order">',
   'done "ordered"',
 ]

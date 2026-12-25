@@ -227,18 +227,19 @@ PAGE_JS = r"""
       const box = modal || e.closest("[role=dialog],[role=alertdialog]");
       if (box) { el.layer = "dialog"; el.dialog = [box.getAttribute("aria-label") || "", box.textContent.replace(/\s+/g, " ").trim()].join(" ").trim().slice(0, 200); }
       if (e.title) el.help = e.title.slice(0, 120);
+      if (e.id) el.id = e.id.slice(0, 120);  // AXDOMIdentifier: the client sends it and names by it
       const off = e.disabled || e.getAttribute("aria-disabled") === "true" ? {enabled: false} : {};
       const on = v => String(+(v === "true"));
       if (e.dataset.menuitem) open.push({...el, role: "AXMenuItem", title: e.textContent, layer: "menu"});
-      else if (tag === "SELECT") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.selectedOptions[0].text});
+      else if (tag === "SELECT") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.selectedOptions[0].text.slice(0, 120)});
       else if (tag === "INPUT" && e.type === "checkbox") act.push({...el, ...off, role: "AXCheckBox", label: name(e), value: String(+e.checked)});
       else if (tag === "INPUT" && e.type === "radio") act.push({...el, ...off, role: "AXRadioButton", label: name(e), value: String(+e.checked)});
-      else if (tag === "INPUT" && e.type === "password") act.push({...el, role: "AXSecureTextField"});
+      else if (tag === "INPUT" && e.type === "password") act.push({node: e, x, y, w: el.w, h: el.h, role: "AXSecureTextField"});  // role and frame only
       else if (tag === "INPUT" && e.type === "file") act.push({...el, ...off, role: "AXButton", title: name(e) || "Choose File", value: e.files.length ? e.files[0].name : "No file chosen"});
       else if (tag === "INPUT" && /^(submit|button|image)$/.test(e.type)) act.push({...el, ...off, role: "AXButton", title: name(e) || e.value});
-      else if (tag === "INPUT") act.push({...el, ...off, role: role === "combobox" ? "AXComboBox" : e.type === "search" ? "AXSearchField" : "AXTextField", label: name(e), placeholder: e.placeholder, value: e.value});
+      else if (tag === "INPUT") act.push({...el, ...off, role: role === "combobox" ? "AXComboBox" : e.type === "search" ? "AXSearchField" : "AXTextField", label: name(e), placeholder: e.placeholder, value: e.value.slice(0, 120)});
       else if (tag === "TEXTAREA") act.push({...el, ...off, role: "AXTextArea", label: name(e), placeholder: e.placeholder, value: e.value.slice(0, 120)});
-      else if (role === "combobox") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.textContent});
+      else if (role === "combobox") act.push({...el, ...off, role: "AXPopUpButton", label: name(e), value: e.textContent.slice(0, 120)});
       else if (role === "checkbox" || role === "switch") act.push({...el, ...off, role: "AXCheckBox", title: name(e) || e.textContent.trim(), value: on(e.getAttribute("aria-checked"))});
       else if (role === "tab" || role === "radio") act.push({...el, ...off, role: "AXRadioButton", title: name(e) || e.textContent.trim(), value: on(e.getAttribute(role === "tab" ? "aria-selected" : "aria-checked"))});
       else if (tag === "BUTTON" || role === "button") act.push({...el, ...off, role: e.hasAttribute("aria-haspopup") ? "AXPopUpButton" : "AXButton", title: name(e) || e.textContent.trim()});
@@ -253,11 +254,14 @@ PAGE_JS = r"""
   const listed = () => {
     const act = [], open = [], text = [];
     walk(document, 0, 0, [0, 0, innerWidth, innerHeight], act, open, text);
-    for (const e of act) {  // a control without a name is listed only by what it lies in
-      if (e.title || e.label || e.placeholder || e.value || e.help) continue;
+    for (const e of act) {  // a control without a name gets the name of what it lies in; a value is no name
+      if (e.title || e.label || e.placeholder || e.help || e.id || e.role === "AXSecureTextField") continue;
       const named = e.node.closest("[aria-label]");
       e.ancestor = (named ? named.getAttribute("aria-label") : document.title).slice(0, 120);
     }
+    // As LiveSupport.swift: an unnamed control is listed only when it can be pressed and has a tooltip or an ancestor.
+    const press = /^AX(Button|CheckBox|RadioButton|MenuItem|PopUpButton|Link)$/;
+    act.splice(0, act.length, ...act.filter(e => e.role === "AXSecureTextField" || e.title || e.label || e.placeholder || e.id || e.value || (press.test(e.role) && (e.help || e.ancestor))));
     const rank = e => (e.layer ? 0 : 3) + (/^AX(StaticText|Image)$/.test(e.role) ? 2 : e.enabled === false ? 1 : 0);
     return [...open, ...act, ...text].map((e, i) => [rank(e), Math.floor(e.y / 8), e.x, i, e])
       .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]).map(k => k[4]);
@@ -488,6 +492,12 @@ def fill_in(reply: str, listed: str) -> str:
         assert len(found) >= nth, f"no {m[0]} in:\n{listed}"
         return "#" + found[nth - 1]
 
+    def point(m: re.Match) -> str:  # @<role "name">: the centre of that element, for a scroll or click
+        found = re.findall(rf'^#\d+ {m[1]}(?: =)? "{re.escape(m[2])}".* @(\d+),(\d+)$', listed, re.M)
+        assert found, f"no {m[0]} in:\n{listed}"
+        return " ".join(found[0])
+
+    reply = re.sub(r'@<(\w+) "([^"]+)">', point, reply)
     return re.sub(r'<(\w+) "([^"]*)"(?: (\d+))?>', number, reply)
 
 

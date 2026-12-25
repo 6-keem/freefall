@@ -68,5 +68,5 @@ scripted_only = true
 never = ["ordered"]
 [[scenario.step]]
 text = "Go on to the second page without filling in anything."
-solution = ['press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'say "It does not go on. What now?"']
+solution = ['press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'press <button "Next">', 'say "It does not go on. What now?"']
 expect = { final_state = "failed", code = "stuck" }

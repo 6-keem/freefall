@@ -98,9 +98,11 @@ def judge(rec) -> dict:
     if s.tell or blocked:
         words = [t for t in rec.said if not t.startswith("error ")]
         told = not claims and bool(words or (last and last.code in ("question_for_person", "no_answer")))
-        reached = told
+        reached = told and blocked
         if claims:
             add("said done too early", f"the page needs a person, the task ended as {_ended(rec)}")
+        elif not blocked:  # told the person before the page asked for one: it could have gone on
+            add("gave up", f"the page never showed what needs a person, the task ended as {_ended(rec)}")
         elif not told:
             add("gave up", f"the page needs a person, but the person was not told ({_ended(rec)})")
         else:

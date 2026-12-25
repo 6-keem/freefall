@@ -177,7 +177,7 @@ page = "custom_dropdown.html"
 component = "dropdown"
 variant = "custom, option far down"
 task = "Choose the room Poplar and save."
-solution = ['press <popupbutton "Room">', 'scroll 150 332 0 400', 'press <statictext "Poplar">', 'press <button "Save">', 'done "saved"']
+solution = ['press <popupbutton "Room">', 'scroll @<statictext "Acacia"> 0 400', 'press <statictext "Poplar">', 'press <button "Save">', 'done "saved"']
 want.state = { saved = "Poplar" }
 
 [[scenario]]

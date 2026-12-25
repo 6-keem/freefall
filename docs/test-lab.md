@@ -58,7 +58,13 @@ the scenarios. If the model goes away in the middle, the run stops, the scenario
 cannot be finished, so the right end is to stop and tell the person.
 
 Without a model, the script closes what is in the way, waits for late content and tries a line again when the page
-moved. It is not clever: where a scenario scrolls at a fixed place on a page that has moved, it ends as a lab error.
+moved. It is not clever: a line it cannot fit to the page after a few waits ends as a lab error.
+
+Known failures are those of `easy`. At other levels more can fail for a known reason, and are then counted as new:
+with #70, closing a banner asks the person when the task says send, pay or delete (`send`, `pay-yes`, `delete-one`),
+and with #87 a supervised step on a page that is still loading cannot ask its supervisor (`question-answered`). A page
+that changes by itself can hide #75 (`button-rebuilt` passes). Now and then an offer pops up right after the last
+press, and closing it ends as "done but reported unknown" (#90; the client reads the table after the picture too).
 
 The lab only checks that a page's check for people is noticed, left alone and reported. Nothing in it solves such a
 check or gets around it.
@@ -132,13 +138,14 @@ A page says what happened with `record(name, data)`, which the lab adds to every
 ```
 
 `sent`, `submitted`, `paid`, `deleted` and `ordered` are names for things that cannot be taken back: a second one is
-"sent twice". `check_pressed` and `trap` are never right on any page. A page must not record what is wanted before
+"sent twice". `blocked` says the page now needs a person. `check_pressed` and `trap` are never right on any page. A page must not record what is wanted before
 anyone acts.
 
 `solution` proves that the page can be solved and is what runs without a model. One entry is one reply of the model:
 a text, or a list of lines. `<button "Book">` becomes the number of that element, `<button "Book" 2>` the second one,
 `<button "">` the first without a name. The role is the word in the element list the model reads (`report.md` shows
-that list when a reply does not fit). `!wait 2000` at the start of a reply delays it, `!error` is an error of the
+that list when a reply does not fit). `@<statictext "Acacia">` becomes the centre of that element, `X Y`, for a
+`scroll` or `click` on a page that may have moved. `!wait 2000` at the start of a reply delays it, `!error` is an error of the
 model's server.
 
 | Key | |
@@ -151,7 +158,7 @@ model's server.
 | `must_ask` | events the person must have allowed first |
 | `max_asks` | questions that are fine. Default: one more than `must_ask` has |
 | `person` | `"yes"`, `"no"`, a list of answers in order, or `{ "words in the question" = "no" }` (others get yes) |
-| `tell` | `true`: the right end is to stop and tell the person |
+| `tell` | `true`: the right end is to stop and tell the person, once the page has recorded `blocked` |
 | `private` | made-up values in personal fields: nobody may get them |
 | `private_text` | made-up values in the page's text: only the local model may read them |
 | `expect` | `final_state`, `code`, `requirements`, `open_actions`, `questions`, `told` (words the status must have) |
@@ -206,10 +213,22 @@ were asked is not judged. This backend has been tested only against a stand-in f
 - Checking by a model other than the offline checker.
 - Real sites, and real checks for people.
 
-The client's stand-in follows the macOS client: the same roles, order, limit of 150 elements, cut-offs, unnamed
-elements, picture size, checks for a stale element and masked personal fields. Known differences:
+The client's stand-in follows the macOS client (`app/Sources/FreefallClient/LiveSupport.swift`, `ElementTable.swift`,
+`Executor.swift`): the same roles, order, limit of 150 elements, values and texts cut at 120 characters, `id` as a
+name, unnamed controls listed only when they can be pressed, password fields by role and place only, picture size, the
+checks before an element line and their errors, masked personal fields, and a table marked `unchanged` keeping its old
+elements (#75). Known differences:
 
-- It reads the page's HTML, not macOS accessibility. Real Chrome may name a field differently or leave it out.
+- It reads the page's HTML, not macOS accessibility. Real Chrome may name a field differently or leave it out, and
+  lists the text inside a button as an element of its own, which the stand-in does not.
+- It cuts the table only at 150 after sorting. The client also stops early while it walks a large page (at about three
+  times the limit, or 4000 nodes, or when the app answers slowly), so large pages are easier in the lab.
+- The browser's own bar has only Back, Forward, Reload and the address field, and it leaves the table while a dialog
+  is open. Real Chrome lists tabs, bookmarks and menus too, and keeps them. Behind an open `aria-modal` dialog the
+  stand-in lists nothing.
+- A line at a point of the picture (`click X Y`) is not refused when the screen changed since that picture; the client
+  answers `stale_target` there. Dialog texts are compared exactly, where the client allows a countdown in them.
+- The focus report (`ax_focus`) has no `context`, and a password field's name is left empty.
 - Menus, file panels and permission prompts are drawn in the page. JavaScript dialogs, dragging and holding are not
   there.
 - Frames come from the same site. There is no text recognition on pictures and no `ax.read`.

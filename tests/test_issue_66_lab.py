@@ -99,13 +99,20 @@ def test_no_scenario_is_solved_before_anyone_acts():
         return out
 
     seen = asyncio.run(events())
-    solved = []
+    solved, told = [], []
     for s in suite.scenarios:
         done = Ended(state="done", code="done", raw={"code": "done"})
         rec = Record(s, events=seen[(s.page, *s.disturb)], ended=[done] * len(s.steps))
         if judge(rec)["ok"]:
             solved.append(s.id)
+        # Telling the person at once is right only where the page asks for one from the start.
+        ask = Ended(state="needs_human", code="question_for_person", raw={"code": "question_for_person"})
+        rec = Record(s, events=seen[(s.page, *s.disturb)], ended=[ask] * len(s.steps), said=["Please help."])
+        if judge(rec)["ok"] and not any(e["name"] == "blocked" for e in rec.events):
+            told.append(s.id)
     assert solved == []
+    assert told == []
+    assert "human-after-press" in {s.id for s in suite.scenarios if s.tell}
 
 
 # ----------------------------------------------------------- the scenarios
