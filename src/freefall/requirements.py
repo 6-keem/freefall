@@ -52,6 +52,7 @@ MAX_REQUIREMENTS = 10
 MAX_CHARS = 300
 JUDGE_TIMEOUT_S = 30.0  # the executor's model reads a picture; the other checkers are faster
 MIN_PART = 3  # letters of a part of a text; a shorter quote must be the whole text
+LEFT_PAGE = 3  # elements of a screen that must be gone before it counts as another page
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
 _META = re.compile(r"\brequirements?\b|\bmet\s*#?\d|요구\s?사항|要件", re.I)
 _LINE = re.compile(r"\bmet\b[ \t:(#][^\n]*", re.I)
@@ -153,7 +154,8 @@ class Requirements:
         self._late: set[int] = set()  # claims after a line that acts, in the same reply
         self._acting = False
         self._claimed: set[str] = set()
-        self._seen: list[tuple[int, list[list[str]]]] = []  # each screen of this step read: (acts, texts)
+        # Each screen of this step read: (acts, [(ident, texts) of each element]).
+        self._seen: list[tuple[int, list[tuple[tuple, list[str]]]]] = []
 
     # ----------------------------------------------------------- for the brain
     def words(self) -> list[str]:
@@ -210,7 +212,7 @@ class Requirements:
             return
         elements = [el for el in shown.elements.values() if not (drawn and is_ocr(el))]
         self.view = view = View(frame, elements, {_ident(el) for el in elements}, page, ran)
-        self._seen.append((self.acts, [_texts(el) for el in elements]))
+        self._seen.append((self.acts, [(_ident(el), _texts(el)) for el in elements]))
         self._reviewed = self.acts
         for r in self.items:
             if (ev := r.evidence) is None:
@@ -245,18 +247,30 @@ class Requirements:
         return found[0] if found else "a text about requirements proves nothing. Show the result itself"
 
     def _caused(self, r: Requirement, el: dict, text: str, label) -> bool:
-        """`el` and the words that make it evidence first showed after an action of this step."""
+        """`el` and the words that make it evidence first showed after an action of this step.
+        A screen before any action that showed them does not count against it once the
+        step has left that page and none of the elements that showed them is still here:
+        a new page after an action counts as caused."""
         words = [_fold(next(filter(None, m))) for m in _QUOTED.findall(label(r.text))] or [_fold(text)]
         if element_role(el) in INPUTS:  # a field's or checkbox's name: its value is what changed
             words = [w for w in words if not _within(w, _fold(element_name(el)))]
         content = _texts(el)
-        tests = [lambda texts: content in texts]
-        tests += [lambda texts, w=w: any(_within(w, t) for ts in texts for t in ts) for w in words]
+        tests = [lambda texts: texts == content]
+        tests += [lambda texts, w=w: any(_within(w, t) for t in texts) for w in words]
+        start, here = self._seen[0][0], self.view.idents
         for shows in tests:
-            first = next(i for i, (_, texts) in enumerate(self._seen) if shows(texts))
-            if self._seen[first][0] == self._seen[0][0]:
-                return False  # there when the step began, or it came before any action
+            for acts, shown in self._seen:
+                had = {ident for ident, texts in shown if shows(texts)}
+                if acts == start and had and (had & here or not self._left({ident for ident, _ in shown})):
+                    return False  # there when the step began, or it came before any action
         return True
+
+    def _left(self, idents: set[tuple]) -> bool:
+        """The screen now is another page than one that had `idents`: at least
+        LEFT_PAGE of them are gone, not counting what every screen of the step
+        has (a browser's bar, a banner)."""
+        always = set.intersection(*({ident for ident, _ in shown} for _, shown in self._seen))
+        return len(idents - always - self.view.idents) >= LEFT_PAGE
 
     # ---------------------------------------------------------- with the model
     async def judge(self, b) -> None:

@@ -189,6 +189,9 @@ OPEN_AGAIN_S = 30.0
 SAME_LINE_LIMIT = 8
 SAME_LINE_QUIET_S = 1.0
 SAME_LINE_VERBS = frozenset({"click", "double", "drag", "scroll", "open", "el_press"})
+# Supervised mode: how long a turn waits for a fuller element table than a
+# sparse one (a page still loading) before the planner gets the frame (#87).
+SPARSE_WAIT_S = 3.0
 # Windows' Start takes a moment to open after the Windows key: a key line
 # streamed right behind it reached the client 0.12 ms later, before Start
 # could take the keys, so "Notepad" and its Return went to the window in front
@@ -3179,20 +3182,49 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    async def _fuller_table(self, frames: list[Frame], frame: Frame) -> tuple[list[Frame], Frame]:
+        """Supervised mode (issue #87): once the planner sees a screen whose
+        table is too sparse to be read in full (a page still loading), no
+        text goes to the supervisor for the rest of the step, since the
+        picture may hold text the table does not. So before the planner gets
+        such a frame, wait up to SPARSE_WAIT_S for one with a fuller table.
+        If none comes, the sparse one is planned on, and blocks, as before."""
+        end = self.clock.now() + SPARSE_WAIT_S
+        stop = lambda: self.killswitch.stopped or self.interrupted.is_set()  # noqa: E731
+        while (
+            self.cfg.supervision.sparse(self.table)
+            and not self.cfg.supervision.failed  # already blocked for this step: nothing to gain
+            and not stop()
+            and (left := end - self.clock.now()) > 0
+        ):
+            # A stop ends the wait at once (the kill switch has no event to wait on).
+            if (
+                await self.ring.wait_for(lambda f, seq=frame.seq: stop() or f.seq > seq, left, poll=0.1) is None
+                or stop()
+            ):
+                break
+            frames = self.ring.latest(self.cfg.frames_per_turn)
+            frame = self._turn_frame = frames[-1]
+            self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+            self._table_for = frame.seq
+        return frames, frame
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = self._turn_frame = frames[-1]
-        # Regenerate zoom labels only if the retry still sees the same frame.
-        retry, self._retry_zoom = self._retry_zoom, None
-        if retry is not None and frame is retry[0]:
-            self.extra_images = retry[1]
-        self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         self._table_for = frame.seq
+        if self.cfg.supervision is not None:
+            frames, frame = await self._fuller_table(frames, frame)
+        # Regenerate zoom labels only if the retry still sees the same frame.
+        retry, self._retry_zoom = self._retry_zoom, None
+        if retry is not None and frame is retry[0]:
+            self.extra_images = retry[1]
+        self.draw_budget.new_turn()
         if self.cfg.supervision is not None:
             self.cfg.supervision.saw(self.table, frame.seq)
         # A new turn: lines that move focus have run, and client_focus() reads
