@@ -557,19 +557,20 @@
     },
     "AXText": {
       "x-events": ["ax.text"], "x-direction": "client-to-brain", "x-swift": "AXText",
-      "description": "The answer to ax.read: texts in reading order with their frames in frame pixels. Password fields and what is under them are never read. truncated: not all of it was read. blocked: nothing was read (a password manager, a never-touch app, or no app).",
+      "description": "The answer to ax.read: texts in reading order with their frames in frame pixels. Password fields and what is under them are never read, nor what personal fields hold. hosts: the hosts of the web pages a text is in, outermost first; empty when one is not known, absent for a text in no page. bundle: the app that was read; with allowed_hosts set, a read without it is refused. truncated: not all of it was read. blocked: nothing was read (a password manager, a never-touch app, or no app).",
       "type": "object", "required": ["query_id", "frame", "texts"], "additionalProperties": false,
       "properties": {
         "query_id": {"type": "string"},
         "frame": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
         "texts": {"type": "array", "items": {
           "type": "object", "required": ["text", "x", "y", "w", "h"], "additionalProperties": false,
-          "properties": {"text": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}}
+          "properties": {"text": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}, "hosts": {"type": "array", "items": {"type": "string"}}}
         }},
         "truncated": {"type": "boolean"},
-        "blocked": {"type": "boolean"}
+        "blocked": {"type": "boolean"},
+        "bundle": {"type": "string"}
       },
-      "examples": [{"query_id": "read_1", "frame": [1280, 800], "texts": [{"text": "Notice", "x": 10, "y": 20, "w": 80, "h": 16}]}]
+      "examples": [{"query_id": "read_1", "frame": [1280, 800], "texts": [{"text": "Notice", "x": 10, "y": 20, "w": 80, "h": 16, "hosts": ["www.example.com"]}], "bundle": "com.google.Chrome"}]
     }
   }
 }

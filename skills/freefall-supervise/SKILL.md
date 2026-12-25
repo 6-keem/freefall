@@ -37,7 +37,9 @@ To have the screen read for a program on this computer (not for you), call
 stdio. Nothing is pressed and no model runs. You get `local_chunks`, never the
 text. `code` when refused: `caller_not_local`, `local_read_needs_read_only`,
 `read_only_needs_local_read`, `client_cannot_read` (macOS app only, this
-version or later), `no_target_app`, `app_excluded`, `read_failed`.
+version or later), `no_target_app`, `app_excluded`,
+`site_not_allowed` (the user limits the sites; do not try another way),
+`read_failed`.
 
 `fields` appears after a step that said to check the fields of a form, when the
 user registered their own values: `match`, `mismatch`, `empty` or `unverified`

@@ -298,6 +298,9 @@ pub struct AxTextItem {
     pub y: i64,
     pub w: i64,
     pub h: i64,
+    /// The hosts of the web pages it is in; empty when one is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -310,6 +313,9 @@ pub struct AxText {
     pub truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<bool>,
+    /// The app that was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
