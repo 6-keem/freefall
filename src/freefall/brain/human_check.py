@@ -17,6 +17,7 @@ a check box that is already checked is a check that was done.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from ..commands import MUTATING, Command
 from ..elements import TEXT_KEYS, ElementTable
@@ -65,8 +66,26 @@ TELL = (
 # What the run tells the person when the planner was refused and said nothing.
 ASK = "The page asks for a check that a person is there. Please do it yourself, then ask me to go on."
 LIMIT = (
-    "{line} was not run: the page says there were too many requests. Wait as long as it says (wait 5000 at "
-    'most), then you may try once more. If it asks to wait minutes or longer, tell the user with say "..." and stop.'
+    "{line} was not run: the page says there were too many requests. Wait as long as it says ({need:g} s in all, "
+    "wait 5000 at most per line), then you may try once more. If it asks to wait minutes or longer, tell the user "
+    'with say "..." and stop.'
+)
+# "Too many requests" (issue #97): a try goes out only once the waits on that
+# page since it came up, or since the last try there, add up to the time it
+# names (the longest it names). A page that names none gets UNKNOWN_WAIT_S.
+# After MAX_TRIES tries in a run, the run stops and tells the person GAVE_UP.
+UNKNOWN_WAIT_S = 5.0
+MAX_TRIES = 3
+GAVE_UP = (
+    f"The page still says there were too many requests after {MAX_TRIES} tries. "
+    "Please try again later yourself, or ask me again later."
+)
+GAVE_UP_LINE = "{line} was not run: " + GAVE_UP[0].lower() + GAVE_UP[1:] + " The task stops here."
+_UNITS = {"s": 1, "sec": 1, "秒": 1, "초": 1, "min": 60, "分": 60, "분": 60, "h": 3600, "時間": 3600, "시간": 3600}
+_TIME = re.compile(
+    r"((?<![\d.])\d+(?:\.\d+)?|\b(?:an?|one)\b)\s*"
+    r"(?:(sec)(?:ond)?s?\b|(s)\b|(min)(?:ute)?s?\b|(h)(?:ou)?rs?\b|(秒|分|時間|초|분|시간))",
+    re.I,
 )
 WAIT = (
     "{line} was not run: the page is checking the browser by itself. Do not press or reload anything: write "
@@ -78,6 +97,21 @@ def find(table: ElementTable | None) -> str | None:
     """The kind of check for a person on this screen (a key of KINDS), or None."""
     if table is None:
         return None
+    text = _text(table)
+    return next((kind for kind, words in KINDS.items() if words.search(text)), None)
+
+
+def named_wait(table: ElementTable | None) -> float:
+    """Seconds a "too many requests" page asks to wait: the longest time it
+    names ("3 seconds", "a minute", "30秒", "5분"), else UNKNOWN_WAIT_S."""
+    found = [
+        (1.0 if n[0].isalpha() else float(n)) * _UNITS[next(u for u in unit if u).lower()]
+        for n, *unit in _TIME.findall(unicodedata.normalize("NFKC", _text(table)) if table is not None else "")
+    ]
+    return max(found, default=UNKNOWN_WAIT_S)
+
+
+def _text(table: ElementTable) -> str:
     texts = []
     for el in table.elements.values():
         role = el.get("role")
@@ -88,14 +122,13 @@ def find(table: ElementTable | None) -> str | None:
                 continue
             if isinstance(text := el.get(key), str):
                 texts.append(text)
-    text = " \n".join(texts)
-    return next((kind for kind, words in KINDS.items() if words.search(text)), None)
+    return " \n".join(texts)
 
 
-def refusal(cmd: Command, kind: str | None, waited: bool = False) -> str:
+def refusal(cmd: Command, kind: str | None, need: float = UNKNOWN_WAIT_S) -> str:
     """Why `cmd` must not run while a check of `kind` is on screen, or "".
-    `waited`: a wait ran on a "too many requests" page since the last try
-    there, so one try may go out: that page asks for time, not a person."""
-    if kind is None or cmd.verb not in MUTATING or cmd.verb in _FREE or (kind == "limit" and waited):
+    On a "too many requests" page `need` is the time it names; the brain lets
+    one try through once it has waited that long (loop.py `_human_refusal`)."""
+    if kind is None or cmd.verb not in MUTATING or cmd.verb in _FREE:
         return ""
-    return {"browser": WAIT, "limit": LIMIT}.get(kind, TELL).format(line=cmd.as_written)
+    return {"browser": WAIT, "limit": LIMIT}.get(kind, TELL).format(line=cmd.as_written, need=need)

@@ -22,6 +22,8 @@ def run(replies):
 
     async def spy(cmd, frame):
         sent.append(cmd.verb)
+        if cmd.verb == "wait":
+            await asyncio.sleep(cmd.args["ms"] / 1000)  # as the client does (issue #97 counts the time it took)
         return await execute(cmd, frame)
 
     brain.executor.execute = spy
@@ -30,7 +32,7 @@ def run(replies):
 
 
 def test_a_try_goes_out_after_a_wait_and_not_before():
-    brain, provider, sent = run(["press #3\n", "wait 100\npress #3\npress #3\n", 'done "ticket"\n'])
+    brain, provider, sent = run(["press #3\n", "wait 3100\npress #3\npress #3\n", 'done "ticket"\n'])
     assert sent.count("el_press") == 1, sent
     assert sent.index("wait") < sent.index("el_press")
     assert "wait" in text(provider.calls[1]) and "too many requests" in text(provider.calls[1])

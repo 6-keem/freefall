@@ -268,6 +268,12 @@ class Supervision:
         except Exception:
             self.failed = True
 
+    @staticmethod
+    def sparse(table: ElementTable | None) -> bool:
+        """Too few elements to count as read in full (saw); a page still
+        loading looks like this, so the brain waits a little for more (#87)."""
+        return table is not None and len(table) < MIN_ELEMENTS
+
     def hide(self, text: str, value: bool = False) -> None:
         """Cover `text` from now on. `value`: also where the instruction has it."""
         if (key := hash((text, value))) in self._read:
