@@ -1477,6 +1477,8 @@ class Session:
                         if outcome != result.status
                         else f"not finished ({result.status})"
                     )
+                if (closing := getattr(b, "closing_text", None)) is not None:
+                    outcome = closing(outcome, result)  # a later task's planner may be a hosted one
                 self.remember(t, outcome)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
