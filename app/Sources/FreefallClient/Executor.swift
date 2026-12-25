@@ -117,8 +117,8 @@ public final class Executor {
         }
         let own = OwnWindows.snapshot()
         return Self.clickStack(info, target: targetPID, own: self.ownPID, ownClickThrough: own.clickThrough,
-                               ownTakingClicks: own.takingClicks, dockPids: Self.dockPids, displays: Self.displayBounds,
-                               bundleID: self.bundleIDForPID)
+                               ownTakingClicks: own.takingClicks, pointer: self.pointerLocation(),
+                               dockPids: Self.dockPids, displays: Self.displayBounds, bundleID: self.bundleIDForPID)
     }
 
     /// The windows a HID click can land on, front to back, from
@@ -127,13 +127,22 @@ public final class Executor {
     /// another app's on top of the target blocks the point. The Dock's
     /// display-covering background window is skipped (`dockPids` +
     /// `displays`): no click lands on it, a real click passes through to the
-    /// window behind (#2693). Rows with alpha 0 are dropped. Freefall's own
+    /// window behind (#2693). Rows with alpha 0 are dropped, and so is the
+    /// mouse pointer: macOS 27 lists it as a pointer-sized Window Server
+    /// window, which would block every click where the pointer already is. A
+    /// row counts as the pointer only when it is at the cursor level, owned
+    /// by the real WindowServer process (`windowServer`, by pid: any app may
+    /// name its process "Window Server"), at most `pointerMaxSide` on each
+    /// side, and contains `pointer` (Quartz global points); with no pointer or
+    /// no WindowServer pid, no row is dropped as the pointer. Freefall's own
     /// windows are dropped only when they ignore mouse events
     /// (`ownClickThrough`, by window number), and the parts of those that
     /// still take clicks (`ownTakingClicks`, Quartz global points) go on top
     /// as blocking.
     static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
                            ownClickThrough: Set<Int>, ownTakingClicks: [CGRect],
+                           pointer: (x: Double, y: Double)? = nil,
+                           windowServer: pid_t? = WindowServerProcess.pid,
                            dockPids: Set<pid_t> = [], displays: [CGRect] = [],
                            bundleID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) -> [StackedWindow] {
         let ownBundle = Bundle.main.bundleIdentifier ?? "ai.freefall.app"
@@ -145,6 +154,12 @@ public final class Executor {
             guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
             if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
             let ownerPID = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            if let pointer, let windowServer, ownerPID == windowServer,
+               (w[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.cursorWindow),
+               let x = b["X"], let y = b["Y"], let bw = b["Width"], let bh = b["Height"],
+               bw <= pointerMaxSide, bh <= pointerMaxSide,
+               CGRect(x: x, y: y, width: bw, height: bh).insetBy(dx: -0.5, dy: -0.5)
+                   .contains(CGPoint(x: pointer.x, y: pointer.y)) { continue }
             if let ownerPID, dockPids.contains(ownerPID), Self.coversEveryDisplay(b, displays) { continue }
             if ownerPID == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
             let layer = (w[kCGWindowLayer as String] as? Int) ?? 0
@@ -185,6 +200,9 @@ public final class Executor {
         guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
         return (0..<Int(count)).map { CGDisplayBounds(ids[$0]) }
     }
+    /// The largest side a pointer row may have, so a larger window at the
+    /// cursor level still blocks.
+    static let pointerMaxSide: CGFloat = 256
     /// The `off_target_window` error line for the brain, plus a note for the
     /// user only. Another app's name never goes to the brain or a model: the
     /// error says just "blocked by another app's window", and the owner's name
@@ -222,6 +240,16 @@ public final class Executor {
     public var cancelLogin: () -> Void = { LoginPresence.cancel() }
     /// Private mode: only the capture-bound process may be filled.
     public var privateMode = false
+    /// Asks macOS to bring a process to the front. The accessibility request
+    /// is the fallback: macOS may decline `activate` from an app that is not
+    /// active itself.
+    var bringForward: (pid_t) -> Void = { pid in
+        if NSRunningApplication(processIdentifier: pid)?.activate() != true {
+            _ = AXNode.application(pid: pid).set(kAXFrontmostAttribute, kCFBooleanTrue)
+        }
+    }
+    /// The process's window under a global point.
+    var windowUnder: (pid_t, CGPoint) -> CGWindowID? = { CGEventPoster.windowID(pid: $0, at: $1) }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -282,6 +310,7 @@ public final class Executor {
     private(set) var keyPID: pid_t?
     static func isKey(_ e: OSEvent) -> Bool { e.kind == .keyDown || e.kind == .keyUp || e.kind == .unicode }
     static let keysOffTarget = "target_not_front: the shared app is not in front; keys would reach another app"
+    static let pressOffTarget = "target_not_front: the shared app did not come to the front; nothing was clicked"
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// The app owning the on-screen window under a point (fallback when no
     /// window stack is available). Replaceable in tests.
@@ -290,6 +319,8 @@ public final class Executor {
     }
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
+    /// How long a click waits for Freefall's own status pill to let it through.
+    var pillWait: Double = 0.15
     /// How long `axType` polls `AXValue` after an AX write returns success, so
     /// asynchronous AX trees (Chromium/Electron `contenteditable`) settle before
     /// falling back to key events (which would otherwise insert a duplicate copy).
@@ -574,14 +605,25 @@ public final class Executor {
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
                 // refuse any where that is not the target app's.
-                guard let stack = windowStack() else {
+                OwnWindows.yieldPill()
+                guard var stack = windowStack() else {
                     return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
+                }
+                // Freefall's own pill is over the point: it yields within a frame or two.
+                let deadline = Date().addingTimeInterval(pillWait)
+                while CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation())?.blocker?.owner == "Freefall",
+                      Date() < deadline {
+                    usleep(10_000)
+                    stack = windowStack() ?? []
                 }
                 if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
                     let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
                     var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
                     out.localNote = msg.localNote
                     return out
+                }
+                if let press = planned.first(where: { $0.kind == .mouseDown }), let refused = frontBeforePress(press) {
+                    return ExecOutcome(ok: false, error: refused, via: "none", planned: planned, cursor: cursor)
                 }
             }
             // Private mode: HID keys go to whatever app is in front, and focus
@@ -601,9 +643,9 @@ public final class Executor {
                         releaseAll()  // keys an earlier `hold` line left down
                         return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
                     }
-                    // A click just before may still be bringing it forward: wait
-                    // for the first key only, never once anything was typed.
-                    guard waitFrontmost(target.pid), targetAlive(target) else {
+                    // Brought forward for the first key only, never once
+                    // anything was typed.
+                    guard comesToFront(target) else {
                         releaseAll()
                         return ExecOutcome(ok: false, error: Self.keysOffTarget, via: "none", planned: planned, cursor: cursor)
                     }
@@ -1527,6 +1569,32 @@ public final class Executor {
         return execute(.type(text: text), mapping: mapping)  // keys to the focused field
     }
 
+    /// Private Drive: the first press on a window of an app that is not in
+    /// front only brings the app forward; many apps (Chrome) drop the click
+    /// itself, and it would still be reported as done. So the shared app comes
+    /// to the front first. Returns the error when nothing may be pressed: it
+    /// did not come, or another of its windows now lies under the point
+    /// (`stale_target`: the brain looks again and retries).
+    func frontBeforePress(_ press: OSEvent) -> String? {
+        guard let target = keyTarget(), frontmostPID() != target.pid else { return nil }
+        let pointer = pointerLocation()
+        let at = CGPoint(x: press.x ?? pointer.x, y: press.y ?? pointer.y)
+        let window = windowUnder(target.pid, at)
+        guard comesToFront(target) else { return Self.pressOffTarget }
+        guard windowUnder(target.pid, at) == window, let stack = windowStack(),
+              CaptureSource.offTarget([press], stack: stack, pointer: pointer) == nil else { return "stale_target" }
+        return nil
+    }
+
+    /// True once the bound process is the frontmost app, asking macOS to
+    /// bring it there if it is not.
+    func comesToFront(_ target: ProcessIdentity) -> Bool {
+        guard targetAlive(target) else { return false }
+        if frontmostPID() == target.pid { return true }
+        bringForward(target.pid)
+        return waitFrontmost(target.pid) && targetAlive(target)
+    }
+
     func waitFrontmost(_ pid: pid_t) -> Bool {
         let deadline = Date().addingTimeInterval(frontmostWait)
         while true {
@@ -1559,5 +1627,33 @@ public final class Executor {
             if let pid = lastPID { for e in evs { try? poster.post(e, to: .process(pid)) } }
         }
         return names
+    }
+}
+
+/// The real WindowServer process, found once by its executable path
+/// (proc_pidpath), never by the name a process gives itself.
+enum WindowServerProcess {
+    static let executable = "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+    /// nil when it cannot be found: then no window is taken for the pointer.
+    static let pid: pid_t? = find()
+
+    static func find() -> pid_t? {
+        guard let want = realPath(executable) else { return nil }
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return nil }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let got = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard got > 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))  // PROC_PIDPATHINFO_MAXSIZE
+        for p in pids.prefix(Int(got)) where p > 0 {
+            if proc_pidpath(p, &buf, UInt32(buf.count)) > 0, realPath(String(cString: buf)) == want { return p }
+        }
+        return nil
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let r = realpath(path, nil) else { return nil }
+        defer { free(r) }
+        return String(cString: r)
     }
 }
