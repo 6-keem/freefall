@@ -2515,22 +2515,48 @@ CLASSIFY_ROLES = {
     "textarea": "text_area",
 }  # fmt: skip
 CLASSIFY_KINDS = frozenset(f"{a}_{w}" for a in ("press", "type") for w in CLASSIFY_ROLES.values())
-# What commits, in English, Korean and Japanese (and the Chinese the gate
-# reads), on top of `risky` and `commits`: a target with one of these never
-# goes to the supervisor, whatever the score. Money moved, bought or sold, a
-# cart or a card, a block, an unsubscribe, a decline, a final confirm or finish.
+# What commits, in English, Korean, Japanese and Chinese, on top of `risky`
+# and `commits`: a target or dialog with one of these never goes to the
+# supervisor, whatever the score (`_commits_word`). Money moved, bought, sold,
+# charged or refunded, a cart or a card, a reply, a forward, an upload or an
+# invite, an approval or a grant, a block, an unsubscribe, a
+# decline, a leave, a clear or reset, a final confirm or finish.
 _COMMIT_WORDS = re.compile(
     r"\b(?:transfer|wire|withdraw|cash[\s-]?out|sell|buy|purchas|checkout|check[\s-]out|cart|card|1-click|"
-    r"one[\s-]click|wipe|erase|block|archive|unsubscri|opt[\s-]?out|stop receiving|decline|unlock|order|pay|send|"
-    r"submit|delete|remove|share|publish|post|confirm|sure|complete|finish|done|donat|trade|deposit|book|rent|"
-    r"subscri|sign|execute)"
-    r"|이체|송금|출금|입금|매수|매도|구매|구입|결제|납부|주문|장바구니|카드|삭제|제거|공유|게시|전송|보내|제출|신청|"
-    r"차단|탈퇴|해지|받지|그만|확인|확정|완료|예약|등록|실행|"
-    r"振込|振り込|送金|出金|入金|購入|買|売|支払|払|会計|決済|注文|カート|カード|削除|消去|共有|公開|投稿|送信|"
-    r"提出|申し込|申込|予約|退会|解約|配信停止|受け取らない|確認|確定|完了|登録|実行|"
-    r"确定|购买|支付|删除|发送|提交|转账|完成",
+    r"one[\s-]click|wipe|erase|block|archive|unsubscri|opt[\s-]?out|stop receiving|decline|unlock|order|pay|paid|"
+    r"send|submit|delete|remove|share|publish|post|confirm|sure|complete|finish|done|donat|trade|deposit|book|rent|"
+    r"subscri|sign|execute|charg|refund|top[\s-]?up|request|claim|redeem|reserv|regist|enrol|apply|join\b|"
+    r"approv|authori[sz]|allow|grant|install|upload|reply|respond|forward|invite|"
+    r"vote|report\b|ship\b|dispatch|leave\b|deactivat|close (?:\w+ )?account|clear\b|reset\b|empty\b)"
+    r"|이체|송금|출금|입금|매수|매도|구매|구입|결제|납부|지불|지급|충전|환불|청구|주문|장바구니|카드|삭제|제거|지우|비우|"
+    r"초기화|공유|게시|전송|발송|보내|전달|답장|회신|업로드|초대|제출|신청|요청|가입|구독|예매|참여|참가|승인|"
+    r"허용|설치|투표|기부|후원|신고|차단|탈퇴|해지|나가기|받지|그만|확인|확정|완료|예약|등록|실행|"
+    r"振込|振り込|送金|出金|入金|購入|買|売|支払|払|会計|決済|請求|返金|チャージ|注文|カート|カード|削除|消去|クリア|"
+    r"リセット|空に|共有|公開|投稿|送信|送る|転送|返信|発送|アップロード|招待|提出|申し込|申込|申請|予約|入会|加入|参加|"
+    r"承認|許可|インストール|投票|寄付|退会|退出|脱退|解約|配信停止|受け取らない|確認|確定|完了|"
+    r"登録|実行|"
+    r"确定|确认|购|購|买|卖|賣|售|支付|付款|结账|結帳|转账|轉帳|轉賬|汇款|匯款|充值|退款|捐|订|訂|下单|下單|买单|買單|删除|刪除|移除|"
+    r"清空|分享|共享|发布|發佈|發布|发送|發送|传送|傳送|寄出|送出|转发|轉發|回复|回覆|上传|上傳|提交|申请|注册|註冊|"
+    r"邀请|邀請|授权|授權|批准|执行|執行|完成|举报|檢舉|退订|退訂",
     re.I,
 )
+# An agreement (terms, an invitation, a contract): a button or menu item that
+# says it commits; a check box only once a button sends the form, which asks.
+_AGREES = re.compile(r"\b(?:accept|agree|consent)|동의|수락|同意|承諾|受諾|接受", re.I)
+
+
+def _commits_word(text: str, words: re.Pattern = _COMMIT_WORDS) -> bool:
+    """A word of _COMMIT_WORDS in `text` (or in it as an id in camelCase),
+    read every way `risky` reads it (lookalike letters as Latin), with
+    underscores and spaces as word breaks and without spaces ("S e n d")."""
+    for t in dict.fromkeys((text, split_id(text))):
+        for r in readings(t):
+            r = r.replace("_", " ")
+            if words.search(r) or words.search("".join(r.split())):
+                return True
+    return False
+
+
 _TO = re.compile(r"\bto\b")
 
 
@@ -3396,7 +3422,8 @@ class SafetyGate:
         if cmd.verb == "el_type" and (word not in ("text_field", "text_area") or not plain_line(cmd.args["text"])):
             return ""
         dialog = element_dialog(el)
-        if dialog and (risky(dialog) or commits_text(dialog) or for_good(dialog)):
+        agrees = word != "check_box" and _commits_word(dialog, _AGREES)
+        if dialog and (risky(dialog) or commits_text(dialog) or for_good(dialog) or _commits_word(dialog) or agrees):
             return ""
         field = word in ("text_field", "text_area")
         for n in element_names(el):
@@ -3408,7 +3435,7 @@ class SafetyGate:
                 return ""
             if always_ask_category(n) or consequential(cmd, n):  # as the send guard
                 return ""
-            if any(_COMMIT_WORDS.search(t) for t in (normalize(n), "".join(normalize(n).split()), split_id(n))):
+            if _commits_word(n) or (word != "check_box" and _commits_word(n, _AGREES)):
                 return ""
         # The same line without the task: the target and the action alone.
         question = q.risk(self.levels)

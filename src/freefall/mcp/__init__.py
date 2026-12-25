@@ -186,7 +186,8 @@ def supervised_tools(m, bridge, executor, caller_local=True):
         send, pay, delete or the like: classify {kind, target, step} (a fixed word such as
         press_check_box or type_text_area, the target's own name and your step, both masked). Answer
         within 5 seconds with exactly not_commit, commit or unsure: only not_commit lets it run without
-        the person; anything else, or none in time, asks them. When
+        the person; anything else, or none in time, asks them, so poll about once a second while a step
+        runs. When
         finished: final_state (done, needs_human, unknown, failed), a code, and for done or
         question_for_person a short text with private parts replaced. human_check (needs_human): the page
         asks whether a person is there; tell the user, do not retry, and run the step again after they

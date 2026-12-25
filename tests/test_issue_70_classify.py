@@ -17,7 +17,7 @@ from freefall.decide.fake import FakeDecider
 from freefall.decide.local import LocalDecider
 from freefall.elements import parse_table
 from freefall.known_values import make_entry
-from freefall.safety.gate import CLASSIFY_KINDS, SafetyGate, Verdict
+from freefall.safety.gate import CLASSIFY_KINDS, SafetyGate, UserWait, Verdict
 from freefall.server import supervise
 from test_elements import payload
 from test_issue_15_supervised import SCREEN, _clean, el, finished, leaks, supervised, tool
@@ -340,3 +340,91 @@ def test_only_the_bare_word_counts(monkeypatch, text):
             assert any(k == "confirm.request" for k, _ in events) and not sent(events, "press #20")
 
     asyncio.run(run())
+
+
+# A commit word the floor must read however it is written, in every language
+# it reads, on any name of the target or in its dialog (review of #70).
+MORE_FLOOR = [
+    ("press #1", "C\u043enfirm", "AXButton", {}),  # Cyrillic o
+    ("press #1", "D\u043ene", "AXButton", {}),
+    ("press #1", "C\u0430rt", "AXButton", {}),  # Cyrillic a
+    ("press #1", "Next", "AXButton", dict(id="btn_confirm")),
+    ("press #1", "OK", "AXButton", dict(dialog="Approve this request?")),
+    ("press #1", "Accept", "AXButton", {}),
+    ("press #1", "I agree", "AXButton", {}),
+    ("press #1", "Accept invitation", "AXButton", {}),
+    ("press #1", "Next", "AXButton", dict(dialog="Do you agree to the terms?")),
+    ("press #1", "Authorize", "AXButton", {}),
+    ("press #1", "Reply all", "AXButton", {}),
+    ("press #1", "Forward", "AXButton", {}),
+    ("press #1", "Upload", "AXButton", {}),
+    ("press #1", "Request", "AXButton", {}),
+    ("press #1", "Mark as paid", "AXCheckBox", {}),
+    ("press #1", "Clear all", "AXButton", {}),
+    ("press #1", "Leave group", "AXButton", {}),
+    ("press #1", "지불", "AXButton", {}),
+    ("press #1", "환불", "AXButton", {}),
+    ("press #1", "발송", "AXButton", {}),
+    ("press #1", "답장", "AXButton", {}),
+    ("press #1", "동의", "AXButton", {}),
+    ("press #1", "승인", "AXButton", {}),
+    ("press #1", "転送", "AXButton", {}),
+    ("press #1", "返信", "AXButton", {}),
+    ("press #1", "承認", "AXButton", {}),
+    ("press #1", "同意する", "AXMenuItem", {}),
+    ("press #1", "I agree and send", "AXCheckBox", {}),
+    ("press #1", "寄付", "AXButton", {}),
+    ("press #1", "确认", "AXButton", {}),
+    ("press #1", "购物车", "AXButton", {}),
+    ("press #1", "分享", "AXButton", {}),
+    ("press #1", "汇款", "AXButton", {}),
+    ("press #1", "注册", "AXButton", {}),
+    ("press #1", "预订", "AXButton", {}),
+    ("press #1", "傳送", "AXButton", {}),
+]
+
+
+@pytest.mark.parametrize("line, name, role, kw", MORE_FLOOR)
+def test_more_commit_words_are_floor(line, name, role, kw):
+    action, sup, person, _ = run(line, name, role, **kw)
+    assert sup == [] and person == [line], (name, kw, sup)
+
+
+@pytest.mark.parametrize("name", ["規約に同意します", "I agree to the terms", "약관에 동의합니다"])
+def test_a_check_box_that_agrees_is_classified_as_the_button_that_sends_the_form_asks(name):
+    assert run("press #1", name, "AXCheckBox")[:2] == ("allow", ["press_check_box"])
+
+
+def _supervision(**brain):
+    sup = object.__new__(supervise.Supervision)
+    sup.brain = SimpleNamespace(
+        gate=SimpleNamespace(held_keys=lambda: set(), mouse_held=lambda: False, user_wait=UserWait()),
+        killswitch=SimpleNamespace(stopped=False),
+        interrupted=asyncio.Event(),
+        _log=lambda *a, **k: None,
+        **brain,
+    )
+    sup.classified, sup.question, sup.classifying, sup.answer = 0, None, None, None
+    sup._step, sup.private = STEP, lambda t: t
+    return sup
+
+
+def _box_cmd():
+    return parse_line(
+        "press #1", elements=parse_table(payload(dict(n=1, role="AXCheckBox", title="Reminders", x=2, y=2, w=24, h=8)))
+    )
+
+
+def test_more_than_max_classify_and_a_stop_ask_the_person():
+    sup = _supervision()
+    sup.classified = supervise.MAX_CLASSIFY
+    assert asyncio.run(sup.classify("press_check_box", _box_cmd())) is None and sup.classifying is None
+
+    sup = _supervision()
+    sup.brain.killswitch.stopped = True
+
+    async def stopped():
+        async with asyncio.timeout(1):  # does not wait CLASSIFY_WAIT_S
+            return await sup.classify("press_check_box", _box_cmd())
+
+    assert asyncio.run(stopped()) is None

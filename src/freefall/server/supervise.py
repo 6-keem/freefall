@@ -4,7 +4,9 @@ that a model on this computer carries out, without seeing the screen.
 The supervisor's MCP server calls only the `supervised_*` operations below.
 What they return is built from an allow-list: numbers, fixed words (states,
 command verbs, reason codes) and one short text, the executor's closing
-words, which goes through `Supervision.private` first. Never a frame, an element,
+words or question, which goes through `Supervision.private` first; for a
+classification also the target's own name and the step, made private the same
+way (below). Never a frame, an element,
 typed text, an error, a task title or a receipt or its path.
 
 `Supervision.private` covers links, what screen_redact and redact find, names
@@ -38,7 +40,9 @@ when that cannot be done). Never a value, a tooltip, a placeholder, a dialog,
 other page text or a log. The answer is one word of CLASSES. Only not_commit
 lets the line run without the person; any other text (invalid_answer), none
 within CLASSIFY_WAIT_S, a stop, or more than MAX_CLASSIFY per task ask the
-person as before. The gate decides first which lines may be classified at
+person as before. CLASSIFY_WAIT_S is short, as the line waits on the screen
+meanwhile: a supervisor has to poll the task's status about once a second
+(SKILL.md says so), and one that is slower only makes the person answer. The gate decides first which lines may be classified at
 all (SafetyGate._task_only): never one with a committing word in its names or
 dialog, one that names a recipient, a password, code or personal field, typed
 text with anything private in it (`_ordinary`), a send or submit the send

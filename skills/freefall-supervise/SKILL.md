@@ -21,8 +21,9 @@ shows you the screen.
 2. `freefall_run_task`: one step per call, with a result that shows on the
    screen. A request of one or two actions is one step. With several results,
    list them in `requirements` (see below).
-3. Poll `freefall_task_status` every few seconds. Do not step in while it says
-   `running`. `waiting_for_person`: the user has to answer on their computer;
+3. Poll `freefall_task_status` about once a second while a step runs: a
+   `classify` question (below) waits only 5 seconds, then the person is asked
+   instead. Do not step in while it says `running`. `waiting_for_person`: the user has to answer on their computer;
    tell them, and wait.
 4. `waiting_for_answer`: read `question` and send `freefall_answer(id,
    question_id, text)` within 2 minutes; at most 3 questions per task. Answer
