@@ -2909,6 +2909,17 @@ class Brain:
         self._human_refused = self._human_refused or bool(why and kind != "browser")
         return why
 
+    def _ask_for_human_check(self, result: RunResult) -> None:
+        """A line was refused for a check for a person that is still on the
+        newest screen, and the run ended without the planner telling the
+        person (no say, no done): the run asks the person itself."""
+        if not self._human_refused or result.status in ("done", "asked", "stopped", "error"):
+            return
+        newest = getattr(self.elements, "latest", None) if self.elements else None
+        if human_check.find(newest if newest is not None else self.table) in (None, "browser"):
+            return
+        result.status, result.summary, result.error = "asked", human_check.ASK, None
+
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
         # A release counts too: a declined `release mouse` lets go where the
         # button went down, not where the plan dropped it.
@@ -4727,6 +4738,7 @@ class Brain:
                 if under_lock is not None:
                     under_lock()
                 result = await self._run(task)
+                self._ask_for_human_check(result)
                 await self.send_guard.finish(result)
                 self._receipt(task, result)
                 return result

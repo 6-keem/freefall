@@ -33,7 +33,7 @@ KINDS = {
         re.I,
     ),
     "robot": re.compile(
-        r"\bi(?:'|’| a)m not a robot|\b(?:re|h)?captcha\b|verify (?:that )?you(?:'re| are) (?:a )?human"
+        r"\bi(?:'|’| a)m not a robot|(?:complete|solve) the (?:re|h)?captcha|verify (?:that )?you(?:'re| are) (?:a )?human"
         r"|are you (?:a )?human|human verification|prove you(?:'re| are) (?:a )?human"
         r"|ロボットではありません|ロボットでないことを|画像認証|로봇이 아닙니다|로봇이 아님|자동\s?입력\s?방지|보안\s?문자",
         re.I,
@@ -44,12 +44,15 @@ KINDS = {
         re.I,
     ),
     "code": re.compile(
-        r"one-time (?:code|password|passcode)|ワンタイム(?:パスワード|コード)|(?:確認|認証)コードを(?:送信|お送り)"
-        r"|일회용\s?(?:비밀번호|코드)|인증\s?번호(?:를|가)?\s?(?:발송|전송|보냈)",
+        r"(?:enter|type) (?:the |your )?(?:one-time|verification|security) (?:code|password|passcode)"
+        r"|(?:sent|texted|emailed) (?:you )?(?:a |an |the )?(?:one-time |verification |security )?(?:code|passcode)"
+        r"|ワンタイム(?:パスワード|コード)を入力|(?:確認|認証)コードを(?:送信|お送り|入力)"
+        r"|일회용\s?(?:비밀번호|코드)(?:를|을)?\s?입력|인증\s?번호(?:를|가)?\s?(?:발송|전송|보냈|입력)",
         re.I,
     ),
     "limit": re.compile(
-        r"too many requests|unusual traffic|rate limit|リクエストが多すぎ|アクセスが集中|요청이 너무 많|비정상적인 (?:트래픽|접근)",
+        r"too many requests|unusual traffic from your (?:computer|network|device)|rate limit (?:exceeded|reached)"
+        r"|リクエストが多すぎ|アクセスが集中|요청이 너무 많|비정상적인 (?:트래픽|접근)",
         re.I,
     ),
 }
@@ -59,6 +62,8 @@ TELL = (
     'retry it, and do not try to get around it. Tell the user with say "..." what the page asks, and stop; '
     "after they have done it, the task can go on."
 )
+# What the run tells the person when the planner was refused and said nothing.
+ASK = "The page asks for a check that a person is there. Please do it yourself, then ask me to go on."
 WAIT = (
     "{line} was not run: the page is checking the browser by itself. Do not press or reload anything: write "
     "wait 3000 and look again."
