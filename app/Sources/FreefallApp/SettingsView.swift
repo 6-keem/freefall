@@ -121,6 +121,7 @@ struct SettingsView: View {
             }
             startupSection
             safetySection
+            inputSection
             brainSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
@@ -159,6 +160,41 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
             }
+        }
+    }
+
+    /// Shown under the input options (issue #68).
+    static let inputNotice = "Both make tasks slower. Typing one key at a time can go wrong with input methods and in some apps, "
+        + "and sites can still tell automated input apart. Use them only where a page needs them and where the site allows "
+        + "automated use: that is your responsibility."
+
+    var inputSection: some View {
+        Section(header: FormHeader("Input")) {
+            Toggle(isOn: $state.typePerKey) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Type one key at a time")
+                    Text("For pages that react to each key, like suggestion lists. Background and Drive. Text with Korean, kana or kanji is typed the usual way, so this does not help suggestions that follow kana or kanji.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            if state.typePerKey {
+                Stepper(value: $state.keyIntervalMs, in: InputOptions.keyIntervalRange, step: 10) {
+                    HStack { Text("Between keys"); Spacer(); Text("\(state.keyIntervalMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                }
+            }
+            Toggle(isOn: $state.pointerPath) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Move the pointer through the way")
+                    Text("Before a click, drag or hover the pointer goes to the point in a straight line, at most 0.3 s a move, for menus that open on hover. Drive only.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            if state.pointerPath {
+                Stepper(value: $state.pointerStepMs, in: InputOptions.pointerStepRange, step: 5) {
+                    HStack { Text("Each step"); Spacer(); Text("\(state.pointerStepMs) ms").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                }
+            }
+            Text(Self.inputNotice).font(T.callout).foregroundStyle(P.ink2)
         }
     }
 
