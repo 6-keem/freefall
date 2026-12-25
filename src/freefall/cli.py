@@ -105,7 +105,7 @@ def _config_from_args(args) -> Config:
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
     cfg = load_config(getattr(args, "config", None), overrides, **extra)
-    from .audio.stt import normalize_language
+    from .audio.languages import normalize_language
 
     try:
         cfg.stt_language = normalize_language(cfg.stt_language)
@@ -969,7 +969,8 @@ async def _run_async(args, cfg: Config) -> int:
     from .providers import get_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
-    from .tasks import TaskStore, queue
+    from .safety.acting import held
+    from .tasks import Task, TaskStore, queue
     from .telemetry import Telemetry
 
     live = bool(args.live)
@@ -1181,14 +1182,32 @@ async def _run_async(args, cfg: Config) -> int:
                 brain.carry_sends(earlier)
                 brain.user_idle = monitor.idle_for if monitor else None
                 current.brain = brain
-            # The database outlives this process. A new request owns its notes,
-            # even if a previous command left an unfinished task active.
-            request = tasks.add(text, activate=True)
-            brain.note_task_id = request.id
-            out(f"task {i + 1}/{n}: {text}" if n > 1 else f"task: {text}")
-            result = await brain.run(text)
+            request: Task | None = None
+
+            def register() -> None:
+                nonlocal request
+                # A request that stopped on max_turns stayed active, the next run
+                # queued it, and every later prompt listed each earlier attempt
+                # (public #3034). Both the request's own row and those closes are
+                # written under the acting lock (Brain.run), so a run refused
+                # because another one acts has touched nothing.
+                # A dry-run takes no lock, so a task another run acts on now is not
+                # an earlier attempt.
+                stale = tasks.unfinished(text) if live or not held() else []
+                for old in stale:
+                    tasks.done(old.id, reason="superseded by a re-run")
+                # The database outlives this process. A new request owns its notes,
+                # even if a previous command left an unfinished task active.
+                request = tasks.add(text, activate=True)
+                brain.note_task_id = request.id
+                out(f"task {i + 1}/{n}: {text}" if n > 1 else f"task: {text}")
+                if stale:
+                    out(f"earlier unfinished tasks with this title closed: {', '.join(f'#{t.id}' for t in stale)}")
+
+            result = await brain.run(text, under_lock=register)
             results.append(result)
             # The planner can activate another task or finish this one explicitly.
+            assert request is not None  # register() ran before the first turn
             if result.status == "done" and (record := tasks.get(request.id)) and record.status != "done":
                 tasks.done(request.id)
             if n > 1:
@@ -1972,9 +1991,12 @@ def serve_notes(cfg: Config) -> list[str]:
         supplied = set(filter(None, (from_app or "").split(",")))
         where = "from Freefall.app (Keychain)" if src in supplied else "from this environment"
         notes.append(f"model {cfg.provider} uses {src}, {where}")
-    from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, loopback_url, safe_url, setting_detail
+    from .audio.languages import language_name
+    from .audio.local_speech import LOCAL_VENDOR
 
     if split_spec(cfg.stt)[0] == LOCAL_VENDOR:
+        from .audio.stt import LocalURLError, loopback_url, safe_url, setting_detail
+
         try:
             notes.append(
                 f"speech-to-text {cfg.stt} at {safe_url(loopback_url(cfg.base_url_unchecked(LOCAL_VENDOR)))}: "

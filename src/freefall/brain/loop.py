@@ -189,6 +189,14 @@ OPEN_AGAIN_S = 30.0
 SAME_LINE_LIMIT = 8
 SAME_LINE_QUIET_S = 1.0
 SAME_LINE_VERBS = frozenset({"click", "double", "drag", "scroll", "open", "el_press"})
+# Windows' Start takes a moment to open after the Windows key: a key line
+# streamed right behind it reached the client 0.12 ms later, before Start
+# could take the keys, so "Notepad" and its Return went to the window in front
+# (public #3045). The next key line after a Start-key line waits until a
+# changed frame shows the screen moved or the client reports the Start search
+# in front, for at most START_HOLD_S from the Start key.
+START_HOLD_S = 1.5
+START_HOLD_POLL_S = 0.02
 # Told after an app opened in Background mode (the client said `open: app`).
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
@@ -770,6 +778,39 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+SAY_STREAM_GAP_S = 0.03  # at most one say.partial per this many seconds after the first
+
+
+class SayStream(Protocol):
+    """A client that shows a say line's words while the model writes them.
+    `partial` shows the words so far; the complete line still comes through
+    the sink as today, and replaces them. `withdraw` takes back words whose
+    line never ran (stopped, rejected, the reply cut); it does nothing once
+    the complete line was sent."""
+
+    async def partial(self, text: str) -> None: ...
+    def withdraw(self) -> None: ...
+
+
+def say_so_far(buffer: str, parser: LineParser) -> str | None:
+    """The text of the say line `buffer` holds while it streams (no newline
+    yet), read by the same parser as the complete line: the buffer with its
+    closing quote added. None when the buffer is not (yet) a say line with
+    text, or the text cannot be read yet (an escape cut in half)."""
+    s = buffer.strip()
+    if parser.thinking or not s.lower().startswith("say"):
+        return None
+    q = next((c for c in s[3:].lstrip(" :") if c in "\"'"), None)
+    if q is None:
+        return None
+    for candidate in (s, s + q):
+        p = parse_line(candidate, width=parser.width, height=parser.height, index=parser.count, elements=None)
+        if isinstance(p, Command) and p.verb == "say":
+            text = p.args.get("text", "")
+            return text if text.strip() else None
+    return None
+
+
 class Brain:
     # A mutating line, or a line a `point` returns, that is denied, declined
     # or fails stops the run (public #296): the lines after it were planned
@@ -1056,12 +1097,20 @@ class Brain:
         # "address" (a browser's address bar), "" (neither). Only a hint:
         # `_opener_seen` decides whether it is open.
         self._in_opener = ""
+        # After a Start-key line on Windows: when it was sent (event-loop time)
+        # and the ring's change count before it; the next key line waits for
+        # Start (_hold_for_start). None: no hold.
+        self._start_key: tuple[float, int] | None = None
         self._focus_at: dict[int, list[dict]] = {}  # what had focus when each streamed line was planned
         self._spoke = False  # a say or answer line ran in this run
         self._answered = False  # an answer line ran since the last refused draw-only done
         self._draw_refused = False  # a done after only drawings was refused in this run
         self._ran_action = False  # an action (click, type, press, ...) ran in this run
         self._drew = False  # a drawing (box, circle, ...) ran in this run
+        # Where a say line's words go while the model still writes it (a
+        # client that shows them as they stream: `say.partial`); None sends
+        # the line only once it is complete. See _say_so_far.
+        self.say_stream: SayStream | None = None
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -2652,7 +2701,14 @@ class Brain:
         elif cmd.verb == "wait":
             res = await self._wait_line(cmd, frame, verdict)
         else:
+            await self._hold_for_start(cmd)
+            if self._stopping():
+                self._skip_stopped(cmd, timing, held, typed_state)  # stopped while Start opened
+                return
+            start_key = self._starts_windows_search(cmd)
             res = await self._execute(_flagged(cmd, verdict), frame)
+            if start_key and res.error is None:
+                self._start_key = (asyncio.get_running_loop().time(), changes0 or 0)
         if res.error == STOPPED_BEFORE_SEND:
             self._skip_stopped(cmd, timing, held, typed_state)  # the sink saw the stop before it posted
             return
@@ -3212,17 +3268,22 @@ class Brain:
         )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
+        unfinished = 0  # lines queued or dispatching: a streamed say waits for none
         watchers: list[asyncio.Task] = []
 
         async def dispatcher() -> None:
+            nonlocal unfinished
             while True:
                 item = await queue.get()
                 if item is None:
                     return
                 cmd, timing, assessment, plan = item
-                if self._hold is not None:
-                    await self._hold.wait()  # an overlapped step_done may still end the task
-                await self._dispatch(cmd, timing, frame, assessment, plan)
+                try:
+                    if self._hold is not None:
+                        await self._hold.wait()  # an overlapped step_done may still end the task
+                    await self._dispatch(cmd, timing, frame, assessment, plan)
+                finally:
+                    unfinished -= 1
                 if self.killswitch.stopped or timing.extra.get("skipped"):
                     continue  # the lines left in the queue are skipped as interrupted
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
@@ -3274,7 +3335,7 @@ class Brain:
         repeated = False
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected, last, repeated
+            nonlocal n_cmds, done_queued, rejected, last, repeated, unfinished
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -3341,11 +3402,15 @@ class Brain:
                 plan = self._plan(p)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, task=self.task, **plan))
                 assessments.append(assessment)
+                unfinished += 1
                 queue.put_nowait((p, t, assessment, plan))
                 if p.verb == "done":
                     done_queued = True
 
         guard = StreamGuard()
+        streamed_say: str | None = None  # the words of the say line streaming now, as last shown
+        streamed_any = False  # this reply showed a say line's words before the line was complete
+        streamed_at = 0.0  # time.monotonic() of the last words shown
         try:
             while (raw_chunk := await self._next_chunk(stream)) is not None:
                 now = self.clock.now()
@@ -3376,8 +3441,41 @@ class Brain:
                         stopped = True  # close the stream: nothing left in it runs
                         break
                     line_start = now if parser.buffer.strip() else None
+                    if streamed_say is not None:
+                        # The streamed line is complete. Run as a say line,
+                        # it replaces its words when it runs; read as anything
+                        # else (rejected, prose), its words go now.
+                        first = parsed[0] if parsed else None
+                        if not (isinstance(first, Command) and first.verb == "say"):
+                            self.say_stream.withdraw()
+                        streamed_say = None
                 else:
                     parser.feed(chunk)
+                if self.say_stream is not None and parser.buffer.strip():
+                    # A say line still streaming shows its words at once, but
+                    # only when it is the next line to run (every line before
+                    # it in this reply has run) and nothing has ended the
+                    # reply: the words come in the same order and in the same
+                    # cases as the complete line would. Its complete line
+                    # still runs as before and replaces them.
+                    words = (
+                        say_so_far(parser.buffer, parser)
+                        if not (unfinished or done_queued or rejected or self._refused_turn)
+                        and self._hold is None  # an overlapped step_done may still end the task
+                        and not self._stopping()
+                        else None
+                    )
+                    # The first words at once, then at most one update per
+                    # SAY_STREAM_GAP_S: the card types on slower than a model
+                    # writes, so more would only cost the stream time.
+                    if (
+                        words is not None
+                        and words != streamed_say
+                        and (streamed_say is None or time.monotonic() - streamed_at >= SAY_STREAM_GAP_S)
+                    ):
+                        streamed_say, streamed_at = words, time.monotonic()
+                        streamed_any = True
+                        await self.say_stream.partial(words)
             else:
                 if guard.missing:
                     # A gap that was never filled: the lines after it never run.
@@ -3420,6 +3518,10 @@ class Brain:
             stopped = True  # close the model stream below
             raise
         finally:
+            if streamed_any and self.say_stream is not None:
+                # Every line of this reply has run or never will: words shown
+                # for a say line that did not run go away (a no-op after it ran).
+                self.say_stream.withdraw()
             self._lines_after = lambda: None
             stop_task.cancel()
             if replan_task:
@@ -3635,6 +3737,61 @@ class Brain:
             return platform != "linux" or linux_desktop_has_launcher()
         except Exception:
             return False
+
+    def _starts_windows_search(self, cmd: Command) -> bool:
+        """`cmd` presses a Start key on Windows (win, win+s, ctrl+esc): the
+        Start search opens, but not at once (public #3045)."""
+        if cmd.verb != "press" or self.cfg.dry_run:
+            return False
+        try:
+            return resolve_platform(self.cfg.platform) == "windows" and self._opens_app_search(cmd)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _key_line(cmd: Command) -> bool:
+        """A line whose keys go wherever keyboard focus is: typing, a key
+        press, or holding a key (not the mouse button)."""
+        if cmd.verb in ("type", "press"):
+            return True
+        return cmd.verb == "hold" and cmd.args.get("key") != "mouse"
+
+    def _start_in_front(self) -> bool:
+        """The client reports the Start search (SearchHost, Start) in front."""
+        try:
+            front = self.frontmost_app()
+            return isinstance(front, str) and bool(APP_SEARCH_APPS["windows"].search(front.strip()))
+        except Exception:
+            return False
+
+    async def _hold_for_start(self, cmd: Command) -> None:
+        """Right after a Start-key line, hold the next key line until Start
+        shows: a changed frame since the Start key, or the Start search in
+        front; at most START_HOLD_S after the Start key. Any other action
+        line ends the hold: a click picks its own target. Only a wait, a
+        drawing or a line that does nothing on screen keeps it for the next
+        key line. The line is sent after the cap either way; what it reached
+        is judged as before."""
+        pending = self._start_key
+        if pending is None:
+            return
+        if not self._key_line(cmd):
+            if cmd.verb in MUTATING:
+                self._start_key = None
+            return
+        self._start_key = None
+        sent, changes0 = pending
+        loop_ = asyncio.get_running_loop()
+        deadline = sent + START_HOLD_S
+
+        def shows() -> bool:
+            return getattr(self.ring, "changes", 0) > changes0 or self._start_in_front()
+
+        seen = shows()
+        while not seen and not self._stopping() and (left := deadline - loop_.time()) > 0:
+            await asyncio.sleep(min(START_HOLD_POLL_S, left))
+            seen = shows()
+        self._log("start_hold", line=cmd.verb, ms=round((loop_.time() - sent) * 1000), seen=seen)
 
     def _chat_context(self) -> bool:
         """Return or a Send button here may send a message: the app is a chat
@@ -4530,12 +4687,17 @@ class Brain:
         return None
 
     # -------------------------------------------------------------------- run
-    async def run(self, task: str) -> RunResult:
+    async def run(self, task: str, *, under_lock: Callable[[], None] | None = None) -> RunResult:
         """Run a task. Held keys and buttons are released however it ends,
         including a cancel (user stop, session closed) or an unexpected error.
-        A run that acts holds the acting lock (safety/acting.py) throughout."""
+        A run that acts holds the acting lock (safety/acting.py) throughout.
+        `under_lock` runs once that lock is held, before planning, and at once
+        for a run that takes no lock (Dry-run, Guide): where the CLI registers
+        the request it works on (public #3034)."""
         with self.acting():
             try:
+                if under_lock is not None:
+                    under_lock()
                 result = await self._run(task)
                 await self.send_guard.finish(result)
                 self._receipt(task, result)

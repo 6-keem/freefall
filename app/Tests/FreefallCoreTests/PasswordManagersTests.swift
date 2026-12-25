@@ -43,10 +43,10 @@ import Testing
     }
 
     /// A window in front: layer 0, fully opaque, shared with capture.
-    static func front(_ pid: Int32, _ r: CGRect, alpha: Double = 1, shared: Int = 1,
+    static func front(_ pid: Int32, _ r: CGRect, alpha: Double = 1, shared: Int = 1, layer: Int = 0,
                       owner: String = "FixtureApp", title: String = "FixtureApp") -> [String: Any] {
         var w = window(pid, owner, title, r)
-        w[kCGWindowLayer as String] = NSNumber(value: 0)
+        w[kCGWindowLayer as String] = NSNumber(value: layer)
         w[kCGWindowAlpha as String] = NSNumber(value: alpha)
         w[kCGWindowSharingState as String] = NSNumber(value: shared)
         return w
@@ -104,6 +104,27 @@ import Testing
         let bundles: [pid_t: String] = [10: "com.apple.Safari", 50: "com.apple.systempreferences"]
         #expect(PasswordManagers.rects(windows, capturedPID: 50) { bundles[$0] } == [CGRect(x: 200, y: 0, width: 200, height: 300)])
         #expect(PasswordManagers.rects(windows) { bundles[$0] }.isEmpty)
+    }
+
+    @Test func privateModeTargetsOwnNonCoveringWindowsDoNotCarveItsVault() {
+        // Sharing System Settings (pid 50): its own see-through, unshared or
+        // non-layer-0 window in front of "Passwords" is not captured covering
+        // it, so the vault stays fully masked. An opaque shared layer-0
+        // window of the target does cover it.
+        let vault = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let vaultWindow = Self.window(50, "System Settings", "Passwords", vault)
+        let bundles: [pid_t: String] = [50: "com.apple.systempreferences"]
+        let front = CGRect(x: 0, y: 0, width: 200, height: 300)
+        for w in [
+            Self.front(50, front, alpha: 0.5, owner: "System Settings", title: "Wi-Fi"),
+            Self.front(50, front, shared: 0, owner: "System Settings", title: "Wi-Fi"),
+            Self.front(50, front, layer: 25, owner: "System Settings", title: "Wi-Fi"),
+        ] {
+            #expect(PasswordManagers.rects([w, vaultWindow], capturedPID: 50) { bundles[$0] } == [vault])
+        }
+        let opaque = Self.front(50, front, owner: "System Settings", title: "Wi-Fi")
+        #expect(PasswordManagers.rects([opaque, vaultWindow], capturedPID: 50) { bundles[$0] }
+                == [CGRect(x: 200, y: 0, width: 200, height: 300)])
     }
 
     @Test func privateModeNormalTargetStillCoversABackgroundVault() {

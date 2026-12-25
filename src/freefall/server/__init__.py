@@ -25,7 +25,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 
 from ..config import ConfigError
 from ..redact import redact
-from .dispatch import DryRunOnly, MissingKey
+from . import session as session_mod
 from .session import Session
 
 
@@ -132,7 +132,8 @@ class Hub:
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws, task_ids=self.task_ids)
+        # The task path loads once session.created is out (Session.create).
+        s = Session(self.cfg, ws, task_ids=self.task_ids, defer_task_path=True)
         try:
             async with asyncio.timeout(10):
                 raw = await ws.recv()
@@ -156,9 +157,9 @@ class Hub:
             async for msg in ws:
                 try:
                     await s.receive(msg)
-                except DryRunOnly as exc:
+                except session_mod.DryRunOnly as exc:
                     await s.emit("error", code="dry_run_only", message=str(exc))
-                except MissingKey as exc:
+                except session_mod.MissingKey as exc:
                     await s.emit("error", code="missing_key", message=str(exc))
                 except ConfigError as exc:
                     # A model spec no request can use (public #2487): say what to

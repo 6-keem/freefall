@@ -305,7 +305,21 @@ LOOP_EXTRA = {
     ),
 }
 LOOPISH = {**LOOP_SCENARIOS, **LOOP_EXTRA}
-ALL_SCENARIOS = {**SCENARIOS, **LOOPISH}
+# Run only by name (not in "all"): the answer task with a written answer of
+# a few sentences, the length of a real one, so the card's time to its first
+# words and to the whole answer differ by the time the model takes to write it.
+ANSWER_EXTRA = {
+    "answer-long": Scenario(
+        "answer-long",
+        "What does the result label say?",
+        'say "The result label under the search field says No search yet. Nothing has been searched in this '
+        "window so far, so there are no results to show. Type a name into the search field and press the "
+        'Search button, and the label will list what was found."\ndone "answered"\n',
+        "answer",
+        audio="answer",
+    ),
+}
+ALL_SCENARIOS = {**SCENARIOS, **LOOPISH, **ANSWER_EXTRA}
 
 RESULTS = [(40, 250 + 26 * i, 400, 270 + 26 * i) for i in range(3)]
 OPENED = (40, 340, 400, 356)
@@ -641,6 +655,9 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
     seq = 0
     marks: dict[str, float] = {}
     said: list[str] = []
+    # What the answer card was sent, in order: streamed words (str), a
+    # withdrawal (None), a complete say line (("whole", text)).
+    card: list = []
     acted: list[str] = []
     final: dict = {}
     done = asyncio.Event()
@@ -739,6 +756,9 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
             mode="background",
             input_backend="sim",
             target_app="FixtureSim",
+            # Shows a say line's words while they stream, as the Mac app does
+            # (a brain without it sends each line only when it is complete).
+            capabilities=["say.stream"],
         )
         await frame([0, 0, W, H])
         hb = asyncio.create_task(heartbeat())
@@ -766,10 +786,20 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
                         if data.get("target"):
                             mark("feedback")
                             mark("pointer")
+                    elif kind == "say.partial":
+                        # Words of a say line still streaming: the card shows them.
+                        if data.get("withdrawn"):
+                            card.append(None)
+                        elif data.get("text"):
+                            mark("feedback")
+                            mark("answer")
+                            card.append(data["text"])
                     elif kind == "say":
                         mark("feedback")
                         mark("answer")
+                        mark("answer_full")
                         said.append(data.get("text", ""))
+                        card.append(("whole", data.get("text", "")))
                     elif kind == "computer.commands":
                         mark("feedback")
                         if any(c.get("target") for c in data["cmds"]):
@@ -818,6 +848,11 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
         if sc.expect == "never"
         else final.get("state") == "done" and reached
     )
+    # The card shows the same answer, only earlier: streamed words are always
+    # the start of the complete line that follows them, and never stay on the
+    # card without one.
+    same_card = card_consistent(card)
+    ok = ok and same_card
     end = marks.get("speech_end")
 
     def since(key):
@@ -832,6 +867,9 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
         "pointer_ms": since("pointer"),
         "action_ms": since("action"),
         "answer_ms": since("answer"),
+        "answer_full_ms": since("answer_full"),
+        "answer_streamed": any(isinstance(c, str) for c in card),
+        "same_card": same_card,
         "done_ms": since("done"),
         "acted": acted,
     }
@@ -839,6 +877,26 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
         out["capture_ms"] = [round(x, 2) for x in fx.capture_ms]
         out["encode_ms"] = [round(x, 2) for x in fx.encode_ms]
     return out
+
+
+def card_consistent(card: list) -> bool:
+    """True when every run of streamed words (str) grows into the complete
+    say line that ends it (("whole", text)), or is taken back (None) before
+    anything else is shown: the card never shows words the answer does not
+    start with, and none stay without their line."""
+    words: str | None = None
+    for item in card:
+        if isinstance(item, str):
+            if words is not None and not item.startswith(words):
+                return False
+            words = item
+        elif item is None:
+            words = None
+        else:
+            if words is not None and not item[1].startswith(words):
+                return False
+            words = None
+    return words is None
 
 
 def merged_ms(spans: list[tuple[float, float]]) -> float:

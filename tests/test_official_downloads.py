@@ -127,9 +127,22 @@ def test_the_readme_top_names_the_official_links():
     note = top[top.index("**Official links**") :]
     assert "[freefall.run](https://freefall.run), the only Freefall website we own" in note
     assert re.search(REPO_URL + r"/releases", note) and "Releases page" in note
-    assert "Not ours: freefall.site, freefall.sh and look-alike repos" in note
-    for name in ("freefall.site", "freefall.sh"):
-        assert not re.search(r"\]\([^)]*" + re.escape(name), note) and "://" + name not in note
+    # Every look-alike in scripts/lookalikes.txt (the one list; the website keeps
+    # the same names) is on the "Not ours" line, as plain text.
+    names = lookalikes()
+    not_ours = [line for line in note.splitlines() if line.startswith("> - Not ours:")]
+    assert len(not_ours) == 1, "the Official links note has no single '> - Not ours:' line"
+    missing = [n for n in names if not re.search(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-]|\.\w)", not_ours[0])]
+    assert missing == [], f"the Not ours line does not name: {missing}"
+    for name in names:
+        assert not re.search(r"\]\([^)]*" + re.escape(name), text) and "://" + name not in text, name
+
+
+def lookalikes() -> list[str]:
+    lines = (ROOT / "scripts" / "lookalikes.txt").read_text(encoding="utf-8").splitlines()
+    names = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    assert names, "scripts/lookalikes.txt lists no site or repo"
+    return names
 
 
 @pytest.mark.skipif(not PUBLIC.is_dir(), reason="dev tree only")
