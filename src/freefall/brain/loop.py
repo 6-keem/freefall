@@ -3184,12 +3184,18 @@ class Brain:
         such a frame, wait up to SPARSE_WAIT_S for one with a fuller table.
         If none comes, the sparse one is planned on, and blocks, as before."""
         end = self.clock.now() + SPARSE_WAIT_S
+        stop = lambda: self.killswitch.stopped or self.interrupted.is_set()  # noqa: E731
         while (
             self.cfg.supervision.sparse(self.table)
-            and not self.killswitch.stopped
+            and not self.cfg.supervision.failed  # already blocked for this step: nothing to gain
+            and not stop()
             and (left := end - self.clock.now()) > 0
         ):
-            if await self.ring.wait_for(lambda f, seq=frame.seq: f.seq > seq, left, poll=0.1) is None:
+            # A stop ends the wait at once (the kill switch has no event to wait on).
+            if (
+                await self.ring.wait_for(lambda f, seq=frame.seq: stop() or f.seq > seq, left, poll=0.1) is None
+                or stop()
+            ):
                 break
             frames = self.ring.latest(self.cfg.frames_per_turn)
             frame = self._turn_frame = frames[-1]

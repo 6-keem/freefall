@@ -6,11 +6,14 @@ up; no model, no real screen or input."""
 
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from freefall.brain import loop
 from freefall.mcp import Bridge, build
+from freefall.safety.killswitch import KillSwitch
 from freefall.server import supervise
 
 from test_elements import client, payload, table
@@ -79,6 +82,39 @@ def test_a_screen_that_stays_sparse_still_withholds_the_question(monkeypatch):
     monkeypatch.setattr(loop, "SPARSE_WAIT_S", 0.3)
     got, _ = asyncio.run(asked(monkeypatch, shows_after=None))
     assert got["state"] == "finished" and "question" not in got
+
+
+def test_esc_twice_ends_the_wait_at_once():
+    """The kill switch (Esc twice, set from another thread) cancels no task:
+    the wait must notice it itself."""
+
+    class Ring:
+        async def wait_for(self, predicate, timeout, poll=None):
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                if predicate(SimpleNamespace(seq=1)):
+                    return SimpleNamespace(seq=1)
+                await asyncio.sleep(poll)
+            return None
+
+    kill = KillSwitch()
+    brain = SimpleNamespace(
+        clock=SimpleNamespace(now=time.monotonic),
+        cfg=SimpleNamespace(supervision=supervise.Supervision.__new__(supervise.Supervision)),
+        killswitch=kill,
+        interrupted=asyncio.Event(),
+        ring=Ring(),
+        table=table(*LOADING),
+    )
+    brain.cfg.supervision.failed = False
+
+    async def run():
+        asyncio.get_running_loop().call_later(0.2, kill.trigger, "Esc pressed twice")
+        started = time.monotonic()
+        await loop.Brain._fuller_table(brain, [], SimpleNamespace(seq=1))
+        return time.monotonic() - started
+
+    assert asyncio.run(run()) < 1.0  # SPARSE_WAIT_S is 3 s
 
 
 def test_only_a_sparse_table_waits():
