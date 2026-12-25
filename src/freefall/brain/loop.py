@@ -61,6 +61,7 @@ from ..providers.base import (
 )
 from ..redact import error_text
 from .. import personal_fields
+from .. import unseen_field
 from ..screen_redact import find as find_private
 from ..screen_redact import make as make_redactor
 from . import first_press, settle
@@ -2032,6 +2033,16 @@ class Brain:
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
+    def _unseen_field_asks(self, cmd: Command, frame, v: Verdict) -> Verdict:
+        """Typing into, or focusing, a field of which nothing is drawn asks,
+        whatever the confirmations setting (unseen_field.py)."""
+        if v.action == "deny" or v.force or not unseen_field.applies(cmd):
+            return v
+        if not unseen_field.blank(frame, self.table, command_element(cmd)):
+            return v
+        self._log("unseen_field_ask", line=cmd.raw)
+        return Verdict("confirm", unseen_field.REASON, v.risk, v.decision_ms, v.backend, force=True)
+
     def reads_tables(self) -> bool:
         """This session reads element tables from the client (it has sent
         one), so a frame without one is a failed read."""
@@ -2642,7 +2653,8 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            asked = self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
+            asked = self._unseen_field_asks(cmd, frame, self._secure_focus_asks(cmd, await assessment))
+            asked = self._resend_verdict(cmd, asked, sends)
             verdict = await self._finalize(cmd, self.send_guard.verdict(cmd, asked))
             self.send_guard.answered(verdict)
         timing.extra["verdict"] = verdict.action

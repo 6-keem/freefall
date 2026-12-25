@@ -1619,3 +1619,70 @@ fn pointer_lines_on_an_expired_frame_fail_closed() {
     );
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
 }
+
+#[test]
+fn typing_goes_only_into_a_field_the_person_can_see() {
+    // #96: a field too small to be seen, or one outside the window, is never
+    // typed into or focused for typing; nothing reaches the backend.
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let field = |title: &str, rect: [i64; 4]| AxNode {
+        role: "field".into(),
+        title: Some(title.into()),
+        enabled: true,
+        owner: Some(APP),
+        rect,
+        ..Default::default()
+    };
+    h.tree
+        .borrow_mut()
+        .extend([field("Note", [300, 400, 200, 30]), field("Extra", [300, 300, 2, 2])]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["elements"][0]["title"], json!("Extra"));
+    let el = |n| json!({"table": "t1", "n": n});
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "type #1 \"Sam Sample\"", "frame_seq": 1, "mode": "background", "element": el(1)},
+            {"cmd_id": "c2", "line": "type #1 \"Sam Sample\"", "frame_seq": 1, "mode": "background", "element": el(1), "confirmed": true},
+            {"cmd_id": "c3", "line": "press #1", "frame_seq": 1, "mode": "background", "element": el(1)},
+            {"cmd_id": "c4", "line": "type #2 \"Tea at noon\"", "frame_seq": 1, "mode": "background", "element": el(2)},
+        ]),
+    );
+    for refused in &r[..3] {
+        let why = refused["error"].as_str().expect("refused");
+        assert_eq!(why, "field_not_shown: the field is too small to be seen", "{refused}");
+    }
+    assert_eq!(r[3]["observed"]["via"], json!("ax-insert"));
+    assert_eq!(h.acted.borrow().len(), 1, "only the field that is shown was acted on");
+
+    // Plain typing goes to the focused field: the same rule.
+    for (rect, refused) in [
+        ([300, 300, 2, 2], Some("the field is too small to be seen")),
+        ([-400, 300, 200, 30], Some("the field is outside the window")),
+        ([300, 400, 200, 30], None),
+    ] {
+        h.tree.borrow_mut().clear();
+        h.tree.borrow_mut().push(AxNode {
+            focused: true,
+            ..field("Extra", rect)
+        });
+        let r = command(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": "t", "line": "type \"Sam Sample\"", "frame_seq": 1, "mode": "background"}]),
+        );
+        match refused {
+            Some(why) => assert_eq!(r[0]["error"], json!(format!("field_not_shown: {why}")), "{rect:?}"),
+            None => assert_eq!(r[0]["ok"], json!(true), "{}", r[0]),
+        }
+    }
+    assert_eq!(
+        h.posted.borrow().len(),
+        1,
+        "keys went out for the field that is shown only"
+    );
+}

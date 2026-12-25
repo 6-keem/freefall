@@ -671,6 +671,11 @@ impl<T: Transport> Client<T> {
         {
             return Err(privacy::SECURE_FIELD.into());
         }
+        if matches!(line, Line::Type { .. })
+            && let Some(why) = self.types_into_hidden()
+        {
+            return Err(format!("{}: {why}", privacy::FIELD_NOT_SHOWN));
+        }
         let via = self.post(&c.cmd_id, &events, target)?;
         match line {
             Line::Click { x, y, .. } | Line::Double { x, y } => {
@@ -734,6 +739,16 @@ impl<T: Transport> Client<T> {
                 true
             }
         }
+    }
+
+    /// Why the focused field of the bound target may not be typed into
+    /// (#96), or None: none is focused, or the tree cannot be read, so it is
+    /// not known.
+    fn types_into_hidden(&mut self) -> Option<&'static str> {
+        let target = self.binding()?;
+        let (_, m) = self.clicked_in()?;
+        let tree = self.b.ax.tree(target, m.region, m.frame).ok()?;
+        privacy::focused_not_shown(&tree, target, m.frame)
     }
 
     /// The last click, if any, and the frame to read the tree in.
@@ -886,6 +901,13 @@ impl<T: Transport> Client<T> {
         // before the `secure_field` check, whether or not the line carries the
         // yes: the user is never asked for a line that cannot run.
         let secure_row = current.role == privacy::SECURE_ROLE;
+        // Typing, or focus for typing, only into a field the person can see (#96).
+        let for_typing = matches!(action, AxAction::Insert(_))
+            || (matches!(action, AxAction::Focus | AxAction::Press)
+                && (secure_row || privacy::TYPING_ROLES.contains(&current.role.as_str())));
+        if for_typing && let Some(why) = privacy::not_shown([current.x, current.y, current.w, current.h], m.frame) {
+            return Err(format!("{}: {why}", privacy::FIELD_NOT_SHOWN));
+        }
         if self.cfg.mode == Mode::Background && secure_row {
             return Err(privacy::SECURE_BACKGROUND_FOCUS.into());
         }

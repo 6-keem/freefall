@@ -459,6 +459,53 @@ pub const SECURE_FIELD: &str = "secure_field";
 /// would focus the field and bring the app to the front. A click into the
 /// field (Background keys follow it) and then a confirmed `type` work.
 pub const SECURE_BACKGROUND_FOCUS: &str = "background_focus: a password field is focused before typing, which would steal the foreground in Background mode; click it, then type";
+/// The error of a line that would type into, or focus for typing, a field
+/// that is not visibly shown (#96), followed by why. Nothing is posted.
+pub const FIELD_NOT_SHOWN: &str = "field_not_shown";
+/// Frame pixels: a field narrower or lower than this, or with less of it
+/// inside the window, cannot be seen.
+pub const MIN_SHOWN: i64 = 3;
+/// Roles a field for typing has here.
+pub const TYPING_ROLES: [&str; 4] = ["field", "combobox", "document", SECURE_ROLE];
+
+/// Why a field at `rect` (frame pixels) is not visibly shown, or None. Only
+/// its size and place are read: whether something covers it, or the app
+/// hides it in another way, is not known here (the brain looks at the frame).
+pub fn not_shown(rect: [i64; 4], frame: [u32; 2]) -> Option<&'static str> {
+    let [x, y, w, h] = rect;
+    if w < MIN_SHOWN || h < MIN_SHOWN {
+        return Some("the field is too small to be seen");
+    }
+    let (x0, y0, x1, y1) = (
+        x.max(0),
+        y.max(0),
+        (x + w).min(frame[0] as i64),
+        (y + h).min(frame[1] as i64),
+    );
+    if x1 - x0 < MIN_SHOWN || y1 - y0 < MIN_SHOWN {
+        return Some("the field is outside the window");
+    }
+    None
+}
+
+/// The same for the field of the bound target that has keyboard focus; None
+/// when no field has it.
+pub fn focused_not_shown(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> Option<&'static str> {
+    fn walk(n: &AxNode, binding: TargetBinding) -> Option<&AxNode> {
+        if n.owner != Some(binding) {
+            return None;
+        }
+        if n.focused && (n.secure || TYPING_ROLES.contains(&n.role.as_str())) {
+            return Some(n);
+        }
+        n.children.iter().find_map(|c| walk(c, binding))
+    }
+    roots
+        .iter()
+        .find_map(|r| walk(r, binding))
+        .and_then(|n| not_shown(n.rect, frame))
+}
+
 const CONTROLS: [&str; 13] = [
     "button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider", "document",
     "terminal",
