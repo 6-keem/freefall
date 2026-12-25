@@ -76,14 +76,16 @@ public enum AXSearch {
     }
 
     /// The walk behind `elements` and the element table (`ElementReader`):
-    /// each listed element with its AX handle, and whether a cap stopped it
-    /// before the whole tree was read.
+    /// each listed element with its AX handle, the dialog and list row it is
+    /// in, and whether a cap stopped it before the whole tree was read.
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int,
-                        neverTouchBundleIDs: Set<String> = []) -> (String?, [(AXNode, AXElementInfo)], cut: Bool) {
+                        neverTouchBundleIDs: Set<String> = [])
+        -> (String?, [(AXNode, AXElementInfo, dialog: AXNode?, row: AXNode?)], cut: Bool)
+    {
         guard let a, let m = mapping else { return (nil, [], false) }
         if NeverTouchApps.blocksApp(bundleID: a.bundleIdentifier, ids: neverTouchBundleIDs) { return (nil, [], false) }
         let root = AXNode.application(pid: a.processIdentifier)
-        var out: [(AXNode, AXElementInfo)] = []
+        var out: [(AXNode, AXElementInfo, dialog: AXNode?, row: AXNode?)] = []
         let windows = root.allWindows
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
@@ -92,14 +94,18 @@ public enum AXSearch {
         // Each node with the nearest named ancestor and the dialog text it
         // inherits (ElementContext), for the brain's safety gate, and the
         // open container it sits in (`layer`).
-        // The last field is true only for an open container's own entry.
-        var stack: [(AXNode, String, String, String?, Bool)] = windows.map { ($0, "", "", nil, false) }
+        // The flag is true only for an open container's own entry. Then the
+        // dialog's own node and the list row, for the check before acting.
+        var stack: [(AXNode, String, String, String?, Bool, AXNode?, AXNode?)] = windows.map { ($0, "", "", nil, false, nil, nil) }
         // An open container starts with the dialog text of the dialog it sits
         // in (a popover in a "Delete account?" dialog window), as it would
         // have had walked from its window: the gate reads it.
-        stack += transient.reversed().map { ($0.node, "", ElementContext.inheritedDialogText($0.node), $0.layer, true) }
+        stack += transient.reversed().map {
+            let around = ElementContext.inheritedDialog($0.node)
+            return ($0.node, "", around?.text ?? "", $0.layer, true, around?.node, nil)
+        }
         var walk = BoundedWalk(stack, maxNodes: maxNodes)
-        while out.count < limit, let (n, ancestor, dialog, inherited, isRoot) = walk.next() {
+        while out.count < limit, let (n, ancestor, dialog, inherited, isRoot, dialogNode, outerRow) = walk.next() {
             // An open container is walked once, from its own entry: not again
             // from its window, nor from a dialog window it sits in (a popover
             // or sheet inside a dialog).
@@ -110,11 +116,12 @@ public enum AXSearch {
                 // the brain's gate can tell a click or typing lands in a
                 // password field; nothing under it is walked.
                 if let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
-                    out.append((n, AXElementInfo(role: "AXSecureTextField", x: r.x, y: r.y, w: r.w, h: r.h)))
+                    out.append((n, AXElementInfo(role: "AXSecureTextField", x: r.x, y: r.y, w: r.w, h: r.h), dialogNode, outerRow))
                 }
                 continue
             }
             let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
+            let row = role == "AXRow" ? n : outerRow
             let title = n.title, label = n.label
             if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
                 let id = n.identifier
@@ -130,15 +137,16 @@ public enum AXSearch {
                                                  id: id.nilIfEmpty, value: value.nilIfEmpty,
                                                  x: r.x, y: r.y, w: r.w, h: r.h,
                                                  help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
-                                                 dialog: dialog.nilIfEmpty, layer: layer)))
+                                                 dialog: dialog.nilIfEmpty, layer: layer), dialogNode, row))
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
             if !AXNode.textRoles.contains(role) {
                 let own = title.isEmpty ? label : title
                 let childAncestor = ElementContext.ancestor(role: role, ownName: own, inherited: ancestor)
-                let childDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own) ? dialogText(n, title: own) : dialog
-                walk.stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false) })
+                let isDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own)
+                let childDialog = isDialog ? dialogText(n, title: own) : dialog
+                walk.stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false, isDialog ? n : dialogNode, row) })
             }
         }
         return (a.localizedName, out, walk.unfinished)

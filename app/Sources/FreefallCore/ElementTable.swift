@@ -52,6 +52,10 @@ public struct ElementEntry<Ref> {
     public var actionable: Bool
     public var snapshot: ElementSnapshot
     public var ref: Ref
+    /// What the element's list row shows (`ElementContext.rowText`). Never sent.
+    public var row: String?
+    /// Reads the element's dialog and row again (`ElementSurroundings.changed`).
+    public var recheck: ((_ answers: Bool) -> String?)?
 
     public init(info: AXElementInfo, actionable: Bool, snapshot: ElementSnapshot, ref: Ref) {
         self.info = info
@@ -88,9 +92,9 @@ public enum ElementOrdering {
         return (out, items.count > out.count)
     }
 
-    /// Same elements, same names, same rects: the brain's table still holds.
+    /// Same elements, same names, same rects, same rows: the brain's table still holds.
     public static func sameTable<Ref>(_ a: [ElementEntry<Ref>], _ b: [ElementEntry<Ref>]) -> Bool {
-        a.count == b.count && zip(a, b).allSatisfy { $0.info == $1.info }
+        a.count == b.count && zip(a, b).allSatisfy { $0.info == $1.info && $0.row == $1.row }
     }
 }
 
