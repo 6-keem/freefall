@@ -242,8 +242,7 @@ class Folder:
             row["picture"] = f"{row['id']}-{row['repeat'] + 1}{which}.jpg"
             (self.path / row["picture"]).write_bytes(picture)
         self.rows.append(row)
-        with (self.path / "rows.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        append(self.path / "rows.jsonl", json.dumps(row, ensure_ascii=False))
 
     def finish(self, history: bool) -> Path:
         out = self.path / "report.md"
@@ -251,9 +250,19 @@ class Folder:
         out.write_text(text(self.meta, self.rows), encoding="utf-8")
         if history and self.rows:
             HISTORY.parent.mkdir(parents=True, exist_ok=True)
-            with HISTORY.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({**self.meta, **report.numbers(self.rows)}, ensure_ascii=False) + "\n")
+            append(HISTORY, json.dumps({**self.meta, **report.numbers(self.rows)}, ensure_ascii=False))
         return out
+
+
+def append(path: Path, line: str) -> None:
+    """One line at the end; after a line that an interrupt cut off, on a line of its own."""
+    cut = False
+    if path.exists() and path.stat().st_size:
+        with path.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            cut = f.read(1) != b"\n"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(("\n" if cut else "") + line + "\n")
 
 
 def describe(args, suite: Suite, picked: list[Scenario], s: Settings, seed: int, jobs: int, with_: list[str]) -> dict:
@@ -412,8 +421,9 @@ def _main(args) -> int:
     if args.resume:
         meta, rows = report.load(args.resume)
         now = {**describe(args, suite, picked, s, meta["seed"], jobs, with_), "ablate": names, "plans": digest}
-        now["compare"] = args.compare_kind
+        now.update(compare=args.compare_kind, simulate=args.simulate)
         same = ("suite", "model", "difficulty", "with", "settings", "commit", "ablate", "plans", "preset", "compare")
+        same += ("simulate",)  # another effect would be mixed into the same verdict
         differs = [k for k in same if meta.get(k) != now[k]]
         if differs:
             raise SuiteError(f"that run cannot go on: {', '.join(differs)} changed since it was started")
