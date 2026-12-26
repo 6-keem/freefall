@@ -10,7 +10,7 @@ import shutil
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -24,6 +24,7 @@ from freefall.config import load_config  # noqa: E402
 from lab.judge import judge, measures  # noqa: E402
 from lab.run import Ended, Record  # noqa: E402
 from lab.server import LabServer  # noqa: E402
+from loopback_http import LoopbackHTTPServer  # noqa: E402
 from lab.suite import BUILTIN, KINDS, SuiteError, digest_of, load  # noqa: E402
 
 BROKEN = ROOT / "tests" / "lab_broken"
@@ -492,7 +493,7 @@ class FakeOllama:
                 text = "".join(f"data: {json.dumps(c)}\n\n" for c in (words, usage)) + "data: [DONE]\n\n"
                 self.answer(text.encode(), "text/event-stream")
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.http = LoopbackHTTPServer(("127.0.0.1", port), Handler)
         self.http.daemon_threads = True
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, args=(0.05,), daemon=True).start()

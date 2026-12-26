@@ -1,5 +1,6 @@
 """One-shot CLI requests share a database, not a task's notes."""
 
+import sys
 from contextlib import closing
 from threading import Thread
 
@@ -9,6 +10,25 @@ from freefall.brain.prompt import system_prompt
 from freefall.providers.fake import FakeProvider
 from freefall.tasks import TaskStore
 from test_voice_local import _fake_capture
+
+
+class _CliSys:
+    """sys as cli sees it, with `platform` fixed; everything else is the real sys."""
+
+    def __init__(self, platform):
+        self.platform = platform
+
+    def __getattr__(self, name):
+        return getattr(sys, name)
+
+
+def pin_cli_platform(monkeypatch, platform="linux"):
+    """cli reads sys.platform as `platform` (as tests/test_windows_policy.py
+    pins it). On Windows cli refuses --live with --no-tap, since live input
+    there needs the Esc and user-input hooks. These tests check the acting
+    lock and the task rows, not that refusal, so they pin a platform cli has
+    no special case for and run the same on every host."""
+    monkeypatch.setattr(cli, "sys", _CliSys(platform))
 
 
 def run_request(monkeypatch, tmp_path, title, script, *, max_turns=3):
@@ -153,6 +173,7 @@ def run_live_with_a_second_run_during_it(monkeypatch, tmp_path, second_args):
     Returns the second run's exit code and the task rows it left behind, read before
     the first run goes on. Nothing real is injected: the input backend only records."""
     _fake_capture(monkeypatch)
+    pin_cli_platform(monkeypatch)
     monkeypatch.setattr("freefall.act.backend.make_input_backend", lambda live: DryRunBackend())
     seen = []
 

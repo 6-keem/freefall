@@ -20,7 +20,7 @@ def test_the_session_mode_comes_back_when_the_task_ends(own, task):
             await gate.wait()
             s.current = None
 
-        s.plan, s.scripted_ok = plan, lambda mode: True
+        s.plan, s.scripted_ok = plan, lambda mode, provider=None: True
         try:
             await s.start("write a poem in Notes", mode=task)
             await asyncio.sleep(0)
@@ -47,7 +47,7 @@ def test_a_stopped_task_and_a_refused_one_leave_the_mode_alone():
         async def plan(b, t, routine=None):
             await asyncio.Event().wait()
 
-        s.plan, s.scripted_ok = plan, lambda mode: True
+        s.plan, s.scripted_ok = plan, lambda mode, provider=None: True
         try:
             await s.start("write a poem in Notes", mode="dry-run")
             await s.stop()

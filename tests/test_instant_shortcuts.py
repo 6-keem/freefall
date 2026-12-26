@@ -138,7 +138,19 @@ def test_a_denied_shortcut_posts_nothing(monkeypatch):
     NoNetwork(monkeypatch)
 
     async def deny(
-        self, cmd, frame=None, context="", under="", targets=(), held=(), app=None, screen=(), blind="", task=""
+        self,
+        cmd,
+        frame=None,
+        context="",
+        under="",
+        targets=(),
+        held=(),
+        app=None,
+        screen=(),
+        blind="",
+        task="",
+        focus=(),
+        request=None,
     ):
         return Verdict("deny", "test: denied", 1.0)
 

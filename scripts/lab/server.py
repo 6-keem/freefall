@@ -6,6 +6,7 @@ the Ollama of the user's settings and notes their times."""
 from __future__ import annotations
 
 import json
+import socketserver
 import re
 import threading
 import time
@@ -24,6 +25,17 @@ TYPES = {
     "svg": "image/svg+xml",
     "png": "image/png",
 }
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """No getfqdn in server_bind: no reverse lookup, so no Local Network
+    prompt on macOS (tests/loopback_http.py)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 # What the scripted model presses away first, by the disturbance that shows it (lab.js).
 DISMISS = {
     "cookie_banner": '<button "Only necessary">',
@@ -84,7 +96,7 @@ class LabServer:
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # the brain or the tab went away in the middle: a stopped run
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.http.daemon_threads = True
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, args=(0.05,), daemon=True).start()

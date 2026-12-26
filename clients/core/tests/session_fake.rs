@@ -1383,6 +1383,9 @@ fn dry_run_types_nothing_so_it_is_never_refused() {
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     brain.expect("media.frame.meta");
+    // The focused password field reaches the brain by role only.
+    let state = brain.expect("client.state");
+    assert_eq!(state["ax_focus"], json!({"role": privacy::SECURE_ROLE, "title": ""}));
     brain.expect("ax.elements");
     let r = command(
         &mut brain,
@@ -1404,7 +1407,7 @@ fn typed_text_is_read_back_and_only_the_verdict_is_sent() {
     };
     h.tree.borrow_mut().push(field(Some("")));
     assert!(c.capture_once().unwrap());
-    for kind in ["media", "media.frame.meta", "ax.elements"] {
+    for kind in ["media", "media.frame.meta", "client.state", "ax.elements"] {
         brain.expect(kind);
     }
     let mut run = |value: Option<&str>, line: &str| {

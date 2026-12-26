@@ -5,6 +5,7 @@ Freefall is free and MIT licensed. Sponsors help us build and test it faster.
 ## Current sponsors
 
 - **[looot](https://looot.ai/?utm_source=freefall&utm_medium=readme&utm_campaign=sponsor&utm_content=sponsors-md)** sponsors Freefall. Its banner is at the top of the [README](README.md). looot connects your AI agent to the tools and accounts it needs to get work done, and it is open source too: [Star looot on GitHub](https://github.com/loootai/looot).
+- **[instabox](https://instabox.sh) by InsForge**: cloud macOS, Windows, Linux and GPU sandboxes for testing.
 
 ## Become a sponsor
 
