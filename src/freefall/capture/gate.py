@@ -11,6 +11,8 @@ THUMB = (96, 60)
 
 def fit_size(width: int, height: int, max_edge: int) -> tuple[int, int]:
     """Size with the long edge capped at max_edge, aspect kept, never upscaled."""
+    if width <= 0 or height <= 0 or max_edge <= 0:
+        raise ValueError("fit_size dimensions and max_edge must be positive")
     long_edge = max(width, height)
     if long_edge <= max_edge:
         return width, height
@@ -69,8 +71,9 @@ class ChangeGate:
     """Keep a frame when it differs from the last changed one, or when
     `heartbeat_s` has passed so the model never works from a stale view.
 
-    Three checks, cheapest first. The same gray pixels, byte for byte: no
-    change, nothing more to compute (an idle screen). The mean difference of a
+    Three checks, cheapest first. The same size and the same gray pixels,
+    byte for byte: no change, nothing more to compute (an idle screen). A new
+    size is always a change. The mean difference of a
     small thumbnail reaching `threshold`: a broad change (a new page, a
     dialog). Otherwise the largest change of any small cell: a typed
     character, a label or a checkbox that the thumbnail's mean averages away,
@@ -100,12 +103,15 @@ class ChangeGate:
         cells: Image.Image | None = None
         rect: list[int] = []
         same_size = self._last_gray is not None and self._last_gray.size == gray.size
-        if self.threshold > 0 and raw == self._last_bytes:
+        if same_size and self.threshold > 0 and raw == self._last_bytes:
             score, changed = 0.0, False
         else:
             th = gray.resize(THUMB, Image.Resampling.BILINEAR)
             score = diff_score(self.last_thumb, th)
-            changed = score >= self.threshold
+            # A new size always counts, even when the thumbnails match (one
+            # colour, or the same bytes transposed): it becomes the baseline,
+            # so the next frame's cell check runs at the new size.
+            changed = score >= self.threshold or not same_size
             local = LOCAL_PER_THRESHOLD * self.threshold
             if changed:
                 full = [0, 0, gray.width, gray.height]

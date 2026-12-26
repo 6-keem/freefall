@@ -3,10 +3,11 @@ down, command box open), so the first answer does not wait for it. Fake server."
 
 import asyncio
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from threading import Thread
 
 import pytest
+from loopback_http import LoopbackHTTPServer
 
 from freefall.config import Config
 from freefall.server import session as session_mod
@@ -31,7 +32,7 @@ def ollama():
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
     server.status = 200
     server.seen = seen
     Thread(target=server.serve_forever, daemon=True).start()

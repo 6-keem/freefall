@@ -78,7 +78,19 @@ def test_a_declined_line_shows_its_target_but_never_reaches_the_client(monkeypat
     from freefall.safety.gate import SafetyGate, Verdict
 
     async def risky(
-        self, cmd, frame=None, context="", under="", targets=(), held=(), app=None, screen=(), blind="", task=""
+        self,
+        cmd,
+        frame=None,
+        context="",
+        under="",
+        targets=(),
+        held=(),
+        app=None,
+        screen=(),
+        blind="",
+        task="",
+        focus=(),
+        request=None,
     ):
         return Verdict("confirm", "risk 0.90 >= 0.6", 0.9)
 

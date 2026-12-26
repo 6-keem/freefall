@@ -9,7 +9,7 @@ Since 2026-12-25 upstream comes in as a merge instead (`git merge
 upstream/main` on a branch of `privacy`, merged with a merge commit): the
 branch is published, so its history is not rewritten. A patch upstream has
 taken over is then removed by resolving to upstream's version, not by
-dropping a commit. Last merged: upstream 98c9b94.
+dropping a commit. Last merged: upstream 97ea463.
 
 When upstream merges the work a patch ports or overlaps, drop that commit
 in the rebase (`git rebase -i`, or `git rebase --onto`).
@@ -47,11 +47,11 @@ in the rebase (`git rebase -i`, or `git rebase --onto`).
 | 29 | Plain words with a space, typed after a click, do not ask | `type "山田 太郎"` right after a click that landed on nothing the element table names (a Safari web field) no longer asks "the focused element is unknown". Only on macOS with the front app known and no terminal, for text of plain words (letters, digits, marks, `.,'-` inside) with single half-width spaces, 120 characters at most; Space or Return as keys, line breaks, Tab, option-like or shell-like text, a known target and a click on a named control are checked as before. A click that opens an unlisted button would still take the space; the typed-text read-back catches a field that did not take the text. The exception also holds against upstream's `blind` check (296e5fd); the macOS client still refuses to type into a password field without a yes | issue #2539, PR #1368 (not ported: it checks focus in the client) | upstream verifies focus before typing |
 | 30 | Run logs and redaction miss fewer secrets | Later `type` lines, unterminated quotes and escaped values are scrubbed; a key on the 64 KB scan limit is read whole; GitHub, GitLab, AWS, Hugging Face, npm, Stripe, SendGrid and Twilio keys | PR #2922, #2784, #2742 (open), ported as is | upstream merges them |
 | 31 | Private mode masks a target password manager fully | Upstream has it since 98c9b94, and its version (the same rule) is used | merged upstream | gone: nothing of this patch is left |
-| 32 | The Dock's full-screen window does not block Drive clicks | Only a Dock window that covers every display it touches is skipped. Upstream skips the mouse pointer's own window the same way; both apply | issue #2693, PR #2695 (open), joined with patch 10 | upstream merges #2695 or #2748 |
-| 33 | Three macOS crashes | Command box growing (#2672), talk key release (#2285), Background input to Freefall itself (#2488) | PR #2740, #2522, #2491 (open), ported as is | upstream merges them |
+| 32 | The Dock's full-screen window does not block Drive clicks | Upstream has its own fix since 97ea463 (the Dock's display-covering window is replaced by its visible bar), and its version is used | merged upstream | gone: nothing of this patch is left |
+| 33 | Three macOS crashes | Command box growing (#2672) and talk key release (#2285): upstream's own fixes since 97ea463 are used. Background input to Freefall itself (#2488) stays: it is also refused at the element and the focus a line lands on | PR #2491 (open), ported as is | upstream merges #2491 |
 | 34 | Mixed-script and camelCase names ask | `Pay하기`, `Sendする`, `sendButton`, `apiKey`; PIN and account number fields in Korean and Japanese always ask. Brands such as SendGrid do not | issue #2252, PR #1892 (open) for the CJK part | upstream reads both |
 | 35 | Confirmations show control characters | `\r`, escape and direction characters are written out in the terminal question and the app's pill | issue #2301 | upstream fixes #2301 |
-| 36 | Talk shortcut stays off ⌃Space | The move is applied on every launch until a shortcut is saved | issue #1774 | upstream fixes #1774 |
+| 36 | Talk shortcut stays off ⌃Space | Upstream fixes #1774 since 97ea463, and its version is used | merged upstream | gone: nothing of this patch is left |
 | 37 | run_task's mode is per task; idle local capture stops | The session's own mode comes back when the task ends. A capture started for MCP without the app stops after 60 idle seconds, and each frame's memory is freed | issue #2268; PR #2080 (open) | upstream fixes both |
 | 38 | The Stopped pill says how to go on | "Stopped. Talk or type a new request." | PR #2360 (open), ported as is | upstream merges #2360 |
 | 39 | Text on screen is read when an app exposes few controls | On this computer, with the user's own languages; the first load runs in the background. Recognized text is checked like accessibility text, but a screen with nothing else still counts as not checked (gate 1) | PR #611 (open), joined with never touch | upstream merges #611 |

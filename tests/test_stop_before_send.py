@@ -160,7 +160,7 @@ def test_the_recheck_gets_the_same_plan_keywords():
     # `task` joins the plan keywords (public #131): the target check compares
     # the screen against the task, so the re-check needs it too. Everything the
     # plan produced still arrives unchanged.
-    assert set(first) == {"targets", "held", "app", "screen", "blind", "task"}
+    assert set(first) == {"targets", "held", "app", "screen", "blind", "focus", "request", "task"}
     assert {k: v for k, v in first.items() if k != "task"} == planned[0]
 
 

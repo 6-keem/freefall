@@ -116,6 +116,10 @@ class ElementTable:
     read_seq: int = -1  # the frame it was read for; frame_seq moves on while it stays unchanged
     cut: bool = False  # a text at a client's or our length cap: the rest of it is unknown
     off_centre: list[str] = field(default_factory=list)  # texts of elements left out below, partly on the frame
+    # Elements scrolled or collapsed out of view (`offscreen` on the wire),
+    # each marked "offscreen": True. For the safety gate's names only: never
+    # in the prompt, a click's target or an element line.
+    offscreen: list[dict] = field(default_factory=list)
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -180,46 +184,38 @@ def parse_table(data: dict) -> ElementTable:
         raise ValueError("invalid element table frame size")
     if not isinstance(els, list) or len(els) > MAX_WIRE_ELEMENTS:
         raise ValueError("invalid or oversized element list")
+    hidden = data.get("offscreen", [])
+    if not isinstance(hidden, list) or len(hidden) > MAX_WIRE_ELEMENTS:
+        raise ValueError("invalid or oversized offscreen element list")
     w, h = frame
     out: dict[int, dict] = {}
     seen: set[int] = set()
     cut, off_centre = False, []
     for e in els:
-        if not isinstance(e, dict):
-            raise ValueError("invalid element")
-        n, role = _int(e.get("n")), _clean_text(e.get("role"))
-        box = [_int(e.get(k)) for k in ("x", "y", "w", "h")]
-        if n is None or n < 1 or role is None or None in box or n in seen:
+        n = _int(e.get("n")) if isinstance(e, dict) else None
+        if n is None or n < 1 or n in seen:
             raise ValueError("invalid element")
         seen.add(n)
-        x, y, ew, eh = box
-        if role not in SECURE_ROLES:
+        el = _element(e, w, h)
+        if _clean_text(e.get("role")) not in SECURE_ROLES:
+            x, y, ew, eh = (e[k] for k in ("x", "y", "w", "h"))
             raw = [v for k in TEXT_KEYS if isinstance(v := e.get(k), str)]
             cut |= any(len(v) >= CLIENT_TEXT for v in raw)
             if x < w and y < h and x + ew > 0 and y + eh > 0:
                 off_centre += raw if not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h) else []
-        if ew <= 0 or eh <= 0 or not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h):
+        if el is None:
             continue  # not on the frame: the model cannot see it, so it does not get it
-        el: dict[str, Any] = {"role": role[:64], "x": x, "y": y, "w": ew, "h": eh}
-        # A password field is listed by role and frame only, so the gate can
-        # name it; whatever text a client sent with it is dropped.
-        for k in () if role in SECURE_ROLES else TEXT_KEYS:
-            v = _clean_text(e.get(k))
-            if v:
-                el[k] = v
-        if e.get("enabled") is False:
-            el["enabled"] = False
-        if e.get("layer") in LAYERS:
-            el["layer"] = e["layer"]
-        source = e.get("source")
-        if source is not None:
-            if source not in ("ax", "text"):
-                raise ValueError("invalid element source")
-            el["source"] = source
         out[n] = el
         if len(out) >= MAX_ELEMENTS:
             break
     capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
+    offscreen = []
+    for e in hidden:
+        if el := _element(e, w, h):
+            el["offscreen"] = True
+            offscreen.append(el)
+            if len(offscreen) >= MAX_ELEMENTS:
+                break
     return ElementTable(
         table,
         seq,
@@ -227,10 +223,42 @@ def parse_table(data: dict) -> ElementTable:
         h,
         out,
         truncated=data.get("truncated") is True or capped,
+        offscreen=offscreen,
         read_seq=seq,
         cut=cut,
         off_centre=off_centre,
     )
+
+
+def _element(e: Any, w: int, h: int) -> dict | None:
+    """One wire element as the brain keeps it; None when its centre is not
+    on the `w` x `h` frame. Raises ValueError when malformed."""
+    if not isinstance(e, dict):
+        raise ValueError("invalid element")
+    role = _clean_text(e.get("role"))
+    box = [_int(e.get(k)) for k in ("x", "y", "w", "h")]
+    if role is None or None in box:
+        raise ValueError("invalid element")
+    x, y, ew, eh = box
+    if ew <= 0 or eh <= 0 or not (0 <= x + ew // 2 < w and 0 <= y + eh // 2 < h):
+        return None
+    el: dict[str, Any] = {"role": role[:64], "x": x, "y": y, "w": ew, "h": eh}
+    # A password field is listed by role and frame only, so the gate can
+    # name it; whatever text a client sent with it is dropped.
+    for k in () if role in SECURE_ROLES else TEXT_KEYS:
+        v = _clean_text(e.get(k))
+        if v:
+            el[k] = v
+    if e.get("enabled") is False:
+        el["enabled"] = False
+    if e.get("layer") in LAYERS:
+        el["layer"] = e["layer"]
+    source = e.get("source")
+    if source is not None:
+        if source not in ("ax", "text"):
+            raise ValueError("invalid element source")
+        el["source"] = source
+    return el
 
 
 class ElementStore:

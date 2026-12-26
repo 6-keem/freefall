@@ -37,16 +37,21 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
                             keyboardSources: Int) -> (settings: CompanionSettings, moved: Bool) {
         var s = load(from: d)
         let stored = d.data(forKey: defaultsKey) != nil
-        // Nothing saved: ⌃Space is only the default, never a choice, so it
-        // moves on every launch and not just the first (#1774).
-        guard !(stored && d.bool(forKey: talkMovedKey)), s.talk == Shortcut.defaultTalk,
+        if !stored {
+            if SystemShortcuts.holds(s.talk, symbolicHotKeys: symbolicHotKeys, keyboardSources: keyboardSources) {
+                s.talk = SystemShortcuts.fallbackTalk
+                if s.stop == s.talk { s.stop = nil }
+            }
+            return (s, false)
+        }
+        guard !d.bool(forKey: talkMovedKey), s.talk == Shortcut.defaultTalk,
               SystemShortcuts.holds(s.talk, symbolicHotKeys: symbolicHotKeys, keyboardSources: keyboardSources)
         else { return (s, false) }
         s.talk = SystemShortcuts.fallbackTalk
         if s.stop == s.talk { s.stop = nil }
-        if stored { s.save(to: d) }
+        s.save(to: d)
         d.set(true, forKey: talkMovedKey)
-        return (s, stored)
+        return (s, true)
     }
 
     public func save(to d: UserDefaults) {

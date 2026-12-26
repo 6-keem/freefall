@@ -87,6 +87,7 @@ mod tests {
             rect: [10, 10, 100, 20],
             dialog: false,
             children: Vec::new(),
+            ..Default::default()
         }
     }
 

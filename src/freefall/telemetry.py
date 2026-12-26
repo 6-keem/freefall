@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from .clock import SessionClock
+from .private_dir import make_private_dir
+from .redact import redact_value
 from .typed_text import scrub as scrub_typed
 from .typed_text import scrub_obj as scrub_typed_obj
 
@@ -89,7 +91,7 @@ class Telemetry:
             d = Path(runs_dir)
             # Requests and model replies land here: a new runs dir and every log are owner-only.
             # An existing dir keeps the mode its owner gave it.
-            d.mkdir(mode=0o700, parents=True, exist_ok=True)
+            make_private_dir(d)
             self.path = d / f"{self.session_id}.jsonl"
             fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             self._fh = os.fdopen(fd, "a", encoding="utf-8")
@@ -103,7 +105,11 @@ class Telemetry:
             fields = {k: scrub(v, k) for k, v in fields.items()}
         rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
         # default: an object (a parsed line) is written as its scrubbed str().
-        self._fh.write(json.dumps(rec, default=lambda o: scrub_typed(str(o))) + "\n")
+        # Backstop: no key reaches runs/, whatever a caller put in any field.
+        # Each string is scrubbed (round-tripped through JSON first, so objects
+        # are covered), and the line stays valid JSON.
+        rec = redact_value(json.loads(json.dumps(rec, default=lambda o: scrub_typed(str(o)))))
+        self._fh.write(json.dumps(rec) + "\n")
         self._fh.flush()
 
     def close(self) -> None:
