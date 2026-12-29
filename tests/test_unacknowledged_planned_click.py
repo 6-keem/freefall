@@ -23,6 +23,7 @@ def make(script, mode="drive"):
     s.modes = {"dry-run", "background", "drive"}
     s.mode = mode
     s.consent = True
+    s.target_app, s.capture_mode = "com.example.App", "app"  # not the whole screen: a bare click does not ask
     s.ring.push(Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now()))
     sent = []
 
@@ -56,6 +57,7 @@ def test_a_disconnect_during_a_planned_click_ends_the_run_before_the_wait_times_
     s.modes = {"dry-run", "background", "drive"}
     s.mode = "drive"
     s.consent = True
+    s.target_app, s.capture_mode = "com.example.App", "app"
     s.ring.push(Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now()))
     sent = []
 

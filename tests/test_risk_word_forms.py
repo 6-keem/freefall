@@ -417,8 +417,8 @@ def test_cjk_adjacent_mild_and_imperative_words():
     assert local.risk_level("点击Quit") == 2.0
     assert local.risk_level("点击Ｓａｖｅ") == 2.0
     assert local.risk_level("点击Saver") == 0.0
-    assert local.imperative("帮我open")
-    assert local.imperative("请search一下")
+    # Upstream: English request verbs are read by decide/addressed.py, not imperative().
+    assert local.imperative("请打开一下")
     assert local.imperative("schließe das Fenster")  # German ß kept intact
 
 

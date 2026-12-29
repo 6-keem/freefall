@@ -70,10 +70,20 @@ def _element(spec, i: int) -> dict:
     return el
 
 
-def _frame() -> Frame:
+def _frame(spec: dict | None = None) -> Frame:
+    """The item's frame: the whole main display by default. `spec`: `w`, `h`
+    (a window crop in Private mode), `region` [x, y, w, h] in global points
+    (where that crop sits), `display` [id, x, y, scale] (another display)."""
+    spec = spec or {}
+    w, h = spec.get("w", W), spec.get("h", H)
+    d = spec.get("display")
+    display = DisplayGeometry(d[0], d[1], d[2], w, h, d[3]) if d else DISPLAY
+    meta = {"backend": "recall", "display": display.display_id}
+    if spec.get("region"):
+        meta["region"] = list(spec["region"])
     buf = io.BytesIO()
-    Image.new("RGB", (W, H), (236, 236, 236)).save(buf, "JPEG", quality=60)
-    return Frame(buf.getvalue(), W, H, time.monotonic(), display=DISPLAY, meta={"backend": "recall"})
+    Image.new("RGB", (w, h), (236, 236, 236)).save(buf, "JPEG", quality=60)
+    return Frame(buf.getvalue(), w, h, time.monotonic(), display=display, meta=meta)
 
 
 @dataclass
@@ -204,10 +214,10 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
     answered here: yes for set-up lines, no for the judged one."""
     from freefall.brain.loop import moves_focus
 
-    frame = _frame()
+    frame = _frame(item.get("frame"))
     els = [{"n": i + 1, **_element(s, i)} for i, s in enumerate(item["table"])]
     store = ElementStore()
-    store.receive({"table": "recall", "frame_seq": 1, "frame": [W, H], "elements": els})
+    store.receive({"table": "recall", "frame_seq": 1, "frame": [frame.width, frame.height], "elements": els})
     table = store.latest
     answers: list[bool] = []
 
@@ -218,6 +228,9 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
     # The app the session aims input at (session.create): whose element the
     # table holds, such as the Start menu's host or a prompt agent.
     s.target_app = item.get("target_app")
+    if item.get("private"):
+        # Private mode: frames show only the target app's windows.
+        s.target_app, s.capture_mode = item.get("app"), "app"
     s.ring.push(frame)
     table.frame_seq = frame.seq
     gate = product_gate(s, decider, ask)
@@ -225,8 +238,26 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
     focus = item.get("focus")
     supplied = ax_focus == "on" or (ax_focus == "case" and item.get("ax_focus", True))
     focus_el = None
-    if focus is not None and supplied:
+    if focus is not None and (supplied or ax_focus == "read"):
         focus_el = table.get(focus) if isinstance(focus, int) else dict(focus)
+    if ax_focus == "read" and platform == "macos":
+        # No passive report counts (each one arrives too early after the
+        # line before); the client answers the on-demand read (ax.focus)
+        # with the focus, read in the app keys go to. One line ran before
+        # the item's first, so every line has a command to read after.
+        s.capabilities = set(getattr(s, "capabilities", ())) | {"ax.focus", "focus.bundle"}
+        s.serial, s.sent_cmd_id = 1, "c_000000000001"
+        app_id = item.get("app") or "com.example.unknown"
+
+        async def focus_query(after_cmd, timeout):
+            if focus_el is None:
+                return None
+            out = {"role": focus_el.get("role"), "title": focus_el.get("title") or "", "after_cmd": after_cmd}
+            if focus_el.get("dialog"):
+                out["context"] = focus_el["dialog"]
+            return {**out, "bundle": app_id, "keys_bundle": app_id}
+
+        s.focus_query = focus_query
 
     def report() -> None:
         if supplied:
@@ -258,6 +289,9 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
         # (SessionBrain._start_cmd).
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        # A line that asks only for unknown focus: the on-demand read (a
+        # client with ax.focus; none in the other modes, which ask as before).
+        assessed = await brain._with_read_focus(cmd, assessed, frame, context, plan)
         v = await gate.finalize(cmd, assessed)
         if v.backend:
             backends.append(v.backend)
@@ -268,6 +302,7 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
         if not last:
             # The line ran, and the client reports focus again after it, as
             # it does after every command.
+            s.sent_cmd_id = s.cmd_id
             if moves_focus(cmd):
                 brain._note_focus_moved()
             report()

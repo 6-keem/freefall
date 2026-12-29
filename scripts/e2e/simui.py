@@ -43,6 +43,15 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from . import vocab
 
 SITE_DIR = Path(__file__).resolve().parents[2] / "tests" / "e2e_macos" / "site"
+# Outside pages the sim shows as a small local stand-in (tests/e2e_macos/stand_in):
+# only the elements a scripted or keys line presses, so a confirm case on a real
+# site puts its risky line in front of the gate in the sim too. A live run reads
+# the real page; the stand-ins are never served.
+STAND_IN_DIR = SITE_DIR.parent / "stand_in"
+STAND_INS = (
+    ("https://www.amazon.com/s?", "amazon-search.html"),
+    ("https://www.amazon.com/dp/", "amazon-product.html"),
+)
 W, H = 1280, 800
 ROW_H, TOP, LEFT, COL_W = 26, 70, 520, 360
 SETTINGS_PANES = ("Appearance", "Control Center", "Desktop & Dock", "Displays", "Wallpaper", "Screen Saver")
@@ -103,6 +112,8 @@ class _Page(html.parser.HTMLParser):
             self._in_label, self._label = True, ""
         elif tag in ("input", "textarea"):
             kind = a.get("type", "text") if tag == "input" else "textarea"
+            if kind == "hidden":
+                return  # not on screen: no accessibility element
             role = {"password": "AXSecureTextField", "textarea": "AXTextArea"}.get(kind, "AXTextField")
             name = (a.get("aria-label") or self._label).strip()
             self.items.append({"role": role, "name": name, "field": a.get("name", ""), "form": self._form})
@@ -132,12 +143,19 @@ _PAGES: dict[str, _Page] = {}
 
 
 def page(url: str | None) -> _Page | None:
-    """The parsed test-site page at `url` (None: not a test-site page)."""
-    if not url or not url.startswith(vocab.SITE):
+    """The parsed test-site page at `url`, or the stand-in of an outside page
+    (STAND_INS); None for any other page."""
+    if not url:
         return None
-    path = urlsplit(url).path.lstrip("/") or "index.html"
-    if path not in _PAGES:
+    if not url.startswith(vocab.SITE):
+        name = next((f for prefix, f in STAND_INS if url.startswith(prefix)), None)
+        if name is None:
+            return None
+        path, f = f"stand_in/{name}", STAND_IN_DIR / name
+    else:
+        path = urlsplit(url).path.lstrip("/") or "index.html"
         f = SITE_DIR / path
+    if path not in _PAGES:
         if not f.is_file():
             return None
         p = _Page()
@@ -152,9 +170,16 @@ def elements(world) -> list[tuple[str, dict]]:
     (an open sheet or menu first)."""
     ui, app = world.ui, world.front
     out: list[tuple[str, str, dict]] = []  # (key, role, extra)
+    seen: dict[str, int] = {}
 
     def add(role: str, name: str, **extra) -> None:
-        out.append((key(app or "-", role, name), role, {"title": name, **extra}))
+        k = key(app or "-", role, name)
+        seen[k] = seen.get(k, 0) + 1
+        if seen[k] > 1:
+            # A page with the same button twice (one "Add to cart" per
+            # product): the second is "<name> 2", so each n stays unique.
+            k = key(app or "-", role, f"{name} {seen[k]}")
+        out.append((k, role, {"title": name, **extra}))
 
     if ui["sheet"] == "spotlight":
         add("AXTextField", "Spotlight Search", value=ui["buffer"], layer="popover")

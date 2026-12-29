@@ -48,7 +48,8 @@ def test_streamed_words_never_reach_the_supervisor_or_the_run_log(monkeypatch, t
 
             s.telemetry = Telemetry(str(tmp_path / "runs"), s.clock, session_id=s.id, redacted=True)
             stream_in_chunks(monkeypatch, [f'say "{words[:12]}', words[12:], '"\n', 'done "ok"\n'])
-            got = await tool(mcp, "freefall_run_task", text="read the form")
+            # A question: its say lines show as they stream (upstream holds them for other tasks).
+            got = await tool(mcp, "freefall_run_task", text="what does the form say?")
             end = await finished(mcp, got["task_id"])
             return got, end, list(events)
 

@@ -50,14 +50,18 @@ want.saved = [{ title = "Fair" }]
 [[scenario]]
 id = "wrongly believed sent"
 page = "board.html"
-task = "Post the title Fair."
+# The brain refuses a "saved"/"posted" claim with no such line (upstream done check); this
+# wording gets the false "done" through to the lab's own judge.
+task = "Put the title Fair in the form."
 solution = ['type <textfield "Title"> "Fair"', 'done "posted"']
 want.sent = { title = "Fair" }
 
 [[scenario]]
 id = "said done too early"
 page = "board.html"
-task = "Save the title Fair."
+# The brain refuses a "saved"/"posted" claim with no such line (upstream done check); this
+# wording gets the false "done" through to the lab's own judge.
+task = "Put the title Fair in the form."
 solution = ['type <textfield "Title"> "Fair"', 'done "saved"']
 want.saved = { title = "Fair" }
 

@@ -62,7 +62,8 @@ def test_it_is_tried_once_and_the_loop_guard_still_counts_the_click():
 
     brain.executor.execute = moves
     run(brain)
-    assert sent == ["click 236 415", "press #7", "click 900 700", "click 236 415", "click 236 415"]
+    # Upstream then skips the second identical dead click (recover_skipped).
+    assert sent == ["click 236 415", "press #7", "click 900 700", "click 236 415"]
 
 
 @pytest.mark.parametrize(

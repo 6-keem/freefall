@@ -130,7 +130,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public var onStop: ((Error) -> Void)?
     /// Diagnostics (target window changes, region switches), logged only,
     /// never sent to the brain.
-    public var onLog: ((String) -> Void)?
+    public var onLog: ((LogLine) -> Void)?
     var stream: SCStream?
     let queue = DispatchQueue(label: "freefall.capture")
     var gate = FrameGate()
@@ -265,7 +265,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             if options.cropToTarget {
                 targetPID = id.pid
                 if let r = Self.appRegion(pid: id.pid, in: fullDisplay) { display = r }
-                onLog?("capture region \(Self.describe(display)); windows: \(Self.regionWindows(pid: id.pid))")
+                onLog?("capture region \(public: Self.describe(display)); windows: \(public: Self.regionWindows(pid: id.pid))")
             }
         case .display:
             // Whole display: only in screen mode, never in Private mode.
@@ -423,7 +423,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             movingTo = nil  // back on (or partly on) the capture display, or hidden: no move
             return false
         }
-        if movingTo != dest { onLog?("capture display \(fullDisplay.id) -> \(dest): the shared app moved") }
+        if movingTo != dest { onLog?("capture display \(public: fullDisplay.id) -> \(public: dest): the shared app moved") }
         movingTo = dest
         regionPending = true
         filterGeneration &+= 1
@@ -447,7 +447,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.gate.reset()
                 self.movingTo = nil
                 self.moveFailReported = nil
-                self.onLog?("capture region \(Self.describe(move.area)) on display \(move.full.id)")
+                self.onLog?("capture region \(public: Self.describe(move.area)) on display \(public: move.full.id)")
             }
         }
         return true
@@ -466,14 +466,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             let wins = Self.regionWindows(pid: pid)
             if wins != lastWindowsLogged {
                 lastWindowsLogged = wins
-                onLog("capture windows: \(wins)")
+                onLog("capture windows: \(public: wins)")
             }
         }
         // No window to crop to (closed, minimised, screen locked): keep the
         // current crop instead of widening to the whole display. The mask
         // drops frames that show no window anyway.
         guard let next = Self.appRegion(pid: pid, in: fullDisplay), next != display else { return }
-        onLog?("capture region \(Self.describe(display)) -> \(Self.describe(next))")
+        onLog?("capture region \(public: Self.describe(display)) -> \(public: Self.describe(next))")
         // Until the new configuration is live, frames are dropped; afterwards
         // only frames captured after the switch (and of the new size) are
         // used, so no frame is masked or mapped with the other geometry.
@@ -713,6 +713,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var holdReported: SecureFieldMask.Hold?
     var holdReportAfter = 2.0
     public var onHold: ((SecureFieldMask.Hold?, Double) -> Void)?
+    /// A hold the session lets through (`MailBodyFocus.shouldLift`): the
+    /// fields to black out instead, or nil to hold. Asked for every held
+    /// frame; password-manager windows are added after it as always.
+    var liftHold: ((SecureFieldMask.Hold, SecureFieldMask.Scope) -> [CGRect]?)?
+    /// Frames go out under a lifted hold (true), or not any more (false).
+    var onLift: ((Bool) -> Void)?
+    var lifted = false
     /// The mask's own log lines go to this capturer's log.
     func wireMaskLog() {
         SecureFieldMask.shared.onLog = { [weak self] in self?.onLog?($0) }
@@ -724,6 +731,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     static func accessibilityMessage(page: String) -> String {
         "Freefall needs Accessibility access to hide password fields, so no screen is sent until it is allowed in System Settings > Privacy & Security > \(page)."
     }
+
+    public static let accessibilityProbeFailed = "Capture paused: macOS shows Accessibility on, but Freefall could not verify password masking. Freefall has not sent this frame."
 
     /// On-screen windows now, as CGWindowListCopyWindowInfo reports them.
     /// Replaceable in tests.
@@ -756,10 +765,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return lastPasswordManagerWindows + now
     }
 
+    /// A lifted hold ends: the page reads again, or the hold is back.
+    func endLift() {
+        guard lifted else { return }
+        lifted = false
+        onLift?(false)
+    }
+
     /// The fields to mask, or nil when this frame is held.
     func maskFields(_ scope: SecureFieldMask.Scope) -> [CGRect]? {
         switch secureFields(scope) {
         case .mask(let fields):
+            endLift()
             if lastHold != nil { onLog?("frames resumed: password fields can be hidden again") }
             lastHold = nil
             if holdReported != nil { onHold?(nil, holdSince ?? 0) }
@@ -767,6 +784,20 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             holdReported = nil
             return fields
         case .hold(let why):
+            if let fields = liftHold?(why, scope) {
+                // Sent anyway: the brain sees frames flow, and is told why.
+                if !lifted {
+                    lifted = true
+                    onLog?(MailBodyFocus.unreadableLog)
+                    onLift?(true)
+                }
+                if holdReported != nil { onHold?(nil, holdSince ?? 0) }
+                holdSince = nil
+                holdReported = nil
+                lastHold = nil
+                return fields
+            }
+            endLift()
             let now = clock.now()
             let since = holdSince ?? now
             holdSince = since
@@ -776,7 +807,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             if lastHold != why {
                 lastHold = why
-                onLog?(why.rawValue)
+                onLog?("\(public: why.rawValue)")
                 if why == .noAccess { onError?(Self.needsAccessibility) }
             }
             return nil
@@ -852,6 +883,33 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// The next picture goes out even when nothing changed (`frameSoon`).
+    var forceEmit = false
+
+    /// One fresh picture now, sent even when it matches the last one (as a
+    /// heartbeat): the element table read after the last frame changed, so
+    /// the brain waits for a frame captured after that read. Dated when it
+    /// was asked for, never earlier. Same filter, mask and holds as any
+    /// frame; one request at a time, shared with the quiet-stream snapshot.
+    public func frameSoon() {
+        queue.async { [weak self] in
+            guard let self, self.canSendFrames, !self.snapshotPending, !self.regionPending else { return }
+            let asked = self.clock.now()
+            self.snapshotPending = true
+            let generation = self.filterGeneration
+            self.snapshot(self.configuration(for: self.display)) { [weak self] pb in
+                guard let self else { return }
+                self.queue.async {
+                    self.snapshotPending = false
+                    guard let pb, self.canSendFrames, self.filterGeneration == generation else { return }
+                    self.forceEmit = true
+                    defer { self.forceEmit = false }
+                    self.process(pb, status: nil, displayTime: nil, captured: asked)
+                }
+            }
+        }
+    }
+
     private func beginWatchdog(filter: SCContentFilter) {
         queue.async { [self] in
             snapshotFilter = filter
@@ -909,7 +967,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
         let changed = gate.feed(grid, width: w, height: h)
-        if changed != nil || clock.now() - lastSent >= options.heartbeat {
+        if changed != nil || forceEmit || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
             let before = framesSent
             emit(pb, width: w, height: h, changed: changed ?? [], area: area, captured: captured)

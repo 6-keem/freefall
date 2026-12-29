@@ -35,7 +35,7 @@ from .typed_text import scrub_obj as scrub_typed_obj
 # Fields that hold free text: the prompt context, the model's reply and
 # prose, transcripts, typed or read values. Logged as their length only.
 RAW_TEXT_KEYS = frozenset(
-    {"context", "text", "prose", "raw", "utterance", "transcript", "partial", "said", "value", "answer"}
+    {"context", "text", "prose", "raw", "utterance", "transcript", "partial", "said", "value", "answer", "row"}
 )
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 

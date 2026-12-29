@@ -79,7 +79,8 @@ async def replay(monkeypatch, elements, script, task, risk, platform="macos"):
         await send(ws, "ax.elements", **payload(*elements))
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text=task)
-        async with asyncio.timeout(5):
+        # Fork (issue #43): a press that changed nothing is waited on before it is pressed again.
+        async with asyncio.timeout(20):
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

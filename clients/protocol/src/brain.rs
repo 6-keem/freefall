@@ -141,6 +141,13 @@ pub struct ConfirmReply {
     pub approved: bool,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DriveReply {
+    pub request_id: String,
+    pub approved: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Point {
@@ -158,6 +165,10 @@ pub struct AxFocus {
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_cmd: Option<String>,
+    /// The bundle id of the app the focus was read in (clients with the
+    /// `focus.bundle` capability, the Mac app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -173,6 +184,10 @@ pub struct ClientState {
     /// The host of the page in that app when it is a browser (allowed_hosts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontmost_host: Option<String>,
+    /// The bundle id of the app a key line would go to now (clients with the
+    /// `focus.bundle` capability, the Mac app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys_bundle: Option<String>,
     pub pointer: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
@@ -258,6 +273,10 @@ pub struct AxElement {
     /// "text" for on-device text recognition of the frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// true for a suggestion of a field's list in an open layer (static
+    /// text that takes a press, right under a list); omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<bool>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -270,6 +289,14 @@ pub struct AxElements {
     pub table: String,
     pub frame_seq: u64,
     pub frame: [u32; 2],
+    /// The app the table lists, when the whole screen is shared; left out
+    /// by a client bound to one target app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// Whole-screen tables: the `n` of the task target app's elements under
+    /// another app's window (never a click's target).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covered: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elements: Option<Vec<AxElement>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,6 +307,10 @@ pub struct AxElements {
     /// (`privacy::gate_table`), never a target. Sent with `elements`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offscreen: Option<Vec<AxElement>>,
+    /// When the read behind `elements` finished (session clock, as a
+    /// frame's `captured`). Sent with `elements`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_t: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -300,6 +331,37 @@ pub struct AxResult {
     /// `check fields`: one word (match, mismatch, empty, unverified) per kind of field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Map<String, Value>>,
+    /// The answer to a query with `point` (capability `ax.hit`, the Mac app):
+    /// the element a hit test found there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<AxElement>,
+    /// The answer to a query with `focus` (capability `ax.focus`, the Mac
+    /// app): the keyboard focus read after `after_cmd` finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<AxFocusRead>,
+}
+
+/// The keyboard focus of the app keys go to, read on demand (ax.query with
+/// `focus`). Never a value; a password field comes as AXSecureTextField with
+/// `secure` true.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AxFocusRead {
+    pub role: String,
+    pub title: String,
+    /// cmd_id of the last command the client had finished when it read focus.
+    pub after_cmd: String,
+    /// Title and text of the dialog around the focused element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// Bundle id of the app focus was read in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
+    /// Bundle id of the app a key line would go to now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys_bundle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -414,6 +476,8 @@ pub struct DrawEvent {
 }
 
 /// A decoded client event, as the brain receives it.
+// The focus read rides on the AX result, so that variant is large; boxing it is a follow-up.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientEvent {
     SessionCreate(SessionCreate),
@@ -425,6 +489,7 @@ pub enum ClientEvent {
     TaskDismiss(TaskAction),
     TaskFinish(TaskAction),
     ConfirmReply(ConfirmReply),
+    DriveReply(DriveReply),
     ClientState(ClientState),
     FrameMeta(FrameMeta),
     LiveStart(LiveStart),
@@ -464,6 +529,7 @@ impl ClientEvent {
             ev::TASK_DISMISS => ClientEvent::TaskDismiss(d(kind, data)?),
             ev::TASK_FINISH => ClientEvent::TaskFinish(d(kind, data)?),
             ev::CONFIRM_REPLY => ClientEvent::ConfirmReply(d(kind, data)?),
+            ev::DRIVE_REPLY => ClientEvent::DriveReply(d(kind, data)?),
             ev::CLIENT_STATE => ClientEvent::ClientState(d(kind, data)?),
             ev::FRAME_META => ClientEvent::FrameMeta(d(kind, data)?),
             ev::LIVE_START => ClientEvent::LiveStart(d(kind, data)?),
@@ -492,6 +558,7 @@ impl ClientEvent {
             ClientEvent::TaskDismiss(_) => ev::TASK_DISMISS,
             ClientEvent::TaskFinish(_) => ev::TASK_FINISH,
             ClientEvent::ConfirmReply(_) => ev::CONFIRM_REPLY,
+            ClientEvent::DriveReply(_) => ev::DRIVE_REPLY,
             ClientEvent::ClientState(_) => ev::CLIENT_STATE,
             ClientEvent::FrameMeta(_) => ev::FRAME_META,
             ClientEvent::LiveStart(_) => ev::LIVE_START,

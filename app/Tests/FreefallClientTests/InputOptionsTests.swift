@@ -32,6 +32,8 @@ import Testing
     func drive(_ poster: EventPoster, options: InputOptions) -> Executor {
         let e = Executor(mode: .drive, poster: poster)
         e.frontmostPID = { 4343 }
+        // Drive types only into a verified text field.
+        e.readFocus = { _ in .element(FocusedInput(role: "AXTextField", editable: true, name: "Search")) }
         e.typesIntoSecureField = { false }
         e.readFocusedValue = { nil }
         e.axTypeSettleTimeout = 0
@@ -131,6 +133,7 @@ import Testing
         let e = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
         e.frontmostPID = { checks += 1; return checks <= 3 ? 42 : 999 }
         e.frontmostWait = 0
+        e.readFocus = { _ in .element(FocusedInput(role: "AXTextField", editable: true, name: "Search")) }
         e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
         e.targetAlive = { _ in true }
         e.bringForward = { _ in }

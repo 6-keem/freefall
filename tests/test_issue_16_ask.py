@@ -19,7 +19,7 @@ assert _clean  # the autouse fixture of issue 15 applies here too
 ASK = ['ask "Two Save buttons look the same, which one?"']
 
 
-async def until_asked(mcp, text="Save the form"):
+async def until_asked(mcp, text="The weekly form"):
     id = (await tool(mcp, "freefall_run_task", text=text))["task_id"]
     async with asyncio.timeout(5):
         while (got := await tool(mcp, "freefall_task_status", id=id))["state"] != "waiting_for_answer":
@@ -74,7 +74,7 @@ def test_a_question_goes_out_without_private_parts(monkeypatch, said):
 
     async def run():
         async with supervised(monkeypatch, [[f'type #3 "{TYPED}"'], [ask], ['done "ok"']]) as (mcp, *_):
-            id = (await tool(mcp, "freefall_run_task", text="Save the form"))["task_id"]
+            id = (await tool(mcp, "freefall_run_task", text="The weekly form"))["task_id"]
             async with asyncio.timeout(10):
                 while (got := await tool(mcp, "freefall_task_status", id=id))["state"] != "finished":
                     told.append(got)

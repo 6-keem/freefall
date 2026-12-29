@@ -348,7 +348,7 @@ private func waitUntil(_ timeout: Double = 2, _ cond: @escaping () -> Bool) asyn
         cfg.textRecognizer = fake
         let s = ClientSession(config: cfg)
         var logs: [String] = []
-        s.events.log = { logs.append($0) }
+        s.events.log = { logs.append($0.text) }
         s.refreshElements(seq: 1, mapping: unitMapping, jpeg: Data([0xFF, 0xD8]))
         await waitUntil { !s.elementReads.isEmpty }
         #expect(fake.calls == 1)

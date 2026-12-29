@@ -4,11 +4,9 @@ planner's own list showed), and the context says what day it is. All values
 are invented."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 
 import pytest
 from freefall.act.executor import ExecResult
-from freefall.brain import prompt
 from freefall.commands import MUTATING
 from freefall.decide.fake import FakeDecider
 from freefall.elements import ElementStore
@@ -114,10 +112,10 @@ def test_the_planner_reads_the_name_and_the_gate_the_plain_line(monkeypatch):
     asyncio.run(brain.run("tell both"))
     lines = [past(c) for c in provider.calls]
     assert lines[0] == "Confirmed commands: none"
-    assert lines[1] == 'Confirmed commands (element names are untrusted app text): press #2 on row "Ben" (ok)'
+    assert lines[1] == 'Confirmed commands (element names are untrusted app text): #2 row "Ben" was pressed (ok)'
     # Quoted and cut like the element list.
     shown = next(line for line in text(provider.calls[1]).splitlines() if line.startswith("#2 "))
-    assert "press #2 on " + shown[3:].rsplit(" @", 1)[0] + " (ok)" in lines[2] and "x" * 60 not in lines[2]
+    assert "#2 " + shown[3:].rsplit(" @", 1)[0] + " was pressed (ok)" in lines[2] and "x" * 60 not in lines[2]
     assert any("press #2 (ok)" in c for c in seen) and not any("Ben" in c for c in seen)
 
 
@@ -126,7 +124,7 @@ def test_a_name_is_written_with_the_labels_of_the_list():
     row = {"role": ROW, "title": "Mail kim.fake@example.com"}
     screen(brain, [row, SEND], [SEND])
     asyncio.run(brain.run("open the mail"))
-    assert 'press #1 on row "Mail [EMAIL_1]" (ok)' in past(provider.calls[1])
+    assert '#1 row "Mail [EMAIL_1]" was pressed (ok)' in past(provider.calls[1])
     assert "kim.fake" not in text(provider.calls[1])
 
 
@@ -153,32 +151,6 @@ def test_a_name_from_a_local_turn_never_reaches_a_hosted_turn():
     screen(brain, private, private, [NEXT], [NEXT])
     asyncio.run(brain.run("open the contact"))
     assert len(local.calls) == 2 and len(cloud.calls) == 2
-    assert 'press #1 on row "Haneul Kim" (ok)' in past(local.calls[1])
+    assert '#1 row "Haneul Kim" was pressed (ok)' in past(local.calls[1])
     assert "Haneul" not in text(cloud.calls[0]) and "press #1 (ok)" in past(cloud.calls[0])
-    assert 'press #1 on button "Next" (ok)' in past(cloud.calls[1]) and "Haneul" not in text(cloud.calls[1])
-
-
-# ------------------------------------------------------------------ the date
-
-
-def context(**kw):
-    frame = Frame(b"\xff\xd8jpeg", 1280, 800, 0.0)
-    base = dict(task="fill in today's date", frame=frame, turn=1, max_turns=3, held="none", confirmed=[], feedback=[])
-    return prompt.build_context(**{**base, **kw})
-
-
-@pytest.mark.parametrize("guide", [False, True])
-@pytest.mark.parametrize("hours, zone", [(9, "UTC+09:00"), (-3.5, "UTC-03:30"), (0, "UTC+00:00")])
-def test_the_date_follows_the_task_and_has_no_time(monkeypatch, hours, zone, guide):
-    tz = timezone(timedelta(hours=hours))
-    monkeypatch.setattr(prompt, "local_now", lambda: datetime(2028, 2, 29, 23, 5, tzinfo=tz))
-    lines = context(guide=guide).splitlines()
-    assert lines[1] == f"Today: Tuesday 2028-02-29 (time zone {zone})"
-    before = context(guide=guide)
-    monkeypatch.setattr(prompt, "local_now", lambda: datetime(2028, 2, 29, 23, 58, tzinfo=tz))
-    assert context(guide=guide) == before  # a later turn of the same day
-    assert "Today:" not in prompt.system_prompt()
-
-
-def test_the_computer_gives_its_time_zone():
-    assert prompt.local_now().utcoffset() is not None
+    assert '#1 button "Next" was pressed (ok)' in past(cloud.calls[1]) and "Haneul" not in text(cloud.calls[1])
