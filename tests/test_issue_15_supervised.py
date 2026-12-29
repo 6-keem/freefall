@@ -152,7 +152,8 @@ async def finished(mcp, id):
         return got
 
 
-async def step(mcp, text="Save the form", **kw):
+# Not "Save": upstream's done check refuses a done for a save task with no line that saved.
+async def step(mcp, text="The weekly form", **kw):
     got = await tool(mcp, "freefall_run_task", text=text, **kw)
     assert got["state"] == "running", got
     return await finished(mcp, got["task_id"])
@@ -395,7 +396,7 @@ def test_extra_arguments_change_nothing(monkeypatch, tmp_path):
             await step(mcp, **extra)
             assert not (tmp_path / "r").exists()
             (args, kw) = calls[0]
-            assert args == ("Save the form", None, "fake") and set(kw) == {"local_only", "supervision"}
+            assert args == ("The weekly form", None, "fake") and set(kw) == {"local_only", "supervision"}
             assert kw["local_only"] is True
 
     asyncio.run(run())

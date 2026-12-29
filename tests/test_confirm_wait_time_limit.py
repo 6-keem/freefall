@@ -99,11 +99,11 @@ def test_control_the_tasks_own_time_still_counts(monkeypatch):
     """No prompt: the client never acknowledges a click, so the task waits
     on its own and still ends at the limit."""
     t0 = time.perf_counter()
-    turns = [["click 10 10"], ['done "late"']]
+    turns = [["move 10 10"], ['done "late"']]  # a bare click asks on the whole screen
     # The brain would wait 30 s for the client; the task limit comes first.
     state, sent, errors, asked = app_run(monkeypatch, (), turns=turns, ack_lines=False, response_s=30.0)
     took = time.perf_counter() - t0
-    assert (state, sent, errors, asked) == ("stopped", ["click 10 10"], ["timeout"], 0)
+    assert (state, sent, errors, asked) == ("stopped", ["move 10 10"], ["timeout"], 0)
     assert LIMIT - 0.2 <= took < LIMIT + 5
 
 

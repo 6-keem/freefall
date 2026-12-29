@@ -66,17 +66,17 @@ def test_the_box_gone_from_the_next_table_counts_as_a_change():
 
 def test_an_unchanged_table_is_still_no_change():
     out, _ = run(lambda seq: {"table": "e1", "frame_seq": seq, "frame": [W, H], "unchanged": True})
-    assert out.code == "no_visible_change"
+    assert out.code == "no_effect"  # upstream: done again with no change since
 
 
 def test_a_new_table_that_still_has_the_element_is_still_no_change():
     out, _ = run(lambda seq: table("e2", seq, NAME, ORDER, dict(CLOSE, n=7)))
-    assert out.code == "no_visible_change"
+    assert out.code == "no_effect"  # upstream: done again with no change since
 
 
 def test_a_cut_table_without_the_element_is_still_no_change():
     out, _ = run(lambda seq: dict(table("e2", seq, NAME, ORDER), truncated=True))
-    assert out.code == "no_visible_change"
+    assert out.code == "no_effect"  # upstream: done again with no change since
 
 
 def test_a_done_after_the_press_in_the_same_reply_is_taken():

@@ -126,7 +126,7 @@ import Testing
     @Test func disclosureNamesNeverTouchAppsWhenConfigured() {
         // Empty list keeps the exact existing wording.
         #expect(Disclosure.firstRun(recipients: ["OpenAI"])
-            == "Freefall sends your screen, your voice and the text of the app you are using to OpenAI, while it is running.")
+            == "Freefall sends your screen, plus the text and controls of the app you ask Freefall to use, even when another window covers it, and your voice, to OpenAI, while it is running.")
         let text = Disclosure.firstRun(recipients: ["OpenAI"], neverTouch: ["Passwords", "1Password"])
         #expect(text.contains("to OpenAI,"))
         #expect(text.contains("Never touch"))

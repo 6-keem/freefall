@@ -11,6 +11,9 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 """
 
 import asyncio
+import json
+
+import pytest
 import time
 from io import BytesIO
 
@@ -24,6 +27,7 @@ from freefall.providers.fake import FakeProvider
 from freefall.server.session import HEADER
 from freefall.types import Frame
 from test_server import client, send, until
+from waits import at_once
 
 TIMEOUT = 1.5
 
@@ -39,6 +43,20 @@ async def frame(ws, seq, ts, color, captured=None, meta_delay=0.0):
     await asyncio.sleep(meta_delay)  # clients send the JPEG, then its metadata
     extra = {} if captured is None else {"captured": captured}
     await send(ws, "media.frame.meta", seq=seq, display=7, **extra)
+
+
+async def settled(ws):
+    """The done was judged: the task ended done, or (the click changed
+    nothing, so the done was refused, public #624 / #1297) the next turn's
+    commands came."""
+    async with asyncio.timeout(3 * TIMEOUT):
+        while True:
+            event = json.loads(await ws.recv())
+            data = event["data"]
+            if event["type"] == "computer.commands" or (
+                event["type"] == "task.updated" and data.get("state") == "done"
+            ):
+                return event["type"]
 
 
 def click_then_done(monkeypatch):
@@ -89,12 +107,13 @@ def run_click(monkeypatch, before_ack, after_ack, after_done=()):
                 await asyncio.sleep(0.05)  # the done's ack lands and _settle starts polling
             for f in after_done:
                 await frame(ws, *f)
-            await until(ws, "task.updated", state="done")
+            await settled(ws)
             return time.monotonic() - acked
 
     return asyncio.run(go())
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_heartbeat_before_ack_settles_at_once(monkeypatch):
     # The heartbeat shows the click's result (captured at 1.9, after the input
     # at 1.5) but arrives before the ack; the next frame is identical, so it
@@ -107,6 +126,7 @@ def test_heartbeat_before_ack_settles_at_once(monkeypatch):
     assert elapsed < TIMEOUT / 2
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_frame_captured_before_the_input_never_settles(monkeypatch):
     # Changed and arriving after the ack, but captured (1.4) before the input
     # was posted (1.5): it cannot show the click, so _settle keeps waiting.
@@ -114,6 +134,7 @@ def test_frame_captured_before_the_input_never_settles(monkeypatch):
     assert elapsed >= TIMEOUT
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_frame_whose_metadata_lags_its_jpeg_never_settles(monkeypatch):
     # Same frame as above, but it arrives while _settle is polling and its
     # media.frame.meta (captured 1.4, before the input) lands 20 ms after the
@@ -123,6 +144,7 @@ def test_frame_whose_metadata_lags_its_jpeg_never_settles(monkeypatch):
     assert elapsed >= TIMEOUT
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_older_client_without_captured_keeps_the_ack_rule(monkeypatch):
     # No `captured`: only frames arriving after the ack count, as before.
     early = run_click(monkeypatch, before_ack=[(18, 2.0, "black")], after_ack=[(19, 3.0, "black")])
@@ -201,7 +223,8 @@ def test_frame_captured_before_the_click_is_no_change_for_done():
     result, provider = click_then_done_brain(captured=1.4)
     assert len(provider.calls) == 2, result
     assert "No visible screen change after click 746 519" in provider.calls[1]["messages"][1].content
-    assert result.status == "done" and result.summary == "already submitted"
+    # Nothing changed since, so done alone is refused too: not done (public #1297).
+    assert result.status == "no_effect" and "click 746 519 changed nothing" in result.error
 
 
 def test_ring_waits_for_the_metadata_before_judging_by_arrival():
@@ -228,18 +251,15 @@ def test_ring_metadata_without_captured_or_no_metadata_keeps_the_ack_rule():
         loop = asyncio.get_running_loop()
         ring = FrameRing(4)
         ring.push(Frame(b"", 1, 1, 10.5, changed=True, meta={"meta_received": True}))
-        t0 = loop.time()
-        assert await ring.wait_change_after(10.0, 1.0, client_t=1.5) is not None
-        assert loop.time() - t0 < META_GRACE_S  # older client: its meta is here, no wait
+        # No wait at all (not a bound of a few 15.6 ms Windows clock ticks).
+        assert at_once(ring.wait_change_after(10.0, 1.0, client_t=1.5)) is not None  # older client: its meta is here
 
         ring = FrameRing(4)
         ring.push(Frame(b"", 1, 1, 10.5, changed=True))  # a client that sends no metadata
         t0 = loop.time()
         assert await ring.wait_change_after(10.0, 1.0, client_t=1.5) is not None
         assert META_GRACE_S <= loop.time() - t0 < 0.5  # the grace, not the timeout
-        t0 = loop.time()
-        assert await ring.wait_change_after(10.0, 1.0) is not None  # no `at`: no wait
-        assert loop.time() - t0 < META_GRACE_S
+        assert at_once(ring.wait_change_after(10.0, 1.0)) is not None  # no `at`: no wait
 
     asyncio.run(go())
 
@@ -289,7 +309,8 @@ def test_a_frame_captured_before_the_click_is_still_no_change_after_a_later_fail
     result, provider = click_then_failed_type_brain(captured=1.4, failed_at=None)
     assert len(provider.calls) == 2, result
     assert "No visible screen change after click 746 519" in provider.calls[1]["messages"][1].content
-    assert result.status == "done" and result.summary == "already submitted"
+    # Nothing changed since, so done alone is refused too: not done (public #1297).
+    assert result.status == "no_effect" and "click 746 519 changed nothing" in result.error
 
 
 def test_session_drops_a_captured_time_after_the_frame_ts(monkeypatch):

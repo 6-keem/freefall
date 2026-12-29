@@ -55,12 +55,21 @@ public enum ElementReader {
     /// Recognize frame text only when AX exposes fewer elements than this.
     public static let textThreshold = 10
 
+    static let snapshotAttributes = [kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute,
+                                     kAXDescriptionAttribute, "AXPlaceholderValue", kAXIdentifierAttribute, kAXEnabledAttribute]
+
+    /// What an element is now, in one batched read (no value: typing into a
+    /// field does not make it stale).
     public static func snapshot(_ n: AXNode) -> ElementSnapshot? {
-        let role = n.role
-        guard !role.isEmpty, let f = n.frame else { return nil }  // gone, or not on screen
-        let name = [n.title, n.label, n.string("AXPlaceholderValue") ?? "", n.identifier].joined(separator: "\u{1F}")
+        snapshot(values: n.attrs(snapshotAttributes), pid: n.pid)
+    }
+
+    static func snapshot(values v: [CFTypeRef?], pid: pid_t) -> ElementSnapshot? {
+        let role = AXNode.text(v[0]) ?? ""
+        guard !role.isEmpty, let f = AXNode.rect(position: v[1], size: v[2]) else { return nil }  // gone, or not on screen
+        let name = (3...6).map { AXNode.text(v[$0]) ?? "" }.joined(separator: "\u{1F}")
         return ElementSnapshot(role: role, name: name, frame: [Double(f.minX), Double(f.minY), Double(f.width), Double(f.height)],
-                               enabled: n.enabled, pid: n.pid)
+                               enabled: (v[7] as? Bool) ?? true, pid: pid)
     }
 
     /// The numbered table for one frame: AX entries first, then (when enabled
@@ -68,9 +77,13 @@ public enum ElementReader {
     /// at most `limit`. Never-touch apps list nothing, fail closed when
     /// ownership is unknown. `truncated`: some of the app was not listed,
     /// because of a cap or because the app did not answer in time.
+    /// `keep` drops elements before they are numbered (whole-screen tables:
+    /// ScreenTableFilter).
+    /// `menuOpener`: the page's menu button whose press opened its menu (AXSearch.collect).
     public static func table(of app: NSRunningApplication?, mapping: Mapping?, jpeg: Data? = nil,
                              recognizer: TextRecognizing? = nil, windowOwner: ((CGPoint) -> pid_t?)? = nil,
-                             limit: Int = ElementOrdering.defaultLimit, neverTouchBundleIDs: Set<String> = [])
+                             limit: Int = ElementOrdering.defaultLimit, neverTouchBundleIDs: Set<String> = [],
+                             keep: ((ElementSnapshot, AXElementInfo) -> Bool)? = nil, menuOpener: AXNode? = nil)
         -> (entries: [ElementEntry<ElementTarget>], truncated: Bool, textMs: Double?)
     {
         if NeverTouchApps.blocksApp(bundleID: app?.bundleIdentifier, ids: neverTouchBundleIDs) {
@@ -79,10 +92,11 @@ public enum ElementReader {
         let reads = AXNode.Reads()
         var (entries, wasCut): ([ElementEntry<ElementTarget>], Bool) = AXNode.$reads.withValue(reads) {
             let (_, found, cut) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000,
-                                                   neverTouchBundleIDs: neverTouchBundleIDs)
+                                                   neverTouchBundleIDs: neverTouchBundleIDs, menuOpener: menuOpener)
             var lastRow: (node: AXNode, text: String)?  // a row's controls are listed one after another
             return (found.compactMap { node, info, dialog, row in
                 guard let snap = snapshot(node) else { return nil }
+                if let keep, !keep(snap, info) { return nil }
                 var entry = ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: ElementTarget.ax(node))
                 guard entry.actionable, dialog != nil || row != nil else { return entry }
                 if let row, lastRow.map({ CFEqual($0.node.element, row.element) }) != true {

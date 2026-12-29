@@ -336,7 +336,8 @@ def test_supervised_the_person_can_allow_the_repeat(monkeypatch, store):
     with_answer(monkeypatch, 0.1)
 
     async def go():
-        async with supervised(monkeypatch, [PRESS], screen=SCREEN59, approve=True) as (mcp, s, ev):
+        # Upstream sends a done after no visible change back once: the planner says done again.
+        async with supervised(monkeypatch, [PRESS, PRESS[1:]], screen=SCREEN59, approve=True) as (mcp, s, ev):
             got = await step(mcp, "Submit the form")
             assert presses(ev) == 1 and len(asked(ev)) == 1
             assert "open_actions" not in got and store.all() == []

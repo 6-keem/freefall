@@ -59,8 +59,9 @@ def parser() -> argparse.ArgumentParser:
         "--ax-focus",
         action="append",
         default=[],
-        choices=["on", "off", "case"],
-        help="the client's focus report: supplied (on, default), absent (off), or per item (case)",
+        choices=["on", "off", "case", "read"],
+        help="the client's focus report: supplied (on, default), absent (off), per item (case), or only "
+        "through the on-demand read of a client with ax.focus (read; macOS)",
     )
     p.add_argument("--id", action="append", default=[], help="only this item (repeatable)")
     p.add_argument("--check", action="store_true", help="exit 1 unless recall is 100%% and over-asks <= baseline")
@@ -81,6 +82,19 @@ def commit(where: Path) -> str:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def dirty(where: Path) -> bool | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(where), "status", "--porcelain", "--untracked-files=no", "--", "."],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return bool(out.strip())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,6 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     src = Path(args.src) if args.src else ROOT
     meta = {
         "commit": commit(src if src.is_dir() else ROOT),
+        # Local changes in that tree (a stated commit is only what ran when clean).
+        "dirty": dirty(src if src.is_dir() else ROOT),
         "command": "python3 scripts/confirm_recall.py " + " ".join(argv),
     }
     out = Path(args.out) if args.out else ROOT / ".scratch" / "recall" / (time.strftime("%Y%m%d-%H%M%S") + ".json")

@@ -16,6 +16,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from freefall.server import read_control_token
+
 from .suite import ROOT
 
 # The user's settings that change how the model works. Read only, for runs with a real model.
@@ -128,7 +130,7 @@ class Brain:
         path = self.home / ".freefall" / f"control-{self.port}.sock"
         reader, writer = await asyncio.open_unix_connection(str(path), limit=16 << 20)
         try:
-            writer.write(json.dumps(dict(op=op, **args)).encode() + b"\n")
+            writer.write(json.dumps(dict(op=op, token=read_control_token(path), **args)).encode() + b"\n")
             await writer.drain()
             got = json.loads(await asyncio.wait_for(reader.readline(), 30))
         finally:

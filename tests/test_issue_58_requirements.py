@@ -120,11 +120,12 @@ def test_invented_evidence_is_never_met(monkeypatch, claim):
 
 def test_evidence_older_than_the_action_does_not_count(monkeypatch):
     # The text was there before the press, and the screenshot is from before it.
-    got, judge = play(monkeypatch, [["press #7", MET1, 'done "ok"']], needs=[TITLE])
+    got, judge = play(monkeypatch, [["press #7", MET1, 'done "ok"']], [FORM], needs=[TITLE])
     assert got["code"] == "requirements_open" and not asked(judge)
     # No screenshot came after the press: the next turn still sees the old one.
     got, judge = play(monkeypatch, [["press #7"], [MET1, 'done "ok"']], needs=[TITLE])
-    assert got["requirements"] == ["unverified"] and got["final_state"] == "unknown" and not asked(judge)
+    # Upstream's no-effect check also refuses the done here (failed, not unknown).
+    assert got["requirements"] == ["unverified"] and got["final_state"] in ("unknown", "failed") and not asked(judge)
 
 
 def test_evidence_from_an_earlier_page_stays(monkeypatch):

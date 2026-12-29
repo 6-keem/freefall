@@ -12,6 +12,8 @@ public enum EventType {
     public static let taskDismiss = "task.dismiss"
     public static let taskFinish = "task.finish"
     public static let confirmReply = "confirm.reply"
+    /// The answer to `drive.request` (docs/PROTOCOL.md).
+    public static let driveReply = "drive.reply"
     public static let clientState = "client.state"
     public static let mediaFrameMeta = "media.frame.meta"
     public static let liveStart = "live.start"
@@ -38,6 +40,12 @@ public enum EventType {
     public static let safetyStarted = "computer.safety.started"
     public static let safetyFinished = "computer.safety.finished"
     public static let confirmRequest = "confirm.request"
+    /// Background: may this one task run in Drive? A timeout is a no.
+    public static let driveRequest = "drive.request"
+    /// The brain heard a spoken or typed answer: close the card.
+    public static let driveAnswered = "drive.answered"
+    /// A task's Drive grant started (active true) or ended (active false).
+    public static let driveTask = "drive.task"
     public static let inkDraw = "ink.draw"
     public static let say = "say"
     /// The words of a say line still streaming (to clients that send `say.stream`); the `say` that follows replaces them.
@@ -259,6 +267,14 @@ public struct AXQuery: Codable, Equatable, Sendable {
     public var windows_only: Bool?
     /// Compare the personal fields (FieldCheck) instead of listing elements.
     public var fields: Bool?
+    /// `ax.hit`: a hit test at [x, y], pixels of frame `frame_seq`, in the
+    /// app commands go to; the answer's `hit`, no elements.
+    public var point: [Int]?
+    public var frame_seq: UInt32?
+    /// `ax.focus`: read the keyboard focus of the app keys go to after
+    /// command `after_cmd` finished; the answer's `focus`, no elements.
+    public var focus: Bool?
+    public var after_cmd: String?
 }
 
 public struct AXRead: Codable, Equatable, Sendable {
@@ -302,6 +318,30 @@ public struct AXText: Codable, Equatable, Sendable {
     }
 }
 
+/// The answer to an `ax.query` with `focus` (capability `ax.focus`): the
+/// focused element of the app keys go to, read after `after_cmd` finished.
+/// Never a value; a password field is role AXSecureTextField, `secure` true.
+public struct AXFocusRead: Codable, Equatable, Sendable {
+    public var role: String
+    public var title: String
+    public var context: String?
+    public var after_cmd: String
+    public var bundle: String?
+    public var keys_bundle: String?
+    public var secure: Bool?
+    public init(role: String, title: String, context: String? = nil, after_cmd: String, bundle: String? = nil,
+                keys_bundle: String? = nil, secure: Bool? = nil) {
+        self.role = role
+        self.title = title
+        self.context = context
+        self.after_cmd = after_cmd
+        self.bundle = bundle
+        self.keys_bundle = keys_bundle
+        self.secure = secure
+    }
+
+}
+
 /// One actionable element, frame in screenshot pixels of the latest frame.
 public struct AXElementInfo: Codable, Equatable, Sendable {
     public var role: String
@@ -329,12 +369,17 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     /// Where the row came from: nil/"ax" for the accessibility tree,
     /// "text" for on-device text recognition of the frame.
     public var source: String?
+    /// true for a suggestion of a field's list in an open layer (a page
+    /// combo box's "Where from?" list): static text that takes AXPress, right
+    /// under a list. Omitted otherwise.
+    public var suggestion: Bool?
     public init(role: String, title: String? = nil, label: String? = nil, placeholder: String? = nil, id: String? = nil, value: String? = nil,
                 x: Int, y: Int, w: Int, h: Int, n: Int? = nil, enabled: Bool? = nil,
                 help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil,
-                source: String? = nil) {
+                source: String? = nil, suggestion: Bool? = nil) {
         self.n = n
         self.layer = layer
+        self.suggestion = suggestion
         self.enabled = enabled
         self.help = help
         self.ancestor = ancestor
@@ -365,14 +410,22 @@ public struct AXResult: Codable, Equatable, Sendable {
     /// something in front of the app: its windows on every layer, alerts and
     /// system prompts; not the menu bar, the clock, the Dock or notifications.
     public var covers: [[Int]]?
+    /// The answer to a query with `point`: what the hit test found there,
+    /// as a table row lists it; nil when another app's window is in front.
+    public var hit: AXElementInfo?
+    /// The answer to a query with `focus`; nil when the client had not
+    /// finished `after_cmd`, could not read focus or two reads disagreed.
+    public var focus: AXFocusRead?
     public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
-                covers: [[Int]]? = nil) {
+                covers: [[Int]]? = nil, hit: AXElementInfo? = nil, focus: AXFocusRead? = nil) {
+        self.focus = focus
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
         self.covers = covers
+        self.hit = hit
     }
 
     /// The answer to a query with `fields`: a FieldResult per FieldKind, nothing else.
@@ -386,21 +439,37 @@ public struct AXResult: Codable, Equatable, Sendable {
 
 /// `ax.elements`: the target app's numbered element table, pushed after the
 /// frame it was read for. `unchanged: true` (no `elements`) says table
-/// `table` still holds for frame `frame_seq`.
+/// `table` still holds for frame `frame_seq`. `app`: the display name of the
+/// app the table lists, sent when the whole screen is shared.
 public struct AXElements: Codable, Equatable, Sendable {
     public var table: String
     public var frame_seq: UInt32
     public var frame: [Int]  // [w, h] of the frame the rects are in
+    public var app: String?
+    /// Whole-screen tables: the `n` of the task target app's elements under
+    /// another app's window. Covered elements of other apps are not sent.
+    public var covered: [Int]?
     public var elements: [AXElementInfo]?
     public var truncated: Bool?
     public var unchanged: Bool?
-    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil) {
+    /// When the read behind these elements finished (session clock, as a
+    /// frame's `captured`). The read runs after its frame is sent, so the
+    /// app can have moved on: the brain pairs the table with a frame
+    /// captured at or after this time. Sent with elements only.
+    public var read_t: Double?
+    public init(
+        table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil,
+        unchanged: Bool? = nil, app: String? = nil, covered: [Int]? = nil, readT: Double? = nil
+    ) {
         self.table = table
         frame_seq = frameSeq
         self.frame = frame
+        self.app = app
+        self.covered = covered
         self.elements = elements
         self.truncated = truncated
         self.unchanged = unchanged
+        read_t = readT
     }
 }
 
@@ -482,6 +551,15 @@ public struct ConfirmReply: Codable, Equatable, Sendable {
     }
 }
 
+public struct DriveReply: Codable, Equatable, Sendable {
+    public var request_id: String
+    public var approved: Bool
+    public init(requestID: String, approved: Bool) {
+        self.request_id = requestID
+        self.approved = approved
+    }
+}
+
 public struct ClientState: Codable, Equatable, Sendable {
     public struct Point: Codable, Equatable, Sendable {
         public var x: Double
@@ -497,6 +575,15 @@ public struct ClientState: Codable, Equatable, Sendable {
         public var context: String?
         /// cmd_id of the last command the client had run when it read this focus.
         public var after_cmd: String?
+        /// The bundle id of the app this focus was read in (capability
+        /// `focus.bundle`): a read from the app in front before a switch never
+        /// counts for the app in front now.
+        public var bundle: String?
+        /// The focused element is the app's own chrome, not page content: the
+        /// walk up its parents reached the window without meeting an
+        /// AXWebArea (a page cannot put a field outside its web area). nil
+        /// when the walk could not tell (too deep, or it stopped early).
+        public var chrome: Bool? = nil
     }
     public var held: [String]
     public var frontmost_app: String?
@@ -504,19 +591,31 @@ public struct ClientState: Codable, Equatable, Sendable {
     public var frontmost_bundle: String? = nil
     /// The host of the page in that app when it is a browser (allowed_hosts).
     public var frontmost_host: String? = nil
+    /// The bundle id of the app a key line would go to now (capability
+    /// `focus.bundle`): in Background mode the app last acted on, which may
+    /// be behind. The brain counts `ax_focus` only when its `bundle` is this.
+    public var keys_bundle: String? = nil
     public var pointer: Point
     public var ax_focus: Focus?
     /// While the app holds every frame (a password field it cannot hide,
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
+    /// True while frames go out from a page that shows its content to no
+    /// Accessibility reader (a lifted Mail hold): the planner works from the
+    /// pixels. Absent otherwise.
+    public var page_unreadable: Bool? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
-                focusContext: String? = nil, focusAfterCmd: String? = nil) {
+                focusContext: String? = nil, focusAfterCmd: String? = nil, focusBundle: String? = nil,
+                focusChrome: Bool? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
         self.pointer = Point(x: pointerX, y: pointerY)
         let context = focusContext.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title, context: context, after_cmd: focusAfterCmd) }
+        self.ax_focus = axFocus.map {
+            Focus(role: $0.role, title: $0.title, context: context, after_cmd: focusAfterCmd, bundle: focusBundle,
+                  chrome: focusChrome)
+        }
     }
 }
 
@@ -573,6 +672,10 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil
+    /// The brain may send drive.request (the client sent capability drive.ask).
+    public var drive_ask: Bool? = nil
+    /// The brain follows observed.retargeted (capability target.switch).
+    public var target_switch: Bool? = nil
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {
@@ -622,6 +725,25 @@ public struct WireCommand: Codable, Equatable, Sendable {
     }
     public var cmd_id: String
     public var line: String
+    /// The focused element the gate judged this line on (a focus read on
+    /// demand): right before the keys the client reads focus again and
+    /// refuses with `stale_target` when it is another element.
+    public struct ExpectFocus: Codable, Equatable, Sendable {
+        public var role: String
+        public var title: String
+        /// The frame seq of the element table the gate judged this line on,
+        /// when the brain fetched it after the focus read (the read's sheet,
+        /// dialog or window was not in the line's own table). Only then does
+        /// the client check focus from the read on; without it, or when that
+        /// frame is older than the read, from the line's frame as before.
+        public var table_seq: UInt32?
+        public init(role: String, title: String, table_seq: UInt32? = nil) {
+            self.role = role
+            self.title = title
+            self.table_seq = table_seq
+        }
+    }
+    public var expect_focus: ExpectFocus?
     public var target: Target?
     public var mode: String?
     public var image: Picture?
@@ -635,8 +757,17 @@ public struct WireCommand: Codable, Equatable, Sendable {
     /// The user said yes to this line. The client types into a password
     /// field only with it (`secure_field` otherwise).
     public var confirmed: Bool?
+    /// The task whose Drive grant this line runs under (mode drive in Background).
+    public var task_id: String? = nil
+    /// Background `open` of an app or folder only: bring it forward. The
+    /// brain sets it on the one line of an open-only task (docs/PROTOCOL.md).
+    public var activate: Bool?
+    /// `press #N` only: the task asks to complete or uncomplete a to-do, so
+    /// a press on a reminder's row may change its done state. Without it the
+    /// client selects such a row instead (docs/PROTOCOL.md).
+    public var toggle: Bool? = nil
     public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, element: ElementRef? = nil,
-                axOnly: Bool? = nil, confirmed: Bool? = nil) {
+                axOnly: Bool? = nil, confirmed: Bool? = nil, activate: Bool? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.frame_seq = frameSeq
@@ -644,6 +775,7 @@ public struct WireCommand: Codable, Equatable, Sendable {
         self.element = element
         self.ax_only = axOnly
         self.confirmed = confirmed
+        self.activate = activate
     }
 }
 
@@ -682,6 +814,47 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
         self.cmd_id = cmdID
         self.summary = summary
         self.countdown_s = countdown
+    }
+}
+
+/// Background asks once per task whether the task may run in Drive. A
+/// permission, not a confirmation: risky lines still get confirm.request.
+public struct DriveRequest: Codable, Equatable, Sendable {
+    public var request_id: String
+    public var task_id: String
+    /// keys or pointer today, more may come; show `summary`, not this.
+    public var reason: String
+    public var summary: String
+    public var countdown_s: Double
+    public init(requestID: String, taskID: String, reason: String, summary: String, countdown: Double) {
+        self.request_id = requestID
+        self.task_id = taskID
+        self.reason = reason
+        self.summary = summary
+        self.countdown_s = countdown
+    }
+}
+
+public struct DriveAnswered: Codable, Equatable, Sendable {
+    public var request_id: String
+    public var approved: Bool
+    /// voice | text
+    public var by: String
+    public init(requestID: String, approved: Bool, by: String) {
+        self.request_id = requestID
+        self.approved = approved
+        self.by = by
+    }
+}
+
+public struct DriveTask: Codable, Equatable, Sendable {
+    public var task_id: String
+    public var request_id: String
+    public var active: Bool
+    public init(taskID: String, requestID: String, active: Bool) {
+        self.task_id = taskID
+        self.request_id = requestID
+        self.active = active
     }
 }
 
@@ -814,8 +987,8 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Freefall {
-    public static let version = "0.3.1"
-    public static let clientName = "Freefall.app/0.3"
+    public static let version = "0.4.0"
+    public static let clientName = "Freefall.app/0.4"
     /// Value put in kCGEventSourceUserData on every event Freefall posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
@@ -826,7 +999,10 @@ public enum Freefall {
     /// (no SystemSpeech, OpenAISpeech or VoicePlayer).
     public static let voiceOutput = false
     /// ax.truncated: `AXElements.truncated` is set whenever the app was not read in full.
-    public static let capabilities = ["ax.query", "ax.elements", "ax.truncated", "ax.read", "live"] + (voiceOutput ? ["voice.out"] : [])
+    /// `focus.bundle`: every `ax_focus` names the app it was read in.
+    /// `ax.hit`: an `ax.query` with a point gets a hit test there.
+    /// `ax.focus`: an `ax.query` with `focus` gets the focus read after its `after_cmd`.
+    public static let capabilities = ["ax.query", "ax.elements", "ax.truncated", "ax.read", "ax.hit", "live", "focus.bundle", "ax.focus"] + (voiceOutput ? ["voice.out"] : [])
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

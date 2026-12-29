@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from bench_ui_rules import find_browser
+from freefall.server import read_control_token
 
 from .judge import judge
 from .run import Ended, Record
@@ -42,7 +43,7 @@ class Control:
     async def ask(self, op: str, **args) -> dict:
         reader, writer = await asyncio.open_unix_connection(str(self.path), limit=16 << 20)
         try:
-            writer.write(json.dumps(dict(op=op, **args)).encode() + b"\n")
+            writer.write(json.dumps(dict(op=op, token=read_control_token(self.path), **args)).encode() + b"\n")
             await writer.drain()
             got = json.loads(await reader.readline())
         finally:
